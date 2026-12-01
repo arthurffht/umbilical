@@ -1,0 +1,6 @@
+build/
+*.exe
+*.rbxl
+*.rbxl.lock
+*.rbxm
+sourcemap.json

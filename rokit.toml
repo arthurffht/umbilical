@@ -1,0 +1,7 @@
+# Toolchain managed by Rokit (https://github.com/rojo-rbx/rokit): `rokit install`.
+
+[tools]
+lune = "lune-org/lune@0.11.1"
+stylua = "johnnymorganz/stylua@2.6.0"
+# Reference only, for the spike comparisons against the current Rojo-based flow.
+rojo = "arthurffht/rojo@7.7.1-subframe.2"
