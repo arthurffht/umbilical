@@ -19,9 +19,23 @@ export type Options = {
 }
 
 local SCRIPT_CLASSES = { Script = true, LocalScript = true, ModuleScript = true }
+local classQuotedCache: { [string]: string } = {}
 
 local function quote(text: string): string
+	if not string.find(text, '["\\%c]') then
+		return '"' .. text .. '"'
+	end
 	return serde.encode("json", text)
+end
+
+local function quoteClass(className: string): string
+	local cached = classQuotedCache[className]
+	if cached then
+		return cached
+	end
+	local encoded = quote(className)
+	classQuotedCache[className] = encoded
+	return encoded
 end
 
 local function encodeNode(node: Snapshot, projectFolder: string, options: Options, files: vfsLib.Vfs): string?
@@ -36,7 +50,7 @@ local function encodeNode(node: Snapshot, projectFolder: string, options: Option
 		return nil
 	end
 
-	local parts = { `\{"name":{quote(node.name)},"className":{quote(node.className)}` }
+	local parts = { `\{"name":{quote(node.name)},"className":{quoteClass(node.className)}` }
 	local filePaths: { string } = {}
 	for _, filePath in node.relevantPaths do
 		if vfsLib.isFile(files, filePath) then

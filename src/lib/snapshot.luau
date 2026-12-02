@@ -28,6 +28,9 @@ local R = roblox :: any
 local snapshot = {}
 
 export type Snapshot = common.Snapshot
+export type Options = {
+	sourcemapOnly: boolean?,
+}
 type Context = common.Context
 
 type ScriptType =
@@ -51,7 +54,7 @@ local INIT_FILES: { { file: string, kind: ScriptType } } = {
 	{ file = "init.plugin.luau", kind = "Plugin" },
 }
 
--- A directory's relevant paths, in Rojo's order (dir.rs).
+-- A directory's relevant paths, in Rojo's order (dir.rs). All lowercase.
 local DIR_RELEVANT = {
 	"init.lua",
 	"init.luau",
@@ -69,38 +72,36 @@ for _, init in INIT_FILES do
 	SKIPPED_FILES[init.file] = true
 end
 
-local function defaultRule(pattern: string, use: string, suffix: string?, exclude: string?): common.SyncRule
+local function makeSyncRule(use: string, suffix: string?): common.SyncRule
 	return {
-		include = glob.plain(pattern),
-		exclude = if exclude then glob.plain(exclude) else nil,
+		include = glob.plain("*"),
+		exclude = nil,
 		use = use,
 		suffix = suffix,
 		base = nil,
 	}
 end
 
--- Rojo's default sync rules, in order (src/snapshot_middleware/mod.rs, default_sync_rules).
-local DEFAULT_SYNC_RULES: { common.SyncRule } = {
-	defaultRule("*.server.lua", "ServerScript", ".server.lua"),
-	defaultRule("*.server.luau", "ServerScript", ".server.luau"),
-	defaultRule("*.client.lua", "ClientScript", ".client.lua"),
-	defaultRule("*.client.luau", "ClientScript", ".client.luau"),
-	defaultRule("*.plugin.lua", "PluginScript", ".plugin.lua"),
-	defaultRule("*.plugin.luau", "PluginScript", ".plugin.luau"),
-	defaultRule("*.{lua,luau}", "ModuleScript"),
-	defaultRule("*.project.json", "Project", ".project.json"),
-	defaultRule("*.project.jsonc", "Project", ".project.jsonc"),
-	defaultRule("*.model.json", "JsonModel", ".model.json"),
-	defaultRule("*.model.jsonc", "JsonModel", ".model.jsonc"),
-	defaultRule("*.json", "Json", ".json", "*.meta.json"),
-	defaultRule("*.jsonc", "Json", ".jsonc", "*.meta.jsonc"),
-	defaultRule("*.toml", "Toml"),
-	defaultRule("*.csv", "Csv"),
-	defaultRule("*.txt", "Text"),
-	defaultRule("*.rbxmx", "Rbxmx"),
-	defaultRule("*.rbxm", "Rbxm"),
-	defaultRule("*.{yml,yaml}", "Yaml"),
-}
+-- Rojo's default sync rules (src/snapshot_middleware/mod.rs, default_sync_rules), matched by suffix.
+local RULE_SERVER_LUA = makeSyncRule("ServerScript", ".server.lua")
+local RULE_SERVER_LUAU = makeSyncRule("ServerScript", ".server.luau")
+local RULE_CLIENT_LUA = makeSyncRule("ClientScript", ".client.lua")
+local RULE_CLIENT_LUAU = makeSyncRule("ClientScript", ".client.luau")
+local RULE_PLUGIN_LUA = makeSyncRule("PluginScript", ".plugin.lua")
+local RULE_PLUGIN_LUAU = makeSyncRule("PluginScript", ".plugin.luau")
+local RULE_MODULE = makeSyncRule("ModuleScript")
+local RULE_PROJECT_JSON = makeSyncRule("Project", ".project.json")
+local RULE_PROJECT_JSONC = makeSyncRule("Project", ".project.jsonc")
+local RULE_MODEL_JSON = makeSyncRule("JsonModel", ".model.json")
+local RULE_MODEL_JSONC = makeSyncRule("JsonModel", ".model.jsonc")
+local RULE_JSON = makeSyncRule("Json", ".json")
+local RULE_JSONC = makeSyncRule("Json", ".jsonc")
+local RULE_TOML = makeSyncRule("Toml")
+local RULE_CSV = makeSyncRule("Csv")
+local RULE_TEXT = makeSyncRule("Text")
+local RULE_RBXMX = makeSyncRule("Rbxmx")
+local RULE_RBXM = makeSyncRule("Rbxm")
+local RULE_YAML = makeSyncRule("Yaml")
 
 local SCRIPT_KIND: { [string]: ScriptType } = {
 	ServerScript = "Server",
@@ -160,7 +161,14 @@ local function isIgnored(context: Context, filePath: string): boolean
 	return ignored
 end
 
-local function snapshotScript(context: Context, filePath: string, name: string, kind: ScriptType): Snapshot
+local function snapshotScript(
+	context: Context,
+	filePath: string,
+	name: string,
+	kind: ScriptType,
+	folder: string?,
+	listing: vfsLib.Listing?
+): Snapshot
 	local className = "ModuleScript"
 	local runContext: string? = nil
 	if kind == "Server" then
@@ -185,30 +193,54 @@ local function snapshotScript(context: Context, filePath: string, name: string, 
 		runContext = "Client"
 	end
 	local result = new(name, className, { filePath })
-	result.properties.Source = common.readSource(filePath)
-	if runContext then
-		result.properties.RunContext = R.Enum.RunContext[runContext]
+	if not context.sourcemapOnly then
+		result.properties.Source = common.readSource(filePath)
+		if runContext then
+			result.properties.RunContext = R.Enum.RunContext[runContext]
+		end
 	end
-	applyAdjacentMeta(context, result, filePath, name)
+	applyAdjacentMeta(context, result, filePath, name, folder, listing)
 	return result
 end
 
 local snapshotPath: (context: Context, target: string) -> Snapshot?
+local snapshotFile: (
+	context: Context,
+	filePath: string,
+	fileName: string?,
+	folder: string?,
+	listing: vfsLib.Listing?
+) -> Snapshot?
 local snapshotProjectFile: (context: Context, filePath: string, name: string?) -> (Snapshot?, projectLib.Project)
 
-local function snapshotDirNoMeta(context: Context, folder: string, name: string): Snapshot
+local function snapshotDirNoMeta(
+	context: Context,
+	folder: string,
+	name: string,
+	listing: vfsLib.Listing
+): Snapshot
 	local relevant = { folder }
 	for _, file in DIR_RELEVANT do
-		table.insert(relevant, pathLib.join(folder, file))
+		local relPath = pathLib.joinChild(folder, file)
+		if not listing.lower[file] then
+			vfsLib.markNone(context.vfs, relPath)
+		end
+		table.insert(relevant, relPath)
 	end
 	local result = new(name, "Folder", relevant)
-	local entries = vfsLib.readDir(context.vfs, folder)
-	for _, entry in entries do
-		local entryPath = pathLib.join(folder, entry)
-		if isIgnored(context, entryPath) then
+	local hasIgnore = #context.ignoreRules > 0
+	for _, entry in listing.names do
+		local entryPath = pathLib.joinChild(folder, entry)
+		if hasIgnore and isIgnored(context, entryPath) then
 			continue
 		end
-		local child = snapshotPath(context, entryPath)
+		local entryKind = vfsLib.entryKind(context.vfs, entryPath)
+		local child: Snapshot?
+		if entryKind == "dir" then
+			child = snapshotPath(context, entryPath)
+		else
+			child = snapshotFile(context, entryPath, entry, folder, listing)
+		end
 		if child then
 			table.insert(result.children, child)
 		end
@@ -218,39 +250,48 @@ end
 
 local function snapshotDir(context: Context, folder: string): Snapshot?
 	local name = pathLib.fileName(folder)
+	local listing = vfsLib.readDirListing(context.vfs, folder)
 	for _, projectName in projectLib.DEFAULT_NAMES do
-		local projectPath = pathLib.join(folder, projectName)
-		if vfsLib.isFile(context.vfs, projectPath) then
-			return (snapshotProjectFile(context, projectPath, name))
+		if listing.lower[projectName] then
+			local projectPath = pathLib.joinChild(folder, projectName)
+			if vfsLib.isFileInListing(context.vfs, listing, projectName, projectPath) then
+				return (snapshotProjectFile(context, projectPath, name))
+			end
 		end
 	end
 	for _, init in INIT_FILES do
-		local initPath = pathLib.join(folder, init.file)
-		if vfsLib.isFile(context.vfs, initPath) then
-			-- lua.rs, snapshot_lua_init: the script takes the folder's children and relevant paths.
-			local dir = snapshotDirNoMeta(context, folder, name)
-			local script = snapshotScript(context, initPath, name, init.kind)
-			script.children = dir.children
-			script.relevantPaths = dir.relevantPaths
-			script.ignoreUnknownInstances = dir.ignoreUnknownInstances
-			script.refId = nil
-			applyDirectoryMeta(context, script, folder)
-			return script
+		if listing.lower[init.file] then
+			local initPath = pathLib.joinChild(folder, init.file)
+			if vfsLib.isFileInListing(context.vfs, listing, init.file, initPath) then
+				-- lua.rs, snapshot_lua_init: the script takes the folder's children and relevant paths.
+				local dir = snapshotDirNoMeta(context, folder, name, listing)
+				local script = snapshotScript(context, initPath, name, init.kind, folder, listing)
+				script.children = dir.children
+				script.relevantPaths = dir.relevantPaths
+				script.ignoreUnknownInstances = dir.ignoreUnknownInstances
+				script.refId = nil
+				applyDirectoryMeta(context, script, folder, listing)
+				return script
+			end
 		end
 	end
-	local initCsvPath = pathLib.join(folder, "init.csv")
-	if vfsLib.isFile(context.vfs, initCsvPath) then
-		-- csv.rs, snapshot_csv_init: the LocalizationTable keeps the folder's children and relevant paths.
-		local dir = snapshotDirNoMeta(context, folder, name)
-		local tableSnapshot = new(name, "LocalizationTable", dir.relevantPaths)
-		tableSnapshot.properties.Contents = csv.convertContents(initCsvPath)
-		tableSnapshot.children = dir.children
-		tableSnapshot.ignoreUnknownInstances = dir.ignoreUnknownInstances
-		applyDirectoryMeta(context, tableSnapshot, folder)
-		return tableSnapshot
+	if listing.lower["init.csv"] then
+		local initCsvPath = pathLib.joinChild(folder, "init.csv")
+		if vfsLib.isFileInListing(context.vfs, listing, "init.csv", initCsvPath) then
+			-- csv.rs, snapshot_csv_init: the LocalizationTable keeps the folder's children and relevant paths.
+			local dir = snapshotDirNoMeta(context, folder, name, listing)
+			local tableSnapshot = new(name, "LocalizationTable", dir.relevantPaths)
+			if not context.sourcemapOnly then
+				tableSnapshot.properties.Contents = csv.convertContents(initCsvPath)
+			end
+			tableSnapshot.children = dir.children
+			tableSnapshot.ignoreUnknownInstances = dir.ignoreUnknownInstances
+			applyDirectoryMeta(context, tableSnapshot, folder, listing)
+			return tableSnapshot
+		end
 	end
-	local result = snapshotDirNoMeta(context, folder, name)
-	applyDirectoryMeta(context, result, folder)
+	local result = snapshotDirNoMeta(context, folder, name, listing)
+	applyDirectoryMeta(context, result, folder, listing)
 	return result
 end
 
@@ -265,18 +306,87 @@ local function ruleMatches(rule: common.SyncRule, filePath: string): boolean
 	return glob.matches(rule.include, target)
 end
 
-local function findSyncRule(context: Context, filePath: string): common.SyncRule?
+local function matchDefaultSyncRule(fileName: string): common.SyncRule?
+	local len = #fileName
+	if len == 0 then
+		return nil
+	end
+	local last = string.byte(fileName, len)
+	if last == 117 then -- 'u' -> .luau
+		if endsWith(fileName, ".luau") then
+			if endsWith(fileName, ".server.luau") then
+				return RULE_SERVER_LUAU
+			elseif endsWith(fileName, ".client.luau") then
+				return RULE_CLIENT_LUAU
+			elseif endsWith(fileName, ".plugin.luau") then
+				return RULE_PLUGIN_LUAU
+			end
+			return RULE_MODULE
+		end
+	elseif last == 97 then -- 'a' -> .lua
+		if endsWith(fileName, ".lua") then
+			if endsWith(fileName, ".server.lua") then
+				return RULE_SERVER_LUA
+			elseif endsWith(fileName, ".client.lua") then
+				return RULE_CLIENT_LUA
+			elseif endsWith(fileName, ".plugin.lua") then
+				return RULE_PLUGIN_LUA
+			end
+			return RULE_MODULE
+		end
+	elseif last == 110 then -- 'n' -> .json
+		if endsWith(fileName, ".json") then
+			if endsWith(fileName, ".project.json") then
+				return RULE_PROJECT_JSON
+			elseif endsWith(fileName, ".model.json") then
+				return RULE_MODEL_JSON
+			elseif not endsWith(fileName, ".meta.json") then
+				return RULE_JSON
+			end
+		end
+	elseif last == 99 then -- 'c' -> .jsonc
+		if endsWith(fileName, ".jsonc") then
+			if endsWith(fileName, ".project.jsonc") then
+				return RULE_PROJECT_JSONC
+			elseif endsWith(fileName, ".model.jsonc") then
+				return RULE_MODEL_JSONC
+			elseif not endsWith(fileName, ".meta.jsonc") then
+				return RULE_JSONC
+			end
+		end
+	elseif last == 108 then -- 'l' -> .toml / .yml / .yaml
+		if endsWith(fileName, ".toml") then
+			return RULE_TOML
+		elseif endsWith(fileName, ".yml") or endsWith(fileName, ".yaml") then
+			return RULE_YAML
+		end
+	elseif last == 118 then -- 'v' -> .csv
+		if endsWith(fileName, ".csv") then
+			return RULE_CSV
+		end
+	elseif last == 116 then -- 't' -> .txt
+		if endsWith(fileName, ".txt") then
+			return RULE_TEXT
+		end
+	elseif last == 120 then -- 'x' -> .rbxmx
+		if endsWith(fileName, ".rbxmx") then
+			return RULE_RBXMX
+		end
+	elseif last == 109 then -- 'm' -> .rbxm
+		if endsWith(fileName, ".rbxm") then
+			return RULE_RBXM
+		end
+	end
+	return nil
+end
+
+local function findSyncRule(context: Context, filePath: string, fileName: string): common.SyncRule?
 	for _, rule in context.syncRules do
 		if ruleMatches(rule, filePath) then
 			return rule
 		end
 	end
-	for _, rule in DEFAULT_SYNC_RULES do
-		if ruleMatches(rule, filePath) then
-			return rule
-		end
-	end
-	return nil
+	return matchDefaultSyncRule(fileName)
 end
 
 local function instanceNameForRule(fileName: string, suffix: string?): string
@@ -289,12 +399,18 @@ local function instanceNameForRule(fileName: string, suffix: string?): string
 	return string.match(fileName, "^(.+)%.[^.]*$") or fileName
 end
 
-local function snapshotFile(context: Context, filePath: string): Snapshot?
-	local fileName = pathLib.fileName(filePath)
+snapshotFile = function(
+	context: Context,
+	filePath: string,
+	knownName: string?,
+	folder: string?,
+	listing: vfsLib.Listing?
+): Snapshot?
+	local fileName = knownName or pathLib.fileName(filePath)
 	if SKIPPED_FILES[fileName] then
 		return nil
 	end
-	local rule = findSyncRule(context, filePath)
+	local rule = findSyncRule(context, filePath, fileName)
 	if not rule then
 		return nil
 	end
@@ -306,20 +422,24 @@ local function snapshotFile(context: Context, filePath: string): Snapshot?
 		return (snapshotProjectFile(context, filePath, name))
 	elseif kind == "Text" then
 		local result = new(name, "StringValue", { filePath })
-		result.properties.Value = fs.readFile(filePath)
-		applyAdjacentMeta(context, result, filePath, name)
+		if not context.sourcemapOnly then
+			result.properties.Value = fs.readFile(filePath)
+		end
+		applyAdjacentMeta(context, result, filePath, name, folder, listing)
 		return result
 	end
 	local scriptKind = SCRIPT_KIND[kind]
 	if scriptKind then
-		return snapshotScript(context, filePath, name, scriptKind :: ScriptType)
+		return snapshotScript(context, filePath, name, scriptKind :: ScriptType, folder, listing)
 	end
 	local middleware = MIDDLEWARE[kind]
 	if not middleware then
 		local label = rule.suffix or kind
 		fail(`{pathLib.display(filePath)}: {label} files are not supported by Umbilical yet`)
 	end
-	return middleware(context, filePath, name)
+	local result = middleware(context, filePath, name)
+	-- Note: middlewares call applyAdjacentMeta themselves; for json/toml/yaml/csv without listing, still fast.
+	return result
 end
 
 snapshotPath = function(context: Context, target: string): Snapshot?
@@ -399,25 +519,27 @@ local function snapshotNode(
 		end
 	end
 
-	local propNames: { string } = {}
-	for propName in node.properties do
-		table.insert(propNames, propName)
-	end
-	table.sort(propNames)
-	for _, propName in propNames do
-		local where = `{origin}: {name}.$properties`
-		local ok, value = pcall(values.resolve, className, propName, node.properties[propName])
-		if not ok then
-			fail(`{where}: {value}`)
+	if not context.sourcemapOnly then
+		local propNames: { string } = {}
+		for propName in node.properties do
+			table.insert(propNames, propName)
 		end
-		if propName == "Name" or propName == "Parent" then
-			print(`warning: {where}: {propName} cannot be set in $properties, ignored`)
-			continue
+		table.sort(propNames)
+		for _, propName in propNames do
+			local where = `{origin}: {name}.$properties`
+			local ok, value = pcall(values.resolve, className, propName, node.properties[propName])
+			if not ok then
+				fail(`{where}: {value}`)
+			end
+			if propName == "Name" or propName == "Parent" then
+				print(`warning: {where}: {propName} cannot be set in $properties, ignored`)
+				continue
+			end
+			result.properties[propName] = value
 		end
-		result.properties[propName] = value
-	end
-	if node.attributes and next(node.attributes) ~= nil then
-		setAttributes(result, node.attributes, `{origin}: {name}.$attributes`)
+		if node.attributes and next(node.attributes) ~= nil then
+			setAttributes(result, node.attributes, `{origin}: {name}.$attributes`)
+		end
 	end
 
 	if node.ignoreUnknownInstances ~= nil then
@@ -453,6 +575,7 @@ snapshotProjectFile = function(
 		syncRules = syncRules,
 		emitLegacyScripts = if project.emitLegacyScripts == nil then true else project.emitLegacyScripts,
 		vfs = context.vfs,
+		sourcemapOnly = context.sourcemapOnly,
 	}
 	for _, pattern in project.globIgnorePaths do
 		table.insert(inner.ignoreRules, { glob = pattern, base = project.folder })
@@ -466,12 +589,17 @@ snapshotProjectFile = function(
 end
 
 -- The snapshot of a whole project, from the absolute path of its project file.
-function snapshot.fromProject(projectPath: string, files: vfsLib.Vfs?): (Snapshot, projectLib.Project)
+function snapshot.fromProject(
+	projectPath: string,
+	files: vfsLib.Vfs?,
+	options: Options?
+): (Snapshot, projectLib.Project)
 	local context: Context = {
 		ignoreRules = {},
 		syncRules = {},
 		emitLegacyScripts = true,
 		vfs = files or vfsLib.new(),
+		sourcemapOnly = if options then options.sourcemapOnly else nil,
 	}
 	local root, project = snapshotProjectFile(context, projectPath, nil)
 	if not root then
@@ -488,6 +616,7 @@ export type RefLookup = {
 	idToNode: { [string]: Snapshot },
 	duplicates: { [string]: boolean },
 	origToNode: { [any]: Snapshot },
+	attrsCache: { [Snapshot]: { [string]: any } }?,
 }
 
 local db = roblox.getReflectionDatabase()
@@ -523,9 +652,8 @@ function snapshot.effectiveAttributes(node: Snapshot): { [string]: any }?
 		return if type(attrs) == "table" then attrs else nil
 	end
 	if node.instance then
-		local ok, instAttrs = pcall(function()
-			return (node.instance :: roblox.Instance):GetAttributes()
-		end)
+		local inst = node.instance :: roblox.Instance
+		local ok, instAttrs = pcall(inst.GetAttributes, inst)
 		if ok and type(instAttrs) == "table" and next(instAttrs) ~= nil then
 			return instAttrs
 		end
@@ -539,9 +667,14 @@ local function collectRefNode(node: Snapshot, lookup: RefLookup)
 	end
 	local id = node.refId
 	local attrs = snapshot.effectiveAttributes(node)
-	if attrs and attrs.Rojo_Id ~= nil then
-		if type(attrs.Rojo_Id) == "string" and utf8.len(attrs.Rojo_Id) ~= nil then
-			id = attrs.Rojo_Id
+	if attrs then
+		if lookup.attrsCache then
+			lookup.attrsCache[node] = attrs
+		end
+		if attrs.Rojo_Id ~= nil then
+			if type(attrs.Rojo_Id) == "string" and utf8.len(attrs.Rojo_Id) ~= nil then
+				id = attrs.Rojo_Id
+			end
 		end
 	end
 	if id ~= nil then
@@ -564,6 +697,7 @@ function snapshot.refLookup(root: Snapshot): RefLookup
 		idToNode = {},
 		duplicates = {},
 		origToNode = {},
+		attrsCache = {},
 	}
 	collectRefNode(root, lookup)
 	return lookup
@@ -571,7 +705,9 @@ end
 
 function snapshot.targetRefs(node: Snapshot, lookup: RefLookup): { [string]: Snapshot }
 	local out: { [string]: Snapshot } = {}
-	local attrs = snapshot.effectiveAttributes(node)
+	local attrs: { [string]: any }? = if lookup.attrsCache
+		then lookup.attrsCache[node]
+		else snapshot.effectiveAttributes(node)
 	if not attrs then
 		return out
 	end

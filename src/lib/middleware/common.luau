@@ -44,6 +44,7 @@ export type Context = {
 	syncRules: { SyncRule },
 	emitLegacyScripts: boolean,
 	vfs: vfsLib.Vfs,
+	sourcemapOnly: boolean?,
 }
 
 -- A middleware: the snapshot of one file named `name` (the file name without the rule's suffix), or nil when the
@@ -84,15 +85,26 @@ function common.setAttributes(target: Snapshot, raw: any, origin: string)
 end
 
 -- `<name>.meta.json` next to a file, or `init.meta.json` in a folder (meta_file.rs).
-function common.applyMeta(context: Context, target: Snapshot, metaPath: string, isDirectory: boolean)
-	if vfsLib.isFile(context.vfs, metaPath) then
+function common.applyMeta(
+	context: Context,
+	target: Snapshot,
+	metaPath: string,
+	isDirectory: boolean,
+	listing: vfsLib.Listing?,
+	lowerMetaName: string?
+)
+	if context.sourcemapOnly and not isDirectory then
+		table.insert(target.relevantPaths, metaPath)
+		return
+	end
+	local exists = if listing and lowerMetaName
+		then vfsLib.isFileInListing(context.vfs, listing, lowerMetaName, metaPath)
+		else vfsLib.isFile(context.vfs, metaPath)
+	if exists then
 		local origin = pathLib.display(metaPath)
 		local raw = jsonc.readFile(metaPath)
 		if type(raw) ~= "table" then
 			fail(`{origin}: a meta file must be a JSON object`)
-		end
-		if raw.ignoreUnknownInstances ~= nil then
-			target.ignoreUnknownInstances = raw.ignoreUnknownInstances == true
 		end
 		if isDirectory and type(raw.className) == "string" then
 			if target.className ~= "Folder" then
@@ -102,37 +114,92 @@ function common.applyMeta(context: Context, target: Snapshot, metaPath: string, 
 			end
 			target.className = raw.className
 		end
-		if type(raw.properties) == "table" then
-			for propName, value in raw.properties do
-				common.setProperty(target, propName, value, origin)
+		if not context.sourcemapOnly then
+			if raw.ignoreUnknownInstances ~= nil then
+				target.ignoreUnknownInstances = raw.ignoreUnknownInstances == true
 			end
-		end
-		if type(raw.attributes) == "table" and next(raw.attributes) ~= nil then
-			common.setAttributes(target, raw.attributes, origin)
-		end
-		if raw.id ~= nil then
-			if type(raw.id) ~= "string" then
-				fail(`{origin}: id must be a string`)
+			if type(raw.properties) == "table" then
+				for propName, value in raw.properties do
+					common.setProperty(target, propName, value, origin)
+				end
 			end
-			if target.refId ~= nil then
-				fail(`{origin}: cannot specify an ID using {origin} (instance has an ID from somewhere else)`)
+			if type(raw.attributes) == "table" and next(raw.attributes) ~= nil then
+				common.setAttributes(target, raw.attributes, origin)
 			end
-			target.refId = raw.id
+			if raw.id ~= nil then
+				if type(raw.id) ~= "string" then
+					fail(`{origin}: id must be a string`)
+				end
+				if target.refId ~= nil then
+					fail(
+						`{origin}: cannot specify an ID using {origin} (instance has an ID from somewhere else)`
+					)
+				end
+				target.refId = raw.id
+			end
 		end
 	end
 	table.insert(target.relevantPaths, metaPath)
 end
 
 -- `<name>.meta.json(c)` next to `filePath`.
-function common.applyAdjacentMeta(context: Context, target: Snapshot, filePath: string, name: string)
-	local folder = pathLib.parent(filePath)
-	common.applyMeta(context, target, pathLib.join(folder, name .. ".meta.json"), false)
-	common.applyMeta(context, target, pathLib.join(folder, name .. ".meta.jsonc"), false)
+function common.applyAdjacentMeta(
+	context: Context,
+	target: Snapshot,
+	filePath: string,
+	name: string,
+	folder: string?,
+	listing: vfsLib.Listing?
+)
+	local dir = folder or pathLib.parent(filePath)
+	local dirListing = listing or vfsLib.list(context.vfs, dir)
+	local jsonName = name .. ".meta.json"
+	local jsoncName = name .. ".meta.jsonc"
+	local lowerBase = string.lower(name)
+	local lowerJson = lowerBase .. ".meta.json"
+	local lowerJsonc = lowerBase .. ".meta.jsonc"
+	if context.sourcemapOnly then
+		local jsonPath = pathLib.joinChild(dir, jsonName)
+		local jsoncPath = pathLib.joinChild(dir, jsoncName)
+		if dirListing then
+			if not dirListing.lower[lowerJson] then
+				vfsLib.markNone(context.vfs, jsonPath)
+			end
+			if not dirListing.lower[lowerJsonc] then
+				vfsLib.markNone(context.vfs, jsoncPath)
+			end
+		end
+		table.insert(target.relevantPaths, jsonPath)
+		table.insert(target.relevantPaths, jsoncPath)
+		return
+	end
+	common.applyMeta(context, target, pathLib.joinChild(dir, jsonName), false, dirListing, lowerJson)
+	common.applyMeta(context, target, pathLib.joinChild(dir, jsoncName), false, dirListing, lowerJsonc)
 end
 
-function common.applyDirectoryMeta(context: Context, target: Snapshot, folder: string)
-	common.applyMeta(context, target, pathLib.join(folder, "init.meta.json"), true)
-	common.applyMeta(context, target, pathLib.join(folder, "init.meta.jsonc"), true)
+function common.applyDirectoryMeta(
+	context: Context,
+	target: Snapshot,
+	folder: string,
+	listing: vfsLib.Listing?
+)
+	local dirListing = listing or vfsLib.list(context.vfs, folder)
+	common.applyMeta(
+		context,
+		target,
+		pathLib.joinChild(folder, "init.meta.json"),
+		true,
+		dirListing,
+		"init.meta.json"
+	)
+	common.applyMeta(
+		context,
+		target,
+		pathLib.joinChild(folder, "init.meta.jsonc"),
+		true,
+		dirListing,
+		"init.meta.jsonc"
+	)
 end
 
 -- A text file that must be UTF-8, with CRLF line ends turned into LF (as Rojo does for scripts).
@@ -141,7 +208,10 @@ function common.readSource(filePath: string): string
 	if not utf8.len(contents) then
 		fail(`{pathLib.display(filePath)}: not valid UTF-8`)
 	end
-	return (string.gsub(contents, "\r\n", "\n"))
+	if string.find(contents, "\r\n", 1, true) then
+		return (string.gsub(contents, "\r\n", "\n"))
+	end
+	return contents
 end
 
 return common

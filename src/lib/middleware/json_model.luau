@@ -54,7 +54,8 @@ local function buildSnapshot(
 	raw: any,
 	overrideName: string?,
 	relevantPaths: { string },
-	origin: string
+	origin: string,
+	sourcemapOnly: boolean?
 ): Snapshot
 	if type(raw) ~= "table" or (next(raw) ~= nil and isArray(raw)) then
 		fail(`{origin}: file is not a valid JSON model`)
@@ -89,31 +90,33 @@ local function buildSnapshot(
 			fail(`{origin}: children must be an array`)
 		end
 		for _, child in rawChildren do
-			table.insert(result.children, buildSnapshot(child, nil, {}, origin))
+			table.insert(result.children, buildSnapshot(child, nil, {}, origin, sourcemapOnly))
 		end
 	end
 
-	local rawProperties = tableField(raw, "properties", "Properties", origin)
-	if rawProperties then
-		local propNames: { string } = {}
-		for propName in rawProperties do
-			table.insert(propNames, propName)
+	if not sourcemapOnly then
+		local rawProperties = tableField(raw, "properties", "Properties", origin)
+		if rawProperties then
+			local propNames: { string } = {}
+			for propName in rawProperties do
+				table.insert(propNames, propName)
+			end
+			table.sort(propNames)
+			for _, propName in propNames do
+				common.setProperty(result, propName, rawProperties[propName], origin)
+			end
 		end
-		table.sort(propNames)
-		for _, propName in propNames do
-			common.setProperty(result, propName, rawProperties[propName], origin)
-		end
-	end
 
-	local rawAttributes = tableField(raw, "attributes", nil, origin)
-	if rawAttributes and next(rawAttributes) ~= nil then
-		common.setAttributes(result, rawAttributes, origin)
+		local rawAttributes = tableField(raw, "attributes", nil, origin)
+		if rawAttributes and next(rawAttributes) ~= nil then
+			common.setAttributes(result, rawAttributes, origin)
+		end
 	end
 
 	return result
 end
 
-local function snapshotJsonModel(_context: Context, filePath: string, name: string): Snapshot?
+local function snapshotJsonModel(context: Context, filePath: string, name: string): Snapshot?
 	local origin = pathLib.display(filePath)
 	local contents = fs.readFile(filePath)
 	if not utf8.len(contents) then
@@ -124,7 +127,7 @@ local function snapshotJsonModel(_context: Context, filePath: string, name: stri
 	end
 	local raw = jsonc.decode(contents, origin)
 	-- Top-level name/Name is ignored (legacy Rojo < 6.0 field); filename without suffix wins.
-	return buildSnapshot(raw, name, { filePath }, origin)
+	return buildSnapshot(raw, name, { filePath }, origin, context.sourcemapOnly)
 end
 
 return snapshotJsonModel

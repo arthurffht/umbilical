@@ -78,6 +78,20 @@ local function fail(message: string): never
 	error(message, 0)
 end
 
+local function setProp(target: any, name: string, value: any): any
+	target[name] = value
+	return nil
+end
+
+local function getProp(target: any, name: string): any
+	return target[name]
+end
+
+local function addTag(instance: roblox.Instance, tag: string): any
+	instance:AddTag(tag)
+	return nil
+end
+
 local function apply(
 	instance: roblox.Instance,
 	node: Snapshot,
@@ -89,6 +103,9 @@ local function apply(
 		if not node.instance or target.NeedsPivotMigration ~= true then
 			target.NeedsPivotMigration = false
 		end
+	end
+	if next(node.properties) == nil then
+		return
 	end
 	local names: { string } = {}
 	for name in node.properties do
@@ -102,44 +119,154 @@ local function apply(
 		if name == "ClassName" and value == node.className then
 			continue
 		end
-		local ok, err = pcall(function()
-			if name == values.ATTRIBUTES then
-				target.AttributesSerialize = attributes.encode(value)
-			elseif name == values.TAGS then
-				for _, tag in value do
-					instance:AddTag(tag)
+		local ok, err: any
+		if name == values.ATTRIBUTES then
+			ok, err = pcall(setProp, target, "AttributesSerialize", attributes.encode(value))
+		elseif name == values.TAGS then
+			ok = true
+			for _, tag in value do
+				local tagOk, tagErr = pcall(addTag, instance, tag)
+				if not tagOk then
+					ok = false
+					err = tagErr
+					break
 				end
-			else
-				target[name] = value
 			end
-		end)
+		else
+			ok, err = pcall(setProp, target, name, value)
+		end
 		if not ok then
 			fail(`{where}: cannot set {node.className}.{name}: {err}`)
 		end
 	end
 end
 
+local function mapClonedSubtree(
+	orig: roblox.Instance,
+	cloned: roblox.Instance,
+	origToCloned: { [roblox.Instance]: roblox.Instance },
+	refMap: { [roblox.Instance]: roblox.Instance }
+)
+	origToCloned[orig] = cloned
+	refMap[orig] = cloned
+	local origChildren = orig:GetChildren()
+	local clonedChildren = cloned:GetChildren()
+	for i = 1, #origChildren do
+		mapClonedSubtree(origChildren[i], clonedChildren[i], origToCloned, refMap)
+	end
+end
+
+local function childrenMatchOrig(node: Snapshot, orig: roblox.Instance): boolean
+	local origChildren = orig:GetChildren()
+	if #node.children ~= #origChildren then
+		return false
+	end
+	for i = 1, #origChildren do
+		local child = node.children[i]
+		local origChild = origChildren[i]
+		if child.instance ~= origChild or child.className ~= origChild.ClassName then
+			return false
+		end
+	end
+	return true
+end
+
 function dom.instantiate(root: Snapshot): roblox.Instance
 	local refMap: { [roblox.Instance]: roblox.Instance } = {}
+	local origToCloned: { [roblox.Instance]: roblox.Instance } = {}
 	local clonedNodes: { { orig: roblox.Instance, clone: roblox.Instance, node: Snapshot } } = {}
 	local nodeToInstance: { [Snapshot]: roblox.Instance } = {}
 	local orderedNodes: { { node: Snapshot, instance: roblox.Instance, where: string } } = {}
 
-	local function instantiate(node: Snapshot, parent: roblox.Instance?, where: string): roblox.Instance
+	-- Pre-collect all instances needing XML deserialization (exact Vector3/CFrame floats or unsupported enums)
+	-- and deserialize them in a single XML document batch instead of one deserializeModel call per instance.
+	local batchNodes: { Snapshot } = {}
+	local batchXml: { string } = {}
+	local batchSkipProps: { [Snapshot]: { [string]: boolean } } = {}
+	local function collectXmlBatch(node: Snapshot, parentClass: string?)
+		if
+			not (parentClass == "DataModel" and values.isService(node.className))
+			and not (node.instance and (node.instance :: roblox.Instance).ClassName == node.className)
+			and next(node.properties) ~= nil
+		then
+			local xmlParts: { string }? = nil
+			local skipProps: { [string]: boolean }? = nil
+			for propName, value in node.properties do
+				local kind = typeof(value)
+				if kind == "Vector3" or kind == "CFrame" or kind == "EnumItem" then
+					local xml = xmlProp(node.className, propName, value)
+					if xml then
+						if not xmlParts then
+							xmlParts = {}
+							skipProps = {}
+						end
+						table.insert(xmlParts :: { string }, xml)
+						local sp = skipProps :: { [string]: boolean }
+						sp[propName] = true
+					end
+				end
+			end
+			if xmlParts then
+				local idx = #batchNodes + 1
+				batchNodes[idx] = node
+				batchXml[idx] =
+					`<Item class="{node.className}" referent="{idx}"><Properties><string name="Name">x</string>{table.concat(
+						xmlParts
+					)}</Properties></Item>`
+				batchSkipProps[node] = skipProps :: { [string]: boolean }
+			end
+		end
+		for _, child in node.children do
+			collectXmlBatch(child, node.className)
+		end
+	end
+	collectXmlBatch(root, nil)
+
+	local preBuilt: { [Snapshot]: roblox.Instance } = {}
+	if #batchXml > 0 then
+		local doc = `<roblox version="4">{table.concat(batchXml)}</roblox>`
+		local ok, decoded = pcall(roblox.deserializeModel, doc)
+		if ok and #decoded == #batchNodes then
+			for i = 1, #batchNodes do
+				preBuilt[batchNodes[i]] = decoded[i]
+			end
+		end
+	end
+
+	local function instantiate(
+		node: Snapshot,
+		parent: roblox.Instance?,
+		where: string
+	): (roblox.Instance, boolean)
 		local instance: roblox.Instance
 		local skipProps: { [string]: boolean }? = nil
+		local childrenPreattached = false
 		if parent and parent.ClassName == "DataModel" and values.isService(node.className) then
 			instance = (parent :: any):GetService(node.className)
 		elseif node.instance and (node.instance :: roblox.Instance).ClassName == node.className then
-			-- Clone without children so snapshot.children controls hierarchy while keeping every file property.
 			local orig = node.instance :: roblox.Instance
-			local cloned = orig:Clone()
-			for _, child in cloned:GetChildren() do
-				child:Destroy()
+			local existingClone = origToCloned[orig]
+			if not existingClone then
+				local clonedRoot = orig:Clone()
+				mapClonedSubtree(orig, clonedRoot, origToCloned, refMap)
+				existingClone = clonedRoot
 			end
-			instance = cloned
-			refMap[orig] = cloned
-			table.insert(clonedNodes, { orig = orig, clone = cloned, node = node })
+			instance = existingClone
+			if childrenMatchOrig(node, orig) then
+				childrenPreattached = true
+			else
+				for _, child in instance:GetChildren() do
+					if origToCloned[child] then
+						child.Parent = nil
+					else
+						child:Destroy()
+					end
+				end
+				table.insert(clonedNodes, { orig = orig, clone = instance, node = node })
+			end
+		elseif preBuilt[node] then
+			instance = preBuilt[node]
+			skipProps = batchSkipProps[node]
 		else
 			local xmlParts: { string } = {}
 			for propName, value in node.properties do
@@ -172,31 +299,31 @@ function dom.instantiate(root: Snapshot): roblox.Instance
 		end
 		nodeToInstance[node] = instance
 		table.insert(orderedNodes, { node = node, instance = instance, where = where })
-		instance.Name = node.name
+		if instance.Name ~= node.name then
+			instance.Name = node.name
+		end
 		apply(instance, node, where, skipProps)
 		for _, child in node.children do
-			local childInstance = instantiate(child, instance, `{where}.{child.name}`)
-			childInstance.Parent = instance
+			local childInstance, childPreattached = instantiate(child, instance, `{where}.{child.name}`)
+			if not childrenPreattached or not childPreattached then
+				childInstance.Parent = instance
+			end
 		end
-		return instance
+		return instance, childrenPreattached
 	end
 
 	local result = instantiate(root, nil, root.name)
-	-- Cloning individual nodes does not remap internal Refs; rebuild them once the whole tree exists.
+	-- Remap internal Refs only for cloned nodes whose subtree structure was modified.
 	for _, entry in clonedNodes do
 		for _, propName in snapshotLib.refPropertiesOf(entry.orig.ClassName) do
 			if entry.node.properties[propName] ~= nil then
 				continue
 			end
-			local ok, value = pcall(function()
-				return (entry.orig :: any)[propName]
-			end)
+			local ok, value = pcall(getProp, entry.orig, propName)
 			local kind = if ok then typeof(value) else ""
 			if kind == "Instance" then
 				local mapped = refMap[value]
-				pcall(function()
-					(entry.clone :: any)[propName] = mapped
-				end)
+				pcall(setProp, entry.clone, propName, mapped)
 			end
 		end
 	end
@@ -204,19 +331,19 @@ function dom.instantiate(root: Snapshot): roblox.Instance
 	local lookup = snapshotLib.refLookup(root)
 	for _, entry in orderedNodes do
 		local refs = snapshotLib.targetRefs(entry.node, lookup)
-		local propNames: { string } = {}
-		for propName in refs do
-			table.insert(propNames, propName)
-		end
-		table.sort(propNames)
-		for _, propName in propNames do
-			local targetInstance = nodeToInstance[refs[propName]]
-			if targetInstance then
-				local ok, err = pcall(function()
-					(entry.instance :: any)[propName] = targetInstance
-				end)
-				if not ok then
-					fail(`{entry.where}: cannot set {entry.node.className}.{propName}: {err}`)
+		if next(refs) ~= nil then
+			local propNames: { string } = {}
+			for propName in refs do
+				table.insert(propNames, propName)
+			end
+			table.sort(propNames)
+			for _, propName in propNames do
+				local targetInstance = nodeToInstance[refs[propName]]
+				if targetInstance then
+					local ok, err = pcall(setProp, entry.instance, propName, targetInstance)
+					if not ok then
+						fail(`{entry.where}: cannot set {entry.node.className}.{propName}: {err}`)
+					end
 				end
 			end
 		end

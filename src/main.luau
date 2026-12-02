@@ -309,7 +309,7 @@ local function sourcemap(raw: { string })
 	local function generateOnce(): (snapshotLib.Snapshot, projectLib.Project)
 		local start = os.clock()
 		local files = vfsLib.new()
-		local root, project = snapshotLib.fromProject(projectPath, files)
+		local root, project = snapshotLib.fromProject(projectPath, files, { sourcemapOnly = true })
 		local encoded = sourcemapLib.encode(root, project.folder, {
 			includeNonScripts = includeNonScripts,
 			absolute = absolute,

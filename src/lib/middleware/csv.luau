@@ -201,7 +201,9 @@ end
 
 function csvMiddleware.snapshot(context: common.Context, filePath: string, name: string): common.Snapshot?
 	local result = common.new(name, "LocalizationTable", { filePath })
-	result.properties.Contents = csvMiddleware.convertContents(filePath)
+	if not context.sourcemapOnly then
+		result.properties.Contents = csvMiddleware.convertContents(filePath)
+	end
 	common.applyAdjacentMeta(context, result, filePath, name)
 	return result
 end

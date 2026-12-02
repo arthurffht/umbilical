@@ -39,12 +39,12 @@ local function toLuaLiteral(node: jsonc.JsonValue): luaLiteral.Value
 end
 
 function jsonMiddleware.snapshot(context: common.Context, filePath: string, name: string): common.Snapshot?
-	local contents = fs.readFile(filePath)
-	local parsed = jsonc.parseAst(contents, pathLib.display(filePath))
-	local source = luaLiteral.formatReturn(toLuaLiteral(parsed))
-
 	local result = common.new(name, "ModuleScript", { filePath })
-	result.properties.Source = source
+	if not context.sourcemapOnly then
+		local contents = fs.readFile(filePath)
+		local parsed = jsonc.parseAst(contents, pathLib.display(filePath))
+		result.properties.Source = luaLiteral.formatReturn(toLuaLiteral(parsed))
+	end
 	common.applyAdjacentMeta(context, result, filePath, name)
 	return result
 end
