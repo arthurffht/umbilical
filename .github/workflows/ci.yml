@@ -40,4 +40,4 @@ jobs:
       - name: Package (dry run)
         run: |
           lune run scripts/package.luau
-          { echo '### Release files (dry run - ${{ matrix.os }})'; echo '```'; cat dist/SHA256SUMS; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo '### Release files (dry run - ${{ matrix.os }})'; echo '```'; cat dist/SHA256SUMS.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
