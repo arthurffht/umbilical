@@ -264,7 +264,7 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 	versionBadge.BackgroundTransparency = 1
 	versionBadge.FontFace = FONT_MONO
 	versionBadge.TextSize = 11
-	versionBadge.Text = "0.2.0"
+	versionBadge.Text = "0.3.0"
 	versionBadge.Parent = header
 	flex(versionBadge, Enum.UIFlexMode.None)
 

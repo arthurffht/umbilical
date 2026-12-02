@@ -24,7 +24,7 @@ A client that loses the connection reconnects and gets a fresh `sync`.
 ## Client to server
 
 ```json
-{ "type": "hello", "protocol": 1, "client": "umbilical-plugin 0.2.0", "placeId": 0, "placeName": "Place1" }
+{ "type": "hello", "protocol": 1, "client": "umbilical-plugin 0.3.0", "placeId": 0, "placeName": "Place1" }
 ```
 `placeId` is checked against the project's `servePlaceIds` and `blockedPlaceIds` when they are set.
 
@@ -54,7 +54,7 @@ Answer to a server `request`.
 ## Server to client
 
 ```json
-{ "type": "welcome", "protocol": 1, "server": "umbilical 0.2.0", "project": "Subframe", "clientId": 1, "mount": "game" }
+{ "type": "welcome", "protocol": 1, "server": "umbilical 0.3.0", "project": "Subframe", "clientId": 1, "mount": "game" }
 { "type": "refused", "reason": "place 123 is not in servePlaceIds of Subframe" }
 { "type": "error", "message": "default.project.json: invalid JSON: ..." }
 { "type": "request", "id": "req-1", "action": "tree" | "eval" | "playtest", "params": { ... } }

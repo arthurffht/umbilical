@@ -20,9 +20,13 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
 - **Phase 3 (done, 2026-12-01, `docs/phase3.md`):** tests in the Studio you have open (`umbilical test --open` /
   `--hidden`), `umbilical mcp` tools (status, tree, logs, eval, playtest, test), live `LogService.MessageOut`
   streaming, redesigned theme-aware plugin UI (`plugin/UI.luau`) and custom icon (`assets/icon.png`).
-- **Phases 4 to 9 (next, `docs/roadmap.md`):** every Rojo project (4), macOS on Apple Silicon (5), speed at any size
-  (6), one tool instead of the toolchain (7), live Studio-to-files sync (8), 1.0 polish and proof (9). Each phase
-  has a measured gate; the scoreboard there defines "better than Rojo".
+- **Phase 4 (done, 2026-12-02, `docs/phase4.md`):** every Rojo file type and project feature (middlewares in
+  `src/lib/middleware/`), references, `build --watch/--plugin`, `sourcemap --watch`, serve writes `sourcemap.json`
+  and serves model projects. Gates: Rojo's 47 build tests and the 8-project corpus (`tests/corpus.json`), same bytes:
+  `lune run tests/parity.luau --corpus --strict`.
+- **Phases 5 to 9 (next, `docs/roadmap.md`):** macOS on Apple Silicon (5), speed at any size (6), one tool instead of
+  the toolchain (7), live Studio-to-files sync (8), 1.0 polish and proof (9). Each phase has a measured gate; the
+  scoreboard there defines "better than Rojo".
 
 ## Working with the user
 - Talk to the user in Brazilian Portuguese. Code, comments, docs and commit messages are in English.
@@ -72,3 +76,11 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
 - Studio's RunScript CLI mode loads installed plugins, and the plugin's WebSocket to 127.0.0.1 needed no permission
   prompt: `tests/studio.luau` tests the plugin in a hidden Studio. A place pins its server port with the Workspace
   attribute `UmbilicalPort`, so tests never sync into a Studio you have open.
+
+- Lune's property setter quantizes `Vector3` and `CFrame` values to 1/65536 (`0.123456789` reads back as
+  `0.123458862`, `1e-6` as 0); other types keep full f32 precision. `src/lib/dom.luau` creates such instances through
+  `roblox.deserializeModel` of a small XML document to keep Rojo's exact bytes.
+- Rojo's and Lune's XML output (`.rbxlx`/`.rbxmx`) use sequential referents, so equal builds give equal bytes; Lune's
+  XML reader rejects control characters such as U+0010 that Rojo writes in scripts.
+- Parallel worktrees run the same tests at once: never hard-code a port in a test (tests/serve.luau picks a free one).
+- The parity gate's `--corpus` fetches 8 projects into `build/corpus/` (first run about 3 minutes, then cached).

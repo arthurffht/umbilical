@@ -19,7 +19,7 @@ local testLib = require("./test")
 local vfsLib = require("./lib/vfs")
 local watcher = require("./lib/watcher")
 
-local VERSION = "0.2.0"
+local VERSION = "0.3.0"
 
 local USAGE = [[
 Umbilical: build, sync, test and MCP bridge between files, AI agents and Roblox Studio.

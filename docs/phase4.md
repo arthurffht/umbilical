@@ -39,16 +39,22 @@ Goal and gate: `docs/roadmap.md`, phase 4. This file is the working plan and the
 | 6 | `AttributesSerialize` byte difference | E | done |
 | 7 | Commands: `build --watch`, `build --plugin`, `sourcemap --watch`, serve writes `sourcemap.json`, serve of model projects | E | done (model mount not yet run in Studio) |
 | 8 | Corpus: pick 8 projects, `--corpus` in the parity gate | E (research), P | done |
-| 9 | References (`$id`, `Rojo_Target_*`, `Ref`) | E | after 3, 4 |
-| 10 | Mutation per file type, review, docs, v0.3.0 | P | |
+| 9 | References (`$id`, `Rojo_Target_*`, `Ref`) | E | done |
+| 10 | Mutation per file type, review, docs, v0.3.0 | P | done (release waits for the user) |
 
-## Results so far (2026-12-02)
+## Results (2026-12-02)
 - Rojo build tests: 47 of 47 pass with `--strict` (`PENDING` is empty).
-- Corpus: 7 of 8 projects build to the same bytes and sourcemaps as Rojo, including NevermoreEngine (2.6 MB,
-  2,447 instances) and Adonis (84 model files). roblox-gear waits for references (item 9).
+- Corpus: 8 of 8 projects build to the same bytes (binary and XML) and sourcemaps as Rojo, including NevermoreEngine
+  (2.6 MB, 2,447 instances), Adonis (84 model files) and roblox-gear (references). Full gate
+  `lune run tests/parity.luau --corpus --strict`: 305 checks ok, nothing pending.
+- `lune run scripts/check.luau --exe`: CHECK OK (also against `build/umbilical.exe`); `tests/studio.luau`: STUDIO OK.
+- References follow Rojo: ids from `$id`, `id` in `.model.json` and `.meta.json`, and the `Rojo_Id` attribute; an id
+  resolves only when exactly one instance has it; `Rojo_Target_<Prop>` sets the Ref after the whole tree exists and
+  both attributes stay in the built file; an unknown id leaves the Ref empty. Serve sends `{ "Ref": "<id>" }`.
 - Mutations planted by the planner and caught by the gate: attribute Float32/Int32, sync rule `exclude` and
   suffix, JSON/TOML/YAML key order, number formatting, string escaping, CSV language order (the fixture had to be
-  strengthened first), `init.csv`, Ref remapping and NeedsPivotMigration in model files.
+  strengthened first), `init.csv`, Ref remapping and NeedsPivotMigration in model files, `Rojo_Target_` resolution,
+  the exact-float path for Vector3/CFrame.
 - Value types Lune 0.11 cannot write, so Umbilical reports them by name: MaterialColors, SecurityCapabilities,
   NetAssetRef, UniqueId (Lune drops it when serializing), Region3 (no property uses it), Region3int16 (Rojo cannot
   encode it either). `{ "OptionalCFrame": null }` is not distinguished from an empty object.

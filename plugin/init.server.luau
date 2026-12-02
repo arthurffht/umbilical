@@ -13,7 +13,7 @@ local Logs = require(script.Logs)
 local UI = require(script.UI)
 
 local PROTOCOL = 1
-local VERSION = "0.2.0"
+local VERSION = "0.3.0"
 local DEFAULT_PORT = 34873
 local RETRY_SECONDS = 2
 local REFUSED_RETRY_SECONDS = 10

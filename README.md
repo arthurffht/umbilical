@@ -37,9 +37,9 @@ If you build Roblox games from an external editor with Git and coding agents, fo
 
 ### How it compares to Rojo
 
-| Capability | Umbilical `v0.2.0` | Rojo `7.7.1` |
+| Capability | Umbilical `v0.3.0` | Rojo `7.7.1` |
 |---|---|---|
-| `default.project.json`, `*.meta.json`, JSONC, `globIgnorePaths` | Byte-identical `build` & `sourcemap` | Reference implementation |
+| Every Rojo file type and project feature: scripts, `.meta.json`, `.model.json`, `.json`, `.toml`, `.yaml`, `.csv`/`init.csv`, `.txt`, `.rbxm`/`.rbxmx`, `syncRules`, references (`$id`, `Rojo_Target_*`), JSONC, `globIgnorePaths` | Byte-identical `build` & `sourcemap`, checked on Rojo's 47 build tests and 8 open-source projects | Reference implementation |
 | Live file sync to Roblox Studio (`serve`) | Full-tree diff on every save batch | Incremental middleware watcher |
 | Live `LogService.MessageOut` streaming to CLI | `umbilical logs [-f]` | — |
 | Edit-mode Luau evaluation from CLI | `umbilical eval` (no `LoadStringEnabled`) | — |
@@ -59,14 +59,14 @@ umbilical plugin install
 umbilical doctor
 ```
 
-Or download `umbilical-0.2.0-windows-x86_64.zip` from [Releases](https://github.com/arthurffht/umbilical/releases/latest), drop `umbilical.exe` on your `PATH`, and run `umbilical plugin install`. Restart Roblox Studio once so it loads `Umbilical.rbxm` and the Dark/Light Ribbon icons.
+Or download `umbilical-0.3.0-windows-x86_64.zip` from [Releases](https://github.com/arthurffht/umbilical/releases/latest), drop `umbilical.exe` on your `PATH`, and run `umbilical plugin install`. Restart Roblox Studio once so it loads `Umbilical.rbxm` and the Dark/Light Ribbon icons.
 
 `umbilical doctor` verifies your entire setup in under a second:
 
 ```text
-umbilical doctor (v0.2.0)
+umbilical doctor (v0.3.0)
   ok   Roblox Studio: 1 install(s) found (version-7f4fdf0456f844a4)
-  ok   Studio plugin: up to date (0.2.0, 27130 bytes)
+  ok   Studio plugin: up to date (0.3.0, 27130 bytes)
   ok   Plugin icons: Dark and Light icons installed
   ok   Hidden test flags: StudioDelayRenderThrottleOnFocusLoss configured
   ok   File watcher (csc.exe): available
@@ -257,7 +257,7 @@ Measured on Windows 10 (i7-3770, 16 GB RAM) against [Subframe](https://github.co
 | File save → live patch delivered (includes 30 ms debounce) | 47 ms median |
 | Branch switch (41 files replaced at once) | 80–146 ms |
 | Idle footprint (`umbilical serve` + C# watcher) | 0% CPU, 31 MB RAM |
-| Release archive (`umbilical-0.2.0-windows-x86_64.zip`) | 5.6 MB |
+| Release archive (`umbilical-0.3.0-windows-x86_64.zip`) | 5.6 MB |
 
 ## Building from source
 

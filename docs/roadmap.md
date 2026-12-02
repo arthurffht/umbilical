@@ -27,7 +27,7 @@ The one count where Rojo stays ahead is Linux desktop and Intel Macs, by choice.
 Size: S (days), M (one to two weeks), L (more). Who: P = planner (Claude Opus, designs and verifies), E = executor
 (Gemini, mechanical tasks from the planner, reviewed and mutation-tested before merge).
 
-### Phase 4. Every Rojo project (M; P designs, E implements per file type) -> v0.3
+### Phase 4. Every Rojo project (M; P designs, E implements per file type) -> v0.3 (done 2026-12-02)
 - File types: `.json` modules, `.model.json(c)`, `.rbxm`/`.rbxmx` inside the tree, `.csv` localization tables,
   `.toml`, `.yaml`, `init.csv`.
 - Project features: `syncRules`, references (`$id`, `Rojo_Target_*` attributes to Ref properties), every value
