@@ -32,6 +32,14 @@ local wire = require("../src/lib/wire")
 
 type Snapshot = snapshotLib.Snapshot
 
+-- Only one Studio test on this machine at a time (other checkouts share Studio's plugin folder).
+local studioLock = require("./lib/studio_lock")
+local releaseLock = studioLock.acquire("tests/studio.luau")
+local function exitTest(code: number): never
+	releaseLock()
+	return process.exit(code)
+end
+
 local SHOW = table.find(process.args, "--show") ~= nil
 local exeIndex = table.find(process.args, "--exe")
 local EXE = if exeIndex then process.args[exeIndex + 1] else nil
@@ -165,7 +173,7 @@ local function serverStatus(): any?
 end
 if serverStatus() then
 	print(`FAIL port {SERVER_PORT} is busy: stop that umbilical serve first`)
-	process.exit(1)
+	exitTest(1)
 end
 
 local serveArgs = { "serve", PROJECT, "--port", tostring(SERVER_PORT) }
@@ -990,7 +998,7 @@ if FIXTURE then
 
 	if serverStatusAt(MODEL_PORT) then
 		print(`FAIL port {MODEL_PORT} is busy: stop that umbilical serve first`)
-		process.exit(1)
+		exitTest(1)
 	end
 
 	fs.writeDir(MODEL_WORK)
@@ -1053,7 +1061,7 @@ if failures > 0 then
 		print("  " .. line)
 	end
 	print(`STUDIO FAILED: {failures} check(s)`)
-	process.exit(1)
+	exitTest(1)
 end
 print("STUDIO OK")
-process.exit(0)
+exitTest(0)
