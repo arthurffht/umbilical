@@ -10,8 +10,10 @@ Goal and gate: `docs/roadmap.md`, phase 4. This file is the working plan and the
    Baseline (2026-12-02): 32 of 47 pass; pending: attributes (4 bytes of `AttributesSerialize`), csv (4), json (1),
    json model (2), rbxm/rbxmx (4), syncRules (3).
 2. **Our own fixtures** for what the build tests do not cover: `.toml`, `.yaml`, references, every value type.
-3. **Corpus.** 8 open-source Rojo projects pinned by commit (`tests/corpus.luau`): same bytes, same sourcemaps,
-   `tests/serve.luau`-style mirror on each.
+3. **Corpus.** 8 open-source Rojo projects pinned by commit in `tests/corpus.json` and fetched into `build/corpus/`
+   by `tests/lib/corpus.luau`. Run with `lune run tests/parity.luau --corpus` (or `lune run scripts/check.luau --corpus`;
+   use `--only corpus-<name>` to run a single project): same bytes, same XML trees, same sourcemaps, with failing
+   projects tracked in `CORPUS_PENDING` (and later a `tests/serve.luau`-style mirror on each).
 4. **Mutation per file type**: the planner breaks each middleware on purpose and the gate must fail.
 
 ## Design

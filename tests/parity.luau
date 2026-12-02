@@ -2,13 +2,14 @@
 -- Parity gate against Rojo: builds every case with `rojo` and with Umbilical and requires the same bytes (binary
 -- places and models, sourcemaps) or the same instance tree (XML files, whose referents are random).
 --
---   lune run tests/parity.luau [--subframe <folder>] [--exe <umbilical.exe>] [--only <text>] [--strict]
+--   lune run tests/parity.luau [--subframe <folder>] [--exe <umbilical.exe>] [--only <text>] [--strict] [--corpus]
 --
 -- Subframe defaults to ../subframe and is skipped when absent. With --exe the compiled executable is tested
 -- instead of `lune run src/main.luau`. The cases also include every project of Rojo 7.7.1's own build tests
 -- (rojo-test/build-tests, cloned into build/rojo-src on first use); the ones Umbilical does not handle yet are in
--- `PENDING` and are reported as "todo" without failing the gate, unless --strict. --only keeps the cases whose
--- name contains the text.
+-- `PENDING` and are reported as "todo" without failing the gate, unless --strict. With --corpus the 8 open-source
+-- Rojo projects in tests/corpus.json are also fetched into build/corpus/ and compared (cases that still differ are
+-- listed in `CORPUS_PENDING`). --only keeps the cases whose name contains the text.
 
 local fs = require("@lune/fs")
 local process = require("@lune/process")
@@ -16,6 +17,7 @@ local process = require("@lune/process")
 local jsonc = require("../src/lib/jsonc")
 local chunks = require("./lib/chunks")
 local compare = require("./lib/compare")
+local corpus = require("./lib/corpus")
 
 local function option(name: string): string?
 	local index = table.find(process.args, name)
@@ -27,6 +29,7 @@ local subframe = option("--subframe") or "../subframe"
 local exe = option("--exe")
 local only = option("--only")
 local strict = table.find(process.args, "--strict") ~= nil
+local useCorpus = table.find(process.args, "--corpus") ~= nil
 
 local ROJO_REV = "v7.7.1"
 local ROJO_SRC = "build/rojo-src"
@@ -45,6 +48,24 @@ local PENDING: { [string]: boolean } = {
 	rbxmx_in_folder = true,
 	rbxmx_ref = true,
 	weldconstraint = true,
+}
+
+-- Corpus projects (tests/corpus.json) that Umbilical does not pass yet.
+local CORPUS_PENDING: { [string]: boolean } = {
+	-- .rbxlx deserialize fails on U+0010 control character in a script (.rbxl and sourcemaps pass)
+	vesteria = true,
+	-- .json files are not supported by Umbilical yet
+	["rbx-util"] = true,
+	-- Rbxmx files are not supported by Umbilical yet
+	["vmf-importer-plugin"] = true,
+	-- nested project tree is empty (node_modules.project.json)
+	nevermore = true,
+	-- Rbxmx files are not supported by Umbilical yet
+	adonis = true,
+	-- Toml files are not supported by Umbilical yet
+	["rbx-bufferize"] = true,
+	-- .model.json files are not supported by Umbilical yet
+	["roblox-gear"] = true,
 }
 
 type Case = { name: string, project: string, outputs: { string }, pending: boolean? }
@@ -113,6 +134,22 @@ for _, testName in buildTests do
 		outputs = if isPlace then { "rbxl" } else { "rbxm", "rbxmx" },
 		pending = PENDING[testName],
 	})
+end
+
+if useCorpus then
+	for _, entry in corpus.load() do
+		local name = `corpus-{entry.name}`
+		if only and not string.find(name, only, 1, true) then
+			continue
+		end
+		local project = corpus.ensure(entry)
+		table.insert(cases, {
+			name = name,
+			project = project,
+			outputs = { entry.output, entry.output .. "x" },
+			pending = CORPUS_PENDING[entry.name],
+		})
+	end
 end
 
 if only then
@@ -202,7 +239,12 @@ for _, case in cases do
 		if not isXml and rojoBytes == ownBytes then
 			report(true, `{line}: same bytes, {#ownBytes} bytes {timing}`)
 		else
-			local diffs, count = compare.files(rojoBytes, ownBytes, rojoFile)
+			local ok, diffsOrErr, count = pcall(compare.files, rojoBytes, ownBytes, rojoFile)
+			if not ok then
+				report(false, line, { `compare failed: {tostring(diffsOrErr)}` })
+				continue
+			end
+			local diffs = diffsOrErr :: { string }
 			if not isXml and #diffs == 0 then
 				diffs = { "same instances but different bytes:" }
 				for _, chunk in chunks.diff(rojoBytes, ownBytes) do
@@ -248,10 +290,15 @@ for _, case in cases do
 end
 
 if pendingFailures > 0 then
-	print(`todo: {pendingFailures} check(s) of pending Rojo build tests still differ`)
+	print(`todo: {pendingFailures} check(s) of pending cases still differ`)
 end
 if #passingPending > 0 then
-	print(`pending cases that now pass (remove them from PENDING): {table.concat(passingPending, ", ")}`)
+	print(
+		`pending cases that now pass (remove them from PENDING/CORPUS_PENDING): {table.concat(
+			passingPending,
+			", "
+		)}`
+	)
 end
 if failures > 0 then
 	print(`PARITY FAILED: {failures} check(s)`)

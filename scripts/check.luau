@@ -2,10 +2,11 @@
 -- Every check, in order: plugin build, formatting (StyLua), types (luau-lsp; the plugin against Roblox's type
 -- definitions), unit tests, parity with Rojo, serve end to end.
 --
---   lune run scripts/check.luau [--fix] [--exe] [--studio]
+--   lune run scripts/check.luau [--fix] [--exe] [--studio] [--corpus]
 --
 -- --fix formats instead of checking the format. --exe also builds build/umbilical.exe and runs the parity and serve
 -- tests against it. --studio also runs the plugin in a hidden Roblox Studio (tests/studio.luau, about 25 s).
+-- --corpus also passes --corpus to tests/parity.luau to test the open-source projects in tests/corpus.json.
 
 local fs = require("@lune/fs")
 local net = require("@lune/net")
@@ -15,6 +16,7 @@ local serde = require("@lune/serde")
 local FIX = table.find(process.args, "--fix") ~= nil
 local EXE = table.find(process.args, "--exe") ~= nil
 local STUDIO = table.find(process.args, "--studio") ~= nil
+local CORPUS = table.find(process.args, "--corpus") ~= nil
 local CODE = {
 	"src/main.luau",
 	"src/cli.luau",
@@ -130,16 +132,20 @@ if defs() then
 	)
 end
 step("unit tests", "lune", { "run", "tests/unit.luau" })
-step("parity with rojo (lune run)", "lune", { "run", "tests/parity.luau" })
+local parityArgs = { "run", "tests/parity.luau" }
+if CORPUS then
+	table.insert(parityArgs, "--corpus")
+end
+step("parity with rojo (lune run)", "lune", parityArgs)
 step("serve end to end (lune run)", "lune", { "run", "tests/serve.luau" })
 step("mcp end to end (lune run)", "lune", { "run", "tests/mcp.luau" })
 if EXE then
 	step("build umbilical.exe", "lune", { "run", "scripts/exe.luau" })
-	step(
-		"parity with rojo (umbilical.exe)",
-		"lune",
-		{ "run", "tests/parity.luau", "--exe", "build/umbilical.exe" }
-	)
+	local exeParityArgs = { "run", "tests/parity.luau", "--exe", "build/umbilical.exe" }
+	if CORPUS then
+		table.insert(exeParityArgs, "--corpus")
+	end
+	step("parity with rojo (umbilical.exe)", "lune", exeParityArgs)
 	step(
 		"serve end to end (umbilical.exe)",
 		"lune",
