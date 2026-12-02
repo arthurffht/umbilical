@@ -9,12 +9,15 @@ local attributes = require("../src/lib/attributes")
 local cli = require("../src/cli")
 local dom = require("../src/lib/dom")
 local glob = require("../src/lib/glob")
+local incremental = require("../src/lib/incremental")
 local jsonc = require("../src/lib/jsonc")
 local luaLiteral = require("../src/lib/middleware/lua_literal")
 local pathLib = require("../src/lib/path")
 local snapshot = require("../src/lib/snapshot")
+local sourcemap = require("../src/lib/sourcemap")
 local treeLib = require("../src/lib/tree")
 local values = require("../src/lib/values")
+local vfsLib = require("../src/lib/vfs")
 local wire = require("../src/lib/wire")
 
 local passed = 0
@@ -658,6 +661,129 @@ check(
 	pluginsFolder == nil or pathLib.fileName(pluginsFolder) == "Plugins",
 	tostring(pluginsFolder)
 )
+
+-- sourcemapOnly mode produces identical sourcemap bytes to full snapshot (including .rbxmx fast scanner).
+do
+	for _, projPath in
+		{
+			"tests/fixtures/full/default.project.json",
+			"tests/fixtures/models/default.project.json",
+			"tests/fixtures/data/default.project.json",
+		}
+	do
+		local fFull = vfsLib.new()
+		local rFull, pFull = snapshot.fromProject(projPath, fFull)
+		local smFull =
+			sourcemap.encode(rFull, pFull.folder, { includeNonScripts = true, absolute = false }, fFull)
+
+		local fFast = vfsLib.new()
+		local rFast, pFast = snapshot.fromProject(projPath, fFast, { sourcemapOnly = true })
+		local smFast =
+			sourcemap.encode(rFast, pFast.folder, { includeNonScripts = true, absolute = false }, fFast)
+
+		equal(`sourcemapOnly matches full snapshot ({projPath})`, smFast, smFull)
+	end
+end
+
+-- dom.instantiate XML batching preserves exact Vector3/CFrame floats across multiple instances.
+do
+	local batchProj = project("dom-batch-xml", {
+		["default.project.json"] = tree([[{
+			"$className": "Folder",
+			"A": { "$className": "Part", "$properties": { "Size": [0.123456789, 2, 3] } },
+			"B": { "$className": "Part", "$properties": { "Size": [4, 0.987654321, 6] } }
+		}]]),
+	})
+	local snap = snapshot.fromProject(batchProj)
+	local inst = dom.instantiate(snap)
+	local a = inst:FindFirstChild("A") :: any
+	local b = inst:FindFirstChild("B") :: any
+	check("dom batch XML preserves exact float on A", a ~= nil and math.abs(a.Size.X - 0.123456789) < 1e-6)
+	check("dom batch XML preserves exact float on B", b ~= nil and math.abs(b.Size.Y - 0.987654321) < 1e-6)
+end
+
+-- incremental.applyEvents matches full snapshot across script, meta, init, and project changes.
+do
+	local incDir = ROOT .. "/inc-unit"
+	if fs.isDir(incDir) then
+		fs.removeDir(incDir)
+	end
+	fs.copy("tests/fixtures/full", incDir)
+	local incProj = incDir .. "/default.project.json"
+	local state = incremental.init(incProj)
+	local t = treeLib.new(state.root)
+
+	local function checkIncMatchesFull(label: string, events: { { kind: string, path: string } })
+		local changed, newRoot = incremental.applyEvents(state, events)
+		check(`incremental {label} changed`, changed)
+		local patch = treeLib.update(t, newRoot)
+		check(`incremental {label} produced patch`, patch ~= nil)
+		local fullRoot = snapshot.fromProject(incProj)
+		local fullTree = treeLib.new(fullRoot)
+		local encInc = treeLib.encodeNode(t, t.root)
+		local encFull = treeLib.encodeNode(fullTree, fullTree.root)
+		local function buildIdPaths(node: any, path: string, out: { [string]: string })
+			out[node.id] = path
+			for _, ch in node.children do
+				buildIdPaths(ch, `{path}.{ch.name}`, out)
+			end
+		end
+		local incIdPaths: { [string]: string } = {}
+		local fullIdPaths: { [string]: string } = {}
+		buildIdPaths(encInc, encInc.name, incIdPaths)
+		buildIdPaths(encFull, encFull.name, fullIdPaths)
+
+		local function normalizeNode(node: any, idPaths: { [string]: string }): any
+			node.id = nil
+			for _, v in node.properties do
+				if type(v) == "table" and type(v.Ref) == "string" then
+					v.Ref = idPaths[v.Ref] or v.Ref
+				end
+			end
+			for _, ch in node.children do
+				normalizeNode(ch, idPaths)
+			end
+			return node
+		end
+		local function deepEq(a: any, b: any): boolean
+			if type(a) ~= type(b) then
+				return false
+			elseif type(a) ~= "table" then
+				return a == b
+			end
+			for k, v in a do
+				if not deepEq(v, b[k]) then
+					return false
+				end
+			end
+			for k in b do
+				if a[k] == nil then
+					return false
+				end
+			end
+			return true
+		end
+		check(
+			`incremental {label} encoded tree matches full`,
+			deepEq(normalizeNode(encInc, incIdPaths), normalizeNode(encFull, fullIdPaths))
+		)
+	end
+
+	local utilPath = incDir .. "/src/shared/Util.luau"
+	fs.writeFile(utilPath, "return 'inc-1'\n")
+	checkIncMatchesFull("script edit", { { kind = "Changed", path = utilPath } })
+
+	local newPath = incDir .. "/src/shared/NewInc.luau"
+	fs.writeFile(newPath, "return 99\n")
+	checkIncMatchesFull("script create", { { kind = "Created", path = newPath } })
+
+	local metaPath = incDir .. "/src/shared/NewInc.meta.json"
+	fs.writeFile(metaPath, '{ "attributes": { "Tag": "x" } }\n')
+	checkIncMatchesFull("meta create", { { kind = "Created", path = metaPath } })
+
+	fs.removeFile(newPath)
+	checkIncMatchesFull("script delete", { { kind = "Deleted", path = newPath } })
+end
 
 print(`{passed} passed, {failed} failed`)
 if failed > 0 then

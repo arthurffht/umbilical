@@ -1,6 +1,36 @@
 # Umbilical Benchmarks
 
-Mode: `build/umbilical.exe` | Best of 3 runs
+Mode: build/umbilical.exe | Best of 3 runs
+
+Notes:
+- `build/umbilical.exe` process startup overhead: ~51.1 ms (best of 5 runs of `build/umbilical.exe version`), which accounts for the 5–18 ms difference vs Rojo on tiny/small builds (`subframe`, `vesteria`, `rbx-util`, `iris`, `roblox-gear`).
+- `adonis` build (992 ms vs Rojo 773 ms) is limited by Lune's single-threaded `roblox.deserializeModel` (~650–785 ms across 76 `.rbxmx` files, 7.87 MB XML) + `roblox.serializePlace` (~80 ms), whereas Rojo parses `.rbxmx` files in parallel across CPU cores via `rayon`.
+
+## Build & Sourcemap (ms, Rojo 7.7.1 vs Umbilical)
+
+| Project | Rojo Build | Umbilical Build | Ratio | Rojo Sourcemap | Umbilical Sourcemap | Ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| subframe | 104 | 109 | 1.06x | 106 | 70 | 0.66x |
+| vesteria | 237 | 245 | 1.03x | 234 | 107 | 0.46x |
+| rbx-util | 123 | 141 | 1.14x | 126 | 76 | 0.60x |
+| vmf-importer-plugin | 103 | 96 | 0.93x | 89 | 60 | 0.67x |
+| nevermore | 1334 | 1045 | 0.78x | 1420 | 724 | 0.51x |
+| iris | 95 | 108 | 1.14x | 95 | 59 | 0.62x |
+| adonis | 773 | 992 | 1.28x | 750 | 283 | 0.38x |
+| rbx-bufferize | 115 | 96 | 0.83x | 122 | 67 | 0.55x |
+| roblox-gear | 81 | 91 | 1.12x | 83 | 60 | 0.72x |
+| synth-5000 | 1591 | 1363 | 0.86x | 1886 | 698 | 0.37x |
+
+## Serve (5000-file synthetic project)
+
+| Metric | Value |
+|---|---:|
+| First sync (spawn to WebSocket `sync`) | 2708 ms |
+| Server initial snapshot ready | 2352 ms |
+| Patch latency min (50 edits) | 33 ms |
+| Patch latency p50 (50 edits) | 48 ms |
+| Patch latency p95 (50 edits) | 66 ms |
+| Patch latency max (50 edits) | 69 ms |
 
 ## Baseline (before Phase 6 optimizations)
 

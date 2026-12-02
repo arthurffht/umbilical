@@ -171,7 +171,12 @@ local function childrenMatchOrig(node: Snapshot, orig: roblox.Instance): boolean
 	return true
 end
 
-function dom.instantiate(root: Snapshot): roblox.Instance
+export type InstantiateOptions = {
+	consumeInstances: boolean?,
+}
+
+function dom.instantiate(root: Snapshot, options: InstantiateOptions?): roblox.Instance
+	local consumeInstances = options ~= nil and options.consumeInstances == true
 	local refMap: { [roblox.Instance]: roblox.Instance } = {}
 	local origToCloned: { [roblox.Instance]: roblox.Instance } = {}
 	local clonedNodes: { { orig: roblox.Instance, clone: roblox.Instance, node: Snapshot } } = {}
@@ -247,9 +252,9 @@ function dom.instantiate(root: Snapshot): roblox.Instance
 			local orig = node.instance :: roblox.Instance
 			local existingClone = origToCloned[orig]
 			if not existingClone then
-				local clonedRoot = orig:Clone()
-				mapClonedSubtree(orig, clonedRoot, origToCloned, refMap)
-				existingClone = clonedRoot
+				local targetRoot = if consumeInstances then orig else orig:Clone()
+				mapClonedSubtree(orig, targetRoot, origToCloned, refMap)
+				existingClone = targetRoot
 			end
 			instance = existingClone
 			if childrenMatchOrig(node, orig) then
@@ -370,7 +375,7 @@ function dom.serialize(root: Snapshot, kind: OutputKind): string
 	elseif not isPlace and root.className == "DataModel" then
 		fail("this project's tree is a DataModel: build a place file (.rbxl or .rbxlx)")
 	end
-	local instance = dom.instantiate(root)
+	local instance = dom.instantiate(root, { consumeInstances = true })
 	if isPlace then
 		return roblox.serializePlace(instance :: any, xml)
 	end

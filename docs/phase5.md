@@ -43,3 +43,11 @@ and the Studio plugin. This file is the working plan and the log of results.
   project.
 - Plugin: every new feature and fixed bug has a step in `tests/studio.luau` (real hidden Studio).
 - Not verifiable here: Studio on a Mac (no Mac with Studio available yet).
+
+## Results (Phase 6: speed and incremental serve, 2026-12-02)
+- `lune run scripts/check.luau --exe`: **CHECK OK** (`build/umbilical.exe` 15,038,960 bytes; includes randomized incremental-vs-full serve fuzz test in `tests/serve.luau` and `sourcemapOnly`/XML-batch/incremental unit tests in `tests/unit.luau`).
+- `lune run tests/parity.luau --exe build/umbilical.exe --corpus --strict --subframe C:\Users\arthu\Documents\Projects\subframe`: **PARITY OK** across all fixtures, Subframe, Rojo's 47 build tests, and all 8 corpus projects.
+- `tests/bench.luau --exe` (best of 3 runs, `docs/bench.md`; `build/umbilical.exe` startup ~51 ms best of 5):
+  - **Sourcemap:** faster than Rojo 7.7.1 on every project (0.37x–0.72x; e.g. NevermoreEngine 1420 -> 724 ms, Adonis 750 -> 283 ms, Subframe 106 -> 70 ms, synth-5000 1886 -> 698 ms).
+  - **Build:** faster than Rojo on NevermoreEngine (1334 -> 1045 ms), vmf-importer-plugin (103 -> 96 ms), rbx-bufferize (115 -> 96 ms), synth-5000 (1591 -> 1363 ms). Tiny/small projects (subframe 104 vs 109 ms, vesteria 237 vs 245 ms, rbx-util 123 vs 141 ms, iris 95 vs 108 ms, roblox-gear 81 vs 91 ms) sit within 5–18 ms of Rojo due to Lune's ~51 ms process startup. Adonis build improved from 1623 ms to 992 ms (vs Rojo 773 ms); the remaining gap is Lune's single-threaded `roblox.deserializeModel` (~650–785 ms across 76 `.rbxmx` files totaling 7.87 MB) plus `roblox.serializePlace` (~80 ms) compared to Rojo's `rayon` multi-threaded XML parsing.
+  - **Serve (5,000-file synthetic project, 50 edits):** first sync 5280 -> 2708 ms (server ready 2352 ms); change-to-patch latency **min 33 ms, p50 48 ms, p95 66 ms, max 69 ms** (down from p50 4307 ms / p95 8417 ms; includes the 30 ms watcher quiet window), well under the 100 ms p95 gate.
