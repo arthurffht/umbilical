@@ -41,7 +41,12 @@ local server = if EXE
 	else process.create("lune", { "run", "src/main.luau", table.unpack(serverArgs) })
 
 local function stopServer()
-	local req: net.FetchParams = { url = `http://127.0.0.1:{PORT}/stop`, method = "POST" }
+	local req: net.FetchParams = {
+		url = `http://127.0.0.1:{PORT}/stop`,
+		method = "POST",
+		headers = { ["content-type"] = "application/json" } :: net.HttpHeaderMap,
+		body = "{}",
+	}
 	pcall(net.request, req)
 	local started = os.clock()
 	while os.clock() - started < 3 do

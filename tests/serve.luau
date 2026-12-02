@@ -91,7 +91,12 @@ drainStream(server.stderr, "[stderr] ")
 
 -- POST /stop, then wait for the port to close. Killing `server` alone would only stop a Rokit shim.
 local function stopServer(): boolean
-	local request: net.FetchParams = { url = `http://127.0.0.1:{PORT}/stop`, method = "POST" }
+	local request: net.FetchParams = {
+		url = `http://127.0.0.1:{PORT}/stop`,
+		method = "POST",
+		headers = { ["content-type"] = "application/json" } :: net.HttpHeaderMap,
+		body = "{}",
+	}
 	pcall(net.request, request)
 	local started = os.clock()
 	while os.clock() - started < 3 do
@@ -1001,7 +1006,12 @@ do
 		since.ok and #sData.entries == 1 and sData.entries[1].seq == 3
 	)
 
-	local clrReq: net.FetchParams = { url = `http://127.0.0.1:{PORT}/logs/clear`, method = "POST" }
+	local clrReq: net.FetchParams = {
+		url = `http://127.0.0.1:{PORT}/logs/clear`,
+		method = "POST",
+		headers = { ["content-type"] = "application/json" } :: net.HttpHeaderMap,
+		body = "{}",
+	}
 	local clr = net.request(clrReq)
 	local after = serde.decode("json", net.request(`http://127.0.0.1:{PORT}/logs`).body)
 	check(
@@ -1146,6 +1156,453 @@ do
 	)
 end
 
+-- #2: HTTP security checks (Origin rejection, Host DNS rebinding check, POST Content-Type: application/json).
+do
+	local function sendRawHttp(rawReq: string): string
+		local conn = net.tcp.connect("127.0.0.1", PORT)
+		conn:write(rawReq)
+		local chunks = {}
+		while true do
+			local chunk = conn:read()
+			if not chunk or chunk == "" then
+				break
+			end
+			table.insert(chunks, chunk)
+		end
+		conn:close()
+		return table.concat(chunks)
+	end
+
+	local origGet = net.request({
+		url = `http://127.0.0.1:{PORT}/status`,
+		method = "GET",
+		headers = { Origin = "https://evil.example" } :: net.HttpHeaderMap,
+	})
+	check("GET /status with Origin header is rejected (403)", origGet.statusCode == 403)
+
+	local origPost = net.request({
+		url = `http://127.0.0.1:{PORT}/stop`,
+		method = "POST",
+		headers = {
+			Origin = "https://evil.example",
+			["content-type"] = "application/json",
+		} :: net.HttpHeaderMap,
+		body = "{}",
+	})
+	check(
+		"POST /stop with Origin header is rejected (403) and server stays up",
+		origPost.statusCode == 403 and status() ~= nil
+	)
+
+	local textPost = net.request({
+		url = `http://127.0.0.1:{PORT}/stop`,
+		method = "POST",
+		headers = { ["content-type"] = "text/plain" } :: net.HttpHeaderMap,
+		body = "{}",
+	})
+	check(
+		"POST /stop with text/plain is rejected (415) and server stays up",
+		textPost.statusCode == 415 and status() ~= nil
+	)
+
+	local missingCtPost = net.request({
+		url = `http://127.0.0.1:{PORT}/logs/clear`,
+		method = "POST",
+		body = "{}",
+	})
+	check("POST without Content-Type is rejected (415)", missingCtPost.statusCode == 415)
+
+	local charsetWait = net.request({
+		url = `http://127.0.0.1:{PORT}/sync/wait`,
+		method = "POST",
+		headers = { ["content-type"] = "application/json; charset=utf-8" } :: net.HttpHeaderMap,
+		body = '{"timeout":2}',
+	})
+	check("POST with application/json; charset=utf-8 is accepted", charsetWait.ok)
+
+	local foreignHostResp =
+		sendRawHttp(`GET /status HTTP/1.1\r\nHost: evil.example:{PORT}\r\nConnection: close\r\n\r\n`)
+	check(
+		"HTTP request with foreign Host is rejected (403)",
+		string.find(foreignHostResp, "403", 1, true) ~= nil,
+		foreignHostResp
+	)
+
+	local wrongPortResp =
+		sendRawHttp("GET /status HTTP/1.1\r\nHost: 127.0.0.1:9999\r\nConnection: close\r\n\r\n")
+	check(
+		"HTTP request with wrong Host port is rejected (403)",
+		string.find(wrongPortResp, "403", 1, true) ~= nil,
+		wrongPortResp
+	)
+
+	local localhostResp =
+		sendRawHttp(`GET /status HTTP/1.1\r\nHost: localhost:{PORT}\r\nConnection: close\r\n\r\n`)
+	check(
+		"HTTP request with Host: localhost:<port> is accepted (200)",
+		string.find(localhostResp, "200", 1, true) ~= nil,
+		localhostResp
+	)
+end
+
+-- #3: Non-finite numbers in .rbxm arrive in mirror as math.huge / -math.huge (not 0).
+do
+	local infXml = '<roblox version="4">'
+		.. '<Item class="Folder" referent="0"><Properties><string name="Name">InfRoot</string></Properties>'
+		.. '<Item class="BodyVelocity" referent="1"><Properties><string name="Name">BV</string>'
+		.. '<Vector3 name="MaxForce"><X>INF</X><Y>INF</Y><Z>INF</Z></Vector3></Properties></Item>'
+		.. '<Item class="NumberValue" referent="2"><Properties><string name="Name">NegInf</string>'
+		.. '<double name="Value">-INF</double></Properties></Item>'
+		.. "</Item></roblox>"
+	local infInst = roblox.deserializeModel(infXml)[1]
+	scenario("add .rbxm with non-finite inf/-inf values", function()
+		write("src/shared/InfModel.rbxm", roblox.serializeModel({ infInst }, false))
+	end)
+	local rs = findMirrorChild(client.root, "ReplicatedStorage")
+	local shared = findMirrorChild(rs, "Shared")
+	local infModel = findMirrorChild(shared, "InfModel")
+	local bv = findMirrorChild(infModel, "BV")
+	local neg = findMirrorChild(infModel, "NegInf")
+	local R = roblox :: any
+	check(
+		"non-finite inf/-inf in .rbxm arrive as math.huge / -math.huge",
+		bv ~= nil
+			and neg ~= nil
+			and bv.properties.MaxForce == R.Vector3.new(math.huge, math.huge, math.huge)
+			and neg.properties.Value == -math.huge
+	)
+	scenario("remove InfModel.rbxm", function()
+		fs.removeFile(ROOT .. "/src/shared/InfModel.rbxm")
+	end)
+end
+
+-- #4: Non-UTF-8 text file and unencodable serde value must not kill serve.
+do
+	write("src/shared/BadUtf8.txt", "\255\254bad")
+	local badErr = waitFor(client, "error", 5)
+	local stBad = status()
+	check(
+		"non-UTF-8 .txt reports error and keeps serve alive",
+		badErr ~= nil
+			and string.find(tostring(badErr.message), "UTF-8", 1, true) ~= nil
+			and stBad ~= nil
+			and stBad.lastError ~= nil
+	)
+	fs.removeFile(ROOT .. "/src/shared/BadUtf8.txt")
+	local recPatch = waitFor(client, "patch", 5)
+	local stRec = waitForStatus(function(st)
+		return st.lastError == nil
+	end, 5)
+	check(
+		"removing non-UTF-8 .txt clears lastError",
+		recPatch ~= nil and stRec ~= nil and stRec.lastError == nil
+	)
+
+	-- Unencodable raw bytes via BinaryString on StringValue.Value hits serde.encode inside resnapshot pcall.
+	write(
+		"src/shared/BadSerde.model.json",
+		'{ "className": "StringValue", "properties": { "Value": { "BinaryString": "//7/" } } }\n'
+	)
+	local serdeErr = waitFor(client, "error", 5)
+	local stSerde = status()
+	check(
+		"unencodable serde value reports error without killing serve",
+		serdeErr ~= nil and stSerde ~= nil and stSerde.lastError ~= nil
+	)
+	fs.removeFile(ROOT .. "/src/shared/BadSerde.model.json")
+	local recMsg = waitFor(client, "sync", 5) or waitFor(client, "patch", 5)
+	local stSerdeRec = waitForStatus(function(st)
+		return st.lastError == nil
+	end, 5)
+	check(
+		"removing unencodable value recovers cleanly",
+		recMsg ~= nil and stSerdeRec ~= nil and stSerdeRec.lastError == nil
+	)
+end
+
+-- #5 & #10: /sync/wait and `status --wait` fail while lastError is set; reverting sends empty recovery patch.
+do
+	local beforeErrStatus = status()
+	local revBefore = if beforeErrStatus then beforeErrStatus.revision else 0
+	local savedProj = fs.readFile(PROJECT)
+	fs.writeFile(PROJECT, "{ broken")
+	local errMsg = waitFor(client, "error", 5)
+	check("broken project sends error for /sync/wait and #10 test", errMsg ~= nil)
+
+	local waitRes = net.request({
+		url = `http://127.0.0.1:{PORT}/sync/wait`,
+		method = "POST",
+		headers = { ["content-type"] = "application/json" } :: net.HttpHeaderMap,
+		body = '{"timeout":2}',
+	})
+	local waitData = serde.decode("json", waitRes.body)
+	check(
+		"/sync/wait fails while lastError is set",
+		not waitRes.ok and waitData.ok == false and waitData.error ~= nil,
+		waitRes.body
+	)
+
+	local cliFail = runCli({ "status", "--port", tostring(PORT), "--wait", "--json" })
+	check(
+		"CLI `status --wait` exits non-zero while lastError is set",
+		not cliFail.ok,
+		cliFail.stdout .. cliFail.stderr
+	)
+
+	-- Revert exact project contents -> no tree diff, yet server sends empty recovery patch (#10).
+	fs.writeFile(PROJECT, savedProj)
+	local recPatch = waitFor(client, "patch", 5)
+	local recSt = waitForStatus(function(st)
+		return st.lastError == nil and st.revision > revBefore
+	end, 5)
+	check(
+		"#10: reverting broken project sends empty recovery patch with new revision",
+		recPatch ~= nil
+			and recPatch.revision > revBefore
+			and #recPatch.added == 0
+			and #recPatch.removed == 0
+			and #recPatch.updated == 0
+			and recSt ~= nil
+			and recSt.lastError == nil
+	)
+end
+
+-- #11 & #5: Apply errors persist across subsequent clean patch acks until full sync, and /sync/wait fails.
+do
+	local errSocket = net.socket(`ws://127.0.0.1:{PORT}`)
+	local errQueue: { any } = {}
+	errSocket:send(serde.encode("json", {
+		type = "hello",
+		protocol = 1,
+		client = "tests/serve-apply-err",
+		placeId = 0,
+		placeName = "err-test",
+		capabilities = { "logs", "rpc" },
+	}))
+	task.spawn(function()
+		while true do
+			local raw = errSocket:next()
+			if raw == nil then
+				break
+			end
+			table.insert(errQueue, serde.decode("json", raw))
+		end
+	end)
+	local function waitErrMsg(kind: string, timeout: number): any?
+		local s = os.clock()
+		while os.clock() - s < timeout do
+			for i, m in errQueue do
+				if m.type == kind then
+					table.remove(errQueue, i)
+					return m
+				end
+			end
+			task.wait(0.01)
+		end
+		return nil
+	end
+	local ew = waitErrMsg("welcome", 5)
+	local es = waitErrMsg("sync", 5)
+	local errClientId = if ew then ew.clientId else 0
+	if es then
+		errSocket:send(serde.encode("json", { type = "ack", revision = es.revision, errors = {} }))
+	end
+
+	-- Trigger patch 1 and ack with an apply error.
+	write("src/shared/Util.luau", 'return "apply-err-1"\n')
+	local p1 = waitErrMsg("patch", 5)
+	waitFor(client, "patch", 5)
+	if p1 then
+		errSocket:send(
+			serde.encode(
+				"json",
+				{ type = "ack", revision = p1.revision, errors = { "Simulated apply failure" } }
+			)
+		)
+	end
+	local stAfterErr = waitForStatus(function(st)
+		for _, c in st.clients do
+			if c.id == errClientId and c.ackedRevision >= (if p1 then p1.revision else 1) then
+				return true
+			end
+		end
+		return false
+	end, 5)
+	local errClientEntry: any = nil
+	if stAfterErr then
+		for _, c in stAfterErr.clients do
+			if c.id == errClientId then
+				errClientEntry = c
+			end
+		end
+	end
+	check(
+		"#11: apply error sets inSync=false",
+		errClientEntry ~= nil and errClientEntry.inSync == false and #errClientEntry.errors == 1
+	)
+
+	-- Trigger patch 2 and ack cleanly with errors={} -> error must persist!
+	write("src/shared/Util.luau", 'return "apply-err-2"\n')
+	local p2 = waitErrMsg("patch", 5)
+	waitFor(client, "patch", 5)
+	if p2 then
+		errSocket:send(serde.encode("json", { type = "ack", revision = p2.revision, errors = {} }))
+	end
+	local stAfterClean = waitForStatus(function(st)
+		for _, c in st.clients do
+			if c.id == errClientId and c.ackedRevision >= (if p2 then p2.revision else 1) then
+				return true
+			end
+		end
+		return false
+	end, 5)
+	local errClientEntry2: any = nil
+	if stAfterClean then
+		for _, c in stAfterClean.clients do
+			if c.id == errClientId then
+				errClientEntry2 = c
+			end
+		end
+	end
+	check(
+		"#11: apply error persists across subsequent clean patch ack",
+		errClientEntry2 ~= nil
+			and errClientEntry2.inSync == false
+			and #errClientEntry2.errors == 1
+			and errClientEntry2.errors[1] == "Simulated apply failure"
+	)
+
+	local waitApplyErr = net.request({
+		url = `http://127.0.0.1:{PORT}/sync/wait`,
+		method = "POST",
+		headers = { ["content-type"] = "application/json" } :: net.HttpHeaderMap,
+		body = serde.encode("json", { timeout = 2, clientId = errClientId }),
+	})
+	check("#5: /sync/wait fails while client has apply errors", not waitApplyErr.ok, waitApplyErr.body)
+
+	local cliApplyErr = runCli({ "status", "--port", tostring(PORT), "--wait", "--json" })
+	check("#5: CLI `status --wait` fails while newest client has apply errors", not cliApplyErr.ok)
+
+	-- Full sync (root name change) clears persisted apply errors when acked cleanly.
+	local origProjText = fs.readFile(PROJECT)
+	fs.writeFile(PROJECT, (string.gsub(origProjText, '"name": "Fixture"', '"name": "FixtureSyncReset"')))
+	local fullSyncMsg = waitErrMsg("sync", 5)
+	waitFor(client, "sync", 5)
+	if fullSyncMsg then
+		errSocket:send(serde.encode("json", { type = "ack", revision = fullSyncMsg.revision, errors = {} }))
+	end
+	local stAfterFull = waitForStatus(function(st)
+		for _, c in st.clients do
+			if
+				c.id == errClientId
+				and c.ackedRevision >= (if fullSyncMsg then fullSyncMsg.revision else 1)
+			then
+				return true
+			end
+		end
+		return false
+	end, 5)
+	local errClientEntry3: any = nil
+	if stAfterFull then
+		for _, c in stAfterFull.clients do
+			if c.id == errClientId then
+				errClientEntry3 = c
+			end
+		end
+	end
+	check(
+		"#11: full sync clears persisted apply errors on clean ack",
+		errClientEntry3 ~= nil and errClientEntry3.inSync == true and #errClientEntry3.errors == 0
+	)
+	pcall(errSocket.close, errSocket)
+	fs.writeFile(PROJECT, origProjText)
+	waitFor(client, "sync", 5)
+	waitForStatus(function(st)
+		for _, c in st.clients do
+			if c.inSync then
+				return true
+			end
+		end
+		return false
+	end, 5)
+end
+
+-- #7 (serve), #8 (added external $path), and #9 (optional external $path with missing parent).
+do
+	-- #7: break project with a missing folder, then create the fix inside a new nested folder.
+	local origProj = fs.readFile(PROJECT)
+	fs.writeFile(
+		PROJECT,
+		(
+			string.gsub(
+				origProj,
+				'"Shared":',
+				'"ServeFix": { "$className": "Folder", "Sub": { "$path": "src/servefix/sub" } }, "Shared":'
+			)
+		)
+	)
+	local errServeFix = waitFor(client, "error", 5)
+	check("#7 (serve): missing folder puts serve in error state", errServeFix ~= nil)
+	write("src/servefix/sub/Fixed.luau", 'return "serve-fixed-in-new-folder"\n')
+	local fixPatch = waitFor(client, "patch", 5)
+	local okFix, diffFix = inSync(client)
+	check(
+		"#7 (serve): fix inside new nested folder clears error and syncs",
+		fixPatch ~= nil and okFix,
+		diffFix
+	)
+
+	-- #8 + #9: add an existing external $path and a missing-parent optional external $path.
+	local extDir = WORK .. "/ext-added"
+	fs.writeDir(extDir)
+	fs.writeFile(extDir .. "/ExtMod.luau", 'return "ext-v1"\n')
+	fs.writeFile(
+		PROJECT,
+		(
+			string.gsub(
+				fs.readFile(PROJECT),
+				'"Shared":',
+				'"ExtAdded": { "$path": "../ext-added" }, "OptExt": { "$path": { "optional": "../missing-ext-serve/sub/Opt.luau" } }, "Shared":'
+			)
+		)
+	)
+	local extAddPatch = waitFor(client, "patch", 5)
+	task.wait(0.2)
+	while waitFor(client, "patch", 0) do
+	end
+	local okExtAdd, diffExtAdd = inSync(client)
+	check(
+		"#8 & #9 (serve): adding external $path and missing-parent optional $path succeeds without stopping watcher",
+		extAddPatch ~= nil and okExtAdd and status() ~= nil,
+		diffExtAdd
+	)
+
+	fs.writeFile(extDir .. "/ExtMod.luau", 'return "ext-v2"\n')
+	local extEditPatch = waitFor(client, "patch", 5)
+	task.wait(0.2)
+	while waitFor(client, "patch", 0) do
+	end
+	local okExtEdit, diffExtEdit = inSync(client)
+	check(
+		"#8 (serve): edits inside newly added external $path are watched and patched",
+		extEditPatch ~= nil and okExtEdit,
+		diffExtEdit
+	)
+
+	fs.writeDir(WORK .. "/missing-ext-serve/sub")
+	fs.writeFile(WORK .. "/missing-ext-serve/sub/Opt.luau", 'return "opt-serve-appeared"\n')
+	local optAppearPatch = waitFor(client, "patch", 5)
+	task.wait(0.2)
+	while waitFor(client, "patch", 0) do
+	end
+	local okOptAppear, diffOptAppear = inSync(client)
+	check(
+		"#9 (serve): optional external $path appears and syncs when missing parent is created",
+		optAppearPatch ~= nil and okOptAppear,
+		diffOptAppear
+	)
+end
+
 table.sort(latencies)
 if #latencies > 0 then
 	print(
@@ -1198,7 +1655,12 @@ do
 		else process.create("lune", { "run", "src/main.luau", table.unpack(modelArgs) })
 
 	local function stopModel()
-		local req: net.FetchParams = { url = `http://127.0.0.1:{MODEL_PORT}/stop`, method = "POST" }
+		local req: net.FetchParams = {
+			url = `http://127.0.0.1:{MODEL_PORT}/stop`,
+			method = "POST",
+			headers = { ["content-type"] = "application/json" } :: net.HttpHeaderMap,
+			body = "{}",
+		}
 		pcall(net.request, req)
 		local s = os.clock()
 		while os.clock() - s < 3 do
@@ -1296,7 +1758,12 @@ do
 		"serve --no-sourcemap writes no sourcemap.json",
 		nReady and not fs.isFile(NOSMAP_ROOT .. "/sourcemap.json")
 	)
-	local stopReq: net.FetchParams = { url = `http://127.0.0.1:{NOSMAP_PORT}/stop`, method = "POST" }
+	local stopReq: net.FetchParams = {
+		url = `http://127.0.0.1:{NOSMAP_PORT}/stop`,
+		method = "POST",
+		headers = { ["content-type"] = "application/json" } :: net.HttpHeaderMap,
+		body = "{}",
+	}
 	pcall(net.request, stopReq)
 	local nWait = os.clock()
 	while os.clock() - nWait < 3 do
