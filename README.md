@@ -14,9 +14,10 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/arthurffht/umbilical/ci.yml?branch=main&style=flat-square&logo=githubactions&label=CI)](https://github.com/arthurffht/umbilical/actions/workflows/ci.yml)
 [![Downloads](https://img.shields.io/github/downloads/arthurffht/umbilical/total?style=flat-square&color=10b981)](https://github.com/arthurffht/umbilical/releases)
 [![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-3b82f6?style=flat-square)](LICENSE)
-[![Windows 10/11](https://img.shields.io/badge/Windows-10%20%2F%2011-0ea5e9?style=flat-square)](https://github.com/arthurffht/umbilical/releases)
+[![Windows 10/11](https://img.shields.io/badge/Windows-10%20%2F%2011-0ea5e9?style=flat-square)](#platform-support)
+[![macOS: experimental](https://img.shields.io/badge/macOS%20Apple%20Silicon-experimental-eab308?style=flat-square)](#platform-support)
 
-[Why it exists](#why-it-exists) · [Install](#install) · [Rojo compatibility](#rojo-compatibility) · [Daily workflow](#daily-workflow) · [Studio plugin](#studio-plugin) · [AI agents (MCP)](#ai-agents-mcp) · [How it works](#how-it-works)
+[Why it exists](#why-it-exists) · [Install](#install) · [Platform support](#platform-support) · [Rojo compatibility](#rojo-compatibility) · [Daily workflow](#daily-workflow) · [Studio plugin](#studio-plugin) · [AI agents (MCP)](#ai-agents-mcp) · [How it works](#how-it-works)
 
 </div>
 
@@ -24,7 +25,7 @@
 
 In motorsport, the umbilical is the cable plugged into a car in the garage: firmware goes in, telemetry comes out, and checks run before the car leaves the pit lane.
 
-Umbilical is a single Windows executable written in Luau on [Lune](https://lune-org.github.io/docs) that replaces Rojo for local Roblox Studio development. It reads any existing Rojo project (every file type, `syncRules` and references) and builds it to the same bytes as Rojo 7.7.1, keeps Studio synced across git branch switches, streams Studio Output to your terminal, runs Studio specs and Play Solo tests from the CLI, and exposes the whole thing over [MCP](https://modelcontextprotocol.io) so AI coding agents can see and verify their changes directly in Studio.
+Umbilical is a single executable (Windows; macOS on Apple Silicon is [experimental](#platform-support)) written in Luau on [Lune](https://lune-org.github.io/docs) that replaces Rojo for local Roblox Studio development. It reads any existing Rojo project (every file type, `syncRules` and references) and builds it to the same bytes as Rojo 7.7.1, keeps Studio synced across git branch switches, streams Studio Output to your terminal, runs Studio specs and Play Solo tests from the CLI, and exposes the whole thing over [MCP](https://modelcontextprotocol.io) so AI coding agents can see and verify their changes directly in Studio.
 
 ## Why it exists
 
@@ -48,13 +49,13 @@ If you build Roblox games from an external editor with Git and coding agents, fo
 | Automated open & hidden Studio test runner | `umbilical test --open` / `--hidden` | — |
 | Built-in MCP server for AI coding agents | `umbilical mcp` (6 tools) | — |
 | Environment health check | `umbilical doctor` | — |
-| Platforms | Windows 10/11 (macOS on Apple Silicon is next) | Windows, macOS, Linux |
+| Platforms | Windows 10/11 x64; macOS on Apple Silicon is [experimental](#platform-support) (from 0.4.0) | Windows, macOS, Linux |
 | Two-way sync (Studio → disk) | Planned ([roadmap](docs/roadmap.md), phase 8) | `rojo syncback` from a place file |
 | Build and sourcemap speed | up to 1.9× Rojo's time on large projects today ([benchmarks](#benchmarks)); matching Rojo is the next performance goal | Reference |
 
 ## Install
 
-Install with [Rokit](https://github.com/rojo-rbx/rokit) on Windows (x86_64) or macOS (Apple Silicon):
+Install with [Rokit](https://github.com/rojo-rbx/rokit) on Windows (x86_64), or on macOS (Apple Silicon, [experimental](#platform-support), from 0.4.0):
 
 ```bash
 rokit add arthurffht/umbilical
@@ -62,7 +63,37 @@ umbilical plugin install
 umbilical doctor
 ```
 
-Or download `umbilical-0.3.0-windows-x86_64.zip` (Windows) or `umbilical-0.3.0-macos-aarch64.zip` (macOS, Apple Silicon) from [Releases](https://github.com/arthurffht/umbilical/releases/latest), drop `umbilical` (`umbilical.exe` on Windows) on your `PATH`, and run `umbilical plugin install`. That installs `Umbilical.rbxm` into Studio's local `Plugins` folder (`%LOCALAPPDATA%\Roblox\Plugins` on Windows, `~/Documents/Roblox/Plugins` on macOS) and the Dark/Light Ribbon icons into Studio's `content` folder. Restart Roblox Studio once so it loads them.
+`umbilical plugin install` copies the plugin (`Umbilical.rbxm`) into Studio's local `Plugins` folder and the Dark/Light toolbar icons into Studio's `content` folder. Restart Roblox Studio once so it loads them.
+
+### Release files
+
+From 0.4.0, every [release](https://github.com/arthurffht/umbilical/releases/latest) holds:
+
+| File | Who needs it |
+|---|---|
+| `umbilical-<version>-windows-x86_64.zip` | Windows 10/11 x64: `umbilical.exe`, `LICENSE`, `README.txt` |
+| `umbilical-<version>-macos-aarch64.zip` | macOS on Apple Silicon (**experimental**): `umbilical`, `LICENSE`, `README.txt` |
+| `umbilical-studio-plugin-<version>.rbxm` | the Roblox Studio plugin, only for a manual install |
+| `SHA256SUMS.txt` | SHA-256 of the three files above |
+
+Without Rokit, unzip the file for your system, put the executable on your `PATH` and run `umbilical plugin install`. To install only the plugin by hand, copy the `.rbxm` into the plugins folder (`%LOCALAPPDATA%\Roblox\Plugins` on Windows, `~/Documents/Roblox/Plugins` on macOS, experimental) and name it `Umbilical.rbxm`; a manual copy has no toolbar icon.
+
+To verify a download, check it against the checksums (`sha256sum -c --ignore-missing SHA256SUMS.txt`, or `shasum -a 256 -c --ignore-missing SHA256SUMS.txt` on macOS) and its build provenance with the [GitHub CLI](https://cli.github.com):
+
+```bash
+gh attestation verify umbilical-<version>-windows-x86_64.zip --repo arthurffht/umbilical
+```
+
+Changes of every version: [CHANGELOG.md](CHANGELOG.md).
+
+## Platform support
+
+| Platform | Status | How it is tested |
+|---|---|---|
+| Windows 10/11 x64 | Tested | CI on GitHub's Windows runners, and a real Roblox Studio on the maintainer's machine. |
+| macOS 13+ on Apple Silicon | **Experimental** | Built and tested on GitHub's macOS runners without Roblox Studio. It has never run on a real Mac with Studio, because the maintainer has no Mac. |
+
+Intel Macs and Linux are not supported. If you try Umbilical on a Mac, please [open an issue](https://github.com/arthurffht/umbilical/issues/new) with what worked and what did not. A browser download of the macOS executable is not notarized; if macOS blocks it, run `xattr -d com.apple.quarantine umbilical`.
 
 `umbilical doctor` verifies your entire setup in under a second:
 
@@ -299,7 +330,7 @@ Rojo is still faster on large projects; equal or better speed on every project i
 
 ## Building from source
 
-Requires [Rokit](https://github.com/rojo-rbx/rokit) on Windows 10/11 (`rokit install`):
+Requires [Rokit](https://github.com/rojo-rbx/rokit) on Windows 10/11, or on macOS on Apple Silicon ([experimental](#platform-support)), and `rokit install`:
 
 ```bash
 lune run scripts/check.luau                 # format, types (CLI + plugin), unit, Rojo parity, serve, mcp
@@ -308,7 +339,7 @@ lune run scripts/check.luau --exe --studio  # also runs the full end-to-end suit
 lune run scripts/check.luau --corpus        # also checks the 8 open-source projects against Rojo (first run ~3 min)
 ```
 
-Roadmap to 1.0: [docs/roadmap.md](docs/roadmap.md). Phase logs and technical notes: [docs/spike.md](docs/spike.md) · [docs/phase2.md](docs/phase2.md) · [docs/phase3.md](docs/phase3.md) · [docs/phase4.md](docs/phase4.md) · [docs/protocol.md](docs/protocol.md).
+Roadmap to 1.0: [docs/roadmap.md](docs/roadmap.md). Phase logs and technical notes: [docs/spike.md](docs/spike.md) · [docs/phase2.md](docs/phase2.md) · [docs/phase3.md](docs/phase3.md) · [docs/phase4.md](docs/phase4.md) · [docs/phase5.md](docs/phase5.md) · [docs/protocol.md](docs/protocol.md). Changes: [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
