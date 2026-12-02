@@ -39,9 +39,61 @@ function path.normalize(value: string): string
 	return if joined == "" then "." else joined
 end
 
+local function isNormalizedClean(value: string): boolean
+	local len = #value
+	if len == 0 then
+		return false
+	end
+	if string.byte(value, 2) == 58 then -- ':'
+		local d = string.byte(value, 1)
+		if d < 65 or d > 90 then -- must be uppercase A-Z
+			return false
+		end
+		if len == 3 then
+			return string.byte(value, 3) == 47
+		end
+	end
+	if len > 1 and string.byte(value, len) == 47 then
+		return false
+	end
+	if
+		string.find(value, "\\", 1, true)
+		or string.find(value, "//", 1, true)
+		or string.find(value, "/.", 1, true)
+	then
+		return false
+	end
+	return true
+end
+
+function path.joinChild(normalizedBase: string, childName: string): string
+	if string.byte(normalizedBase, #normalizedBase) == 47 then
+		return normalizedBase .. childName
+	end
+	return normalizedBase .. "/" .. childName
+end
+
 function path.join(base: string, relative: string): string
 	if path.isAbsolute(relative) then
 		return path.normalize(relative)
+	end
+	if
+		relative ~= ""
+		and relative ~= "."
+		and relative ~= ".."
+		and string.byte(relative, 1) ~= 47
+		and string.byte(relative, #relative) ~= 47
+		and not string.find(relative, "\\", 1, true)
+		and not string.find(relative, "//", 1, true)
+		and not string.find(relative, "./", 1, true)
+		and not string.find(relative, "/.", 1, true)
+		and not string.find(relative, ":", 1, true)
+		and isNormalizedClean(base)
+	then
+		if string.byte(base, #base) == 47 then
+			return base .. relative
+		end
+		return base .. "/" .. relative
 	end
 	return path.normalize(base .. "/" .. relative)
 end
@@ -51,19 +103,33 @@ function path.absolute(value: string): string
 end
 
 function path.fileName(value: string): string
-	return string.match(value, "([^/]*)$") or value
+	for i = #value, 1, -1 do
+		if string.byte(value, i) == 47 then
+			return string.sub(value, i + 1)
+		end
+	end
+	return value
 end
 
 function path.parent(value: string): string
-	local parent = string.match(value, "^(.*)/[^/]*$")
-	if parent == nil then
-		return "."
-	elseif parent == "" then
-		return "/"
-	elseif string.match(parent, "^%a:$") then
-		return parent .. "/"
+	local slash: number? = nil
+	for i = #value, 1, -1 do
+		if string.byte(value, i) == 47 then
+			slash = i
+			break
+		end
 	end
-	return parent
+	if not slash then
+		return "."
+	elseif slash == 1 then
+		return "/"
+	elseif slash == 3 and string.byte(value, 2) == 58 then
+		local d = string.byte(value, 1)
+		if (d >= 65 and d <= 90) or (d >= 97 and d <= 122) then
+			return string.sub(value, 1, 3)
+		end
+	end
+	return string.sub(value, 1, slash - 1)
 end
 
 local function segments(value: string): { string }
@@ -76,6 +142,10 @@ end
 
 -- `target` relative to `base` (both absolute and normalized), like Rust's `pathdiff::diff_paths`.
 function path.relative(target: string, base: string): string
+	local inside = path.stripPrefix(target, base)
+	if inside ~= nil then
+		return if inside == "" then "." else inside
+	end
 	local targetParts = segments(target)
 	local baseParts = segments(base)
 	local common = 0
@@ -101,19 +171,35 @@ end
 
 -- `target` relative to `base` when it is inside it, otherwise nil.
 function path.stripPrefix(target: string, base: string): string?
-	if target == base then
-		return ""
+	local baseLen = #base
+	local targetLen = #target
+	if targetLen < baseLen then
+		return nil
+	elseif targetLen == baseLen then
+		return if target == base then "" else nil
 	end
-	local prefix = if string.sub(base, -1) == "/" then base else base .. "/"
-	if string.sub(target, 1, #prefix) == prefix then
-		return string.sub(target, #prefix + 1)
+	if string.byte(base, baseLen) == 47 then
+		if string.sub(target, 1, baseLen) == base then
+			return string.sub(target, baseLen + 1)
+		end
+		return nil
+	end
+	if string.byte(target, baseLen + 1) == 47 and string.sub(target, 1, baseLen) == base then
+		return string.sub(target, baseLen + 2)
 	end
 	return nil
 end
 
+local cachedRawCwd: string? = nil
+local cachedNormCwd = ""
+
 -- How a path is shown in messages: relative to the current directory when inside it.
 function path.display(value: string): string
-	local inside = path.stripPrefix(value, path.normalize(process.cwd))
+	if cachedRawCwd ~= process.cwd then
+		cachedRawCwd = process.cwd
+		cachedNormCwd = path.normalize(process.cwd)
+	end
+	local inside = path.stripPrefix(value, cachedNormCwd)
 	return if inside and inside ~= "" then inside else value
 end
 

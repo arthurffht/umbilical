@@ -369,10 +369,12 @@ function jsonc.parseAst(text: string, label: string): JsonValue
 end
 
 function jsonc.decode(text: string, label: string): any
+	local okDirect, direct = pcall(serde.decode, "json" :: "json", text)
+	if okDirect then
+		return direct
+	end
 	local stripped = strip(text)
-	local ok, result = pcall(function()
-		return serde.decode("json", stripped)
-	end)
+	local ok, result = pcall(serde.decode, "json" :: "json", stripped)
 	if not ok then
 		-- The first line only: Lune appends a stack traceback.
 		local firstLine = string.match(tostring(result), "^[^\n]*") or ""
