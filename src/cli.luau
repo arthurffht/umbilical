@@ -22,6 +22,18 @@ local cli = {}
 local DEFAULT_PORT = 34873
 local CSC_PATH = "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe"
 
+function cli.studioPluginsFolder(): string?
+	local okPluginDir, pluginDir = pcall(roblox.studioPluginPath)
+	if okPluginDir and type(pluginDir) == "string" and pluginDir ~= "" then
+		return pathLib.normalize(pluginDir)
+	end
+	local localAppData = process.env.LOCALAPPDATA
+	if localAppData and localAppData ~= "" then
+		return pathLib.join(localAppData, "Roblox/Plugins")
+	end
+	return nil
+end
+
 local function resolvePort(explicit: number?, projectPath: string?): number
 	if explicit then
 		return explicit
@@ -355,13 +367,7 @@ function cli.doctor(options: {
 	)
 
 	-- 2. Installed plugin up-to-date?
-	local okPluginDir, pluginDir = pcall(roblox.studioPluginPath)
-	local resolvedPluginDir: string? = if okPluginDir
-			and type(pluginDir) == "string"
-			and pluginDir ~= ""
-		then pluginDir
-		elseif localAppData ~= "" then pathLib.join(localAppData, "Roblox/Plugins")
-		else nil
+	local resolvedPluginDir = cli.studioPluginsFolder()
 	if resolvedPluginDir then
 		local pluginTarget = pathLib.join(resolvedPluginDir, "Umbilical.rbxm")
 		if fs.isFile(pluginTarget) then

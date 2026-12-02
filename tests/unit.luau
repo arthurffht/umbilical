@@ -6,6 +6,7 @@ local process = require("@lune/process")
 local roblox = require("@lune/roblox")
 
 local attributes = require("../src/lib/attributes")
+local cli = require("../src/cli")
 local dom = require("../src/lib/dom")
 local glob = require("../src/lib/glob")
 local jsonc = require("../src/lib/jsonc")
@@ -532,6 +533,13 @@ failsWith("json_model unknown property", {
 	["default.project.json"] = tree('{ "$path": "src" }'),
 	["src/badprop.model.json"] = '{ "className": "Folder", "properties": { "Speed": 1 } }',
 }, "unknown property Folder.Speed")
+
+local pluginsFolder = cli.studioPluginsFolder()
+check(
+	"studioPluginsFolder returns Plugins path",
+	pluginsFolder == nil or pathLib.fileName(pluginsFolder) == "Plugins",
+	tostring(pluginsFolder)
+)
 
 print(`{passed} passed, {failed} failed`)
 if failed > 0 then

@@ -215,9 +215,9 @@ flowchart LR
 <summary><strong>Full command &amp; HTTP API reference</strong></summary>
 
 ```text
-umbilical build [PROJECT] -o <FILE>
-umbilical sourcemap [PROJECT] [-o <FILE>] [--include-non-scripts] [--absolute]
-umbilical serve [PROJECT] [--port <PORT>]
+umbilical build [PROJECT] (-o <FILE> | --plugin <NAME>) [--watch]
+umbilical sourcemap [PROJECT] [-o <FILE>] [--include-non-scripts] [--absolute] [--watch]
+umbilical serve [PROJECT] [--port <PORT>] [--sourcemap <FILE> | --no-sourcemap]
 umbilical status [PROJECT] [--wait] [--port <PORT>] [--timeout <S>] [--json]
 umbilical logs [PROJECT] [-f|--follow] [--level L] [--contains S] [--since N] [--limit N] [--clear] [--json]
 umbilical eval <CODE> [--port <PORT>] [--timeout <S>] [--json]
@@ -228,6 +228,8 @@ umbilical doctor [PROJECT] [--port <PORT>] [--json]
 umbilical plugin install
 umbilical version
 ```
+
+`build --plugin <NAME>` writes a `.rbxm`/`.rbxmx` model to Studio's local `Plugins` folder (combine with `--watch` for live plugin development). `serve` automatically maintains `<project>/sourcemap.json` (`--include-non-scripts` format, override with `--sourcemap` or `--no-sourcemap`) and mounts non-DataModel model projects under `ServerStorage`.
 
 HTTP endpoints on `http://127.0.0.1:<port>` (full spec in [docs/protocol.md](docs/protocol.md)):
 `GET /status` · `POST /sync/wait` · `GET /logs` · `POST /logs/clear` · `POST /tree` · `POST /eval` · `POST /playtest` · `POST /stop`

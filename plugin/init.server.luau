@@ -29,6 +29,7 @@ end
 local state: UI.State = "connecting"
 local detail = ""
 local project = ""
+local mount: Apply.Mount = "game"
 local revision = 0
 local lastErrors: { string } = {}
 local serverError: string? = nil
@@ -191,6 +192,7 @@ local function onMessage(raw: string)
 	end
 	if message.type == "welcome" then
 		project = message.project or "?"
+		mount = if message.mount == "ServerStorage" then "ServerStorage" else "game"
 		serverError = nil
 		log(`connected to {message.server or "umbilical"} serving {project}`)
 		record("ok", `Connected to {project}`)
@@ -199,7 +201,12 @@ local function onMessage(raw: string)
 		log("refused: " .. tostring(message.reason))
 		record("error", "Refused: " .. tostring(message.reason))
 	elseif message.type == "sync" then
-		applied(message.revision, Apply.sync(message.root), "Synced")
+		local syncMount: Apply.Mount = if type(message.root) == "table"
+				and message.root.className ~= "DataModel"
+			then "ServerStorage"
+			elseif type(message.root) == "table" and message.root.className == "DataModel" then "game"
+			else mount
+		applied(message.revision, Apply.sync(message.root, syncMount), "Synced")
 		setState("connected", `ws://127.0.0.1:{currentPort()}`)
 	elseif message.type == "patch" then
 		serverError = nil

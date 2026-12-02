@@ -261,7 +261,8 @@ function tree.update(self: Tree, newRoot: Snapshot): Patch?
 	end
 	local patch: Patch = { removed = {}, added = {}, updated = {}, unsyncable = {} }
 	local ids: { [Snapshot]: string } = {}
-	diffNode(self, old, newRoot, ids, patch, "game")
+	local rootLabel = if newRoot.className == "DataModel" then "game" else "ServerStorage." .. newRoot.name
+	diffNode(self, old, newRoot, ids, patch, rootLabel)
 	self.ids = ids
 	for _, addition in patch.added do
 		local node = addition.node :: Snapshot

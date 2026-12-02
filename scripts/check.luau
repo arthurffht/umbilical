@@ -26,6 +26,7 @@ local CODE = {
 	"tests/unit.luau",
 	"tests/parity.luau",
 	"tests/serve.luau",
+	"tests/watch.luau",
 	"tests/mcp.luau",
 	"tests/studio.luau",
 	"tests/lib",
@@ -132,6 +133,7 @@ end
 step("unit tests", "lune", { "run", "tests/unit.luau" })
 step("parity with rojo (lune run)", "lune", { "run", "tests/parity.luau" })
 step("serve end to end (lune run)", "lune", { "run", "tests/serve.luau" })
+step("watch commands (lune run)", "lune", { "run", "tests/watch.luau" })
 step("mcp end to end (lune run)", "lune", { "run", "tests/mcp.luau" })
 if EXE then
 	step("build umbilical.exe", "lune", { "run", "scripts/exe.luau" })
@@ -144,6 +146,11 @@ if EXE then
 		"serve end to end (umbilical.exe)",
 		"lune",
 		{ "run", "tests/serve.luau", "--exe", "build/umbilical.exe" }
+	)
+	step(
+		"watch commands (umbilical.exe)",
+		"lune",
+		{ "run", "tests/watch.luau", "--exe", "build/umbilical.exe" }
 	)
 	step(
 		"mcp end to end (umbilical.exe)",

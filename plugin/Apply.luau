@@ -11,6 +11,8 @@ local Wire = require(script.Parent.Wire)
 
 local Apply = {}
 
+export type Mount = "game" | "ServerStorage"
+
 export type Node = {
 	id: string,
 	name: string,
@@ -22,6 +24,8 @@ export type Node = {
 
 -- id -> instance, for the current session.
 local instances: { [string]: Instance } = {}
+-- Root instance mounted under ServerStorage when serving a model project.
+local mountedRoot: Instance? = nil
 -- One fresh instance per class, to read default values for `reset`.
 local defaults: { [string]: Instance | false } = {}
 
@@ -219,10 +223,27 @@ local function hydrate(node: Node, instance: Instance, errors: { string })
 end
 
 -- The whole tree. Returns the errors.
-function Apply.sync(root: Node): { string }
+function Apply.sync(root: Node, mount: Mount?): { string }
 	local errors: { string } = {}
 	instances = {}
-	hydrate(root, game, errors)
+	if mountedRoot and mountedRoot.Parent then
+		pcall(mountedRoot.Destroy, mountedRoot)
+	end
+	mountedRoot = nil
+	if mount == "ServerStorage" then
+		local serverStorage = game:GetService("ServerStorage")
+		for _, child in serverStorage:GetChildren() do
+			if child.Name == root.name then
+				local ok, err = pcall(child.Destroy, child)
+				if not ok then
+					table.insert(errors, `{pathOf(child)}: cannot replace: {err}`)
+				end
+			end
+		end
+		mountedRoot = create(root, serverStorage, errors)
+	else
+		hydrate(root, game, errors)
+	end
 	return errors
 end
 

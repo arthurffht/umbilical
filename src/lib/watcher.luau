@@ -11,8 +11,15 @@ local serde = require("@lune/serde")
 local task = require("@lune/task")
 
 local pathLib = require("./path")
+local projectLib = require("./project")
+local snapshotLib = require("./snapshot")
+
+type Snapshot = snapshotLib.Snapshot
 
 local watcher = {}
+
+local QUIET = 0.03
+local MAX_DELAY = 0.3
 
 -- Prints "ready", then one line per change: "<Kind>|<full path>" with Kind Created, Changed, Deleted or Renamed
 -- (one line for the old name, one for the new), and "Overflow|<root>" when events were lost. Takes the roots to
@@ -163,6 +170,159 @@ function watcher.start(roots: { string }, onEvent: (Event) -> ()): Watcher
 		stop = function()
 			stopped = true
 			child:kill()
+		end,
+	}
+end
+
+export type SessionOptions = {
+	roots: { string },
+	relevant: { [string]: boolean },
+	ignorePaths: { [string]: boolean }?,
+	initialDirty: boolean?,
+	onStopped: (() -> ())?,
+	onBatch: (since: number) -> { [string]: boolean }?,
+}
+
+export type Session = {
+	start: () -> (),
+	stop: () -> (),
+	isBusy: () -> boolean,
+	run: () -> (),
+}
+
+function watcher.relevantSet(root: Snapshot?, project: projectLib.Project?): { [string]: boolean }
+	local set: { [string]: boolean } = {}
+	if root then
+		local function visit(node: Snapshot)
+			for _, filePath in node.relevantPaths do
+				set[string.lower(filePath)] = true
+			end
+			for _, child in node.children do
+				visit(child)
+			end
+		end
+		visit(root)
+	end
+	if project then
+		-- $path targets that do not exist yet (optional paths, or a folder about to be created).
+		local function visitNode(node: projectLib.ProjectNode)
+			if node.path then
+				set[string.lower(pathLib.join(project.folder, node.path.path))] = true
+			end
+			for _, child in node.children do
+				visitNode(child.node)
+			end
+		end
+		visitNode(project.tree)
+		set[string.lower(project.filePath)] = true
+	end
+	return set
+end
+
+-- Folders to watch: the project folder, plus the folders of relevant paths outside it.
+function watcher.watchRoots(set: { [string]: boolean }, projectFolder: string): { string }
+	local roots = { projectFolder }
+	local folderLower = string.lower(projectFolder)
+	for filePath in set do
+		if pathLib.stripPrefix(filePath, folderLower) == nil then
+			local folder = pathLib.parent(filePath)
+			local covered = false
+			for _, root in roots do
+				if pathLib.stripPrefix(folder, string.lower(root)) ~= nil then
+					covered = true
+					break
+				end
+			end
+			if not covered and folder ~= "." then
+				table.insert(roots, folder)
+			end
+		end
+	end
+	return roots
+end
+
+-- Debounced project-watching loop shared by `serve`, `build --watch`, and `sourcemap --watch`.
+-- Exits cleanly when `UMBILICAL_STOP_FILE` is set and that file is deleted (useful for tests behind Rokit shims).
+function watcher.createSession(options: SessionOptions): Session
+	local relevant = options.relevant
+	local ignore = options.ignorePaths
+	local dirtySince: number? = nil
+	local lastEvent = 0
+	local busy = false
+	local running = true
+	local handle: Watcher? = nil
+	local stopFile = process.env.UMBILICAL_STOP_FILE
+	local watchStopFile = type(stopFile) == "string" and stopFile ~= ""
+
+	local function onEvent(event: Event)
+		if event.kind == "Stopped" then
+			if options.onStopped then
+				options.onStopped()
+			else
+				print("error: the file watcher stopped")
+				process.exit(1)
+			end
+			return
+		end
+		local lower = string.lower(event.path)
+		if ignore and ignore[lower] then
+			return
+		end
+		if
+			event.kind == "Overflow"
+			or relevant[lower]
+			or relevant[pathLib.parent(lower)]
+			or projectLib.isProjectFile(lower)
+		then
+			lastEvent = os.clock()
+			if not dirtySince then
+				dirtySince = lastEvent
+			end
+		end
+	end
+
+	local function stop()
+		running = false
+		if handle then
+			handle.stop()
+			handle = nil
+		end
+	end
+
+	return {
+		start = function()
+			handle = watcher.start(options.roots, onEvent)
+			if options.initialDirty then
+				local now = os.clock()
+				dirtySince = now
+				lastEvent = now
+			end
+		end,
+		stop = stop,
+		isBusy = function(): boolean
+			return dirtySince ~= nil or busy
+		end,
+		run = function()
+			while running do
+				task.wait(0.01)
+				if watchStopFile and not fs.isFile(stopFile :: string) then
+					stop()
+					break
+				end
+				local since = dirtySince
+				if since then
+					local now = os.clock()
+					if now - lastEvent >= QUIET or now - since >= MAX_DELAY then
+						dirtySince = nil
+						busy = true
+						local updated = options.onBatch(since)
+						if updated then
+							relevant = updated
+						end
+						busy = false
+					end
+				end
+			end
 		end,
 	}
 end
