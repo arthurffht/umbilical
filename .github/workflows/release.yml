@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-14]
+        os: [windows-latest, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     defaults:
@@ -62,8 +62,8 @@ jobs:
         run: |
           mkdir -p final-dist
           cp artifacts/build-windows-latest/*.zip final-dist/
-          cp artifacts/build-macos-14/*.zip final-dist/
-          if ! cmp -s artifacts/build-windows-latest/Umbilical.rbxm artifacts/build-macos-14/Umbilical.rbxm; then
+          cp artifacts/build-macos-15/*.zip final-dist/
+          if ! cmp -s artifacts/build-windows-latest/Umbilical.rbxm artifacts/build-macos-15/Umbilical.rbxm; then
             echo "Umbilical.rbxm differs between Windows and macOS" >&2
             exit 1
           fi
