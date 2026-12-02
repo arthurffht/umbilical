@@ -196,6 +196,9 @@ function csvMiddleware.convertContents(filePath: string): string
 	if not utf8.len(contents) then
 		common.fail(`{label}: not valid UTF-8`)
 	end
+	if string.sub(contents, 1, 3) == "\239\187\191" then
+		contents = string.sub(contents, 4)
+	end
 	return convertLocalizationCsv(contents, label)
 end
 

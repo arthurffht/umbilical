@@ -50,6 +50,9 @@ local function parseToml(text: string, label: string): TomlNode
 	if not utf8.len(text) then
 		common.fail(`{label}: file is not valid UTF-8`)
 	end
+	if string.sub(text, 1, 3) == "\239\187\191" then
+		text = string.sub(text, 4)
+	end
 
 	local len = #text
 	local pos = 1
