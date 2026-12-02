@@ -45,9 +45,6 @@ local PENDING: { [string]: boolean } = {
 	rbxm_in_folder = true,
 	rbxmx_in_folder = true,
 	rbxmx_ref = true,
-	sync_rule_alone = true,
-	sync_rule_complex = true,
-	sync_rule_nested_projects = true,
 	weldconstraint = true,
 }
 
@@ -62,6 +59,11 @@ local cases: { Case } = {
 	{
 		name = "fixture-model",
 		project = "tests/fixtures/full/model.project.json",
+		outputs = { "rbxm", "rbxmx" },
+	},
+	{
+		name = "fixture-syncrules",
+		project = "tests/fixtures/syncrules/default.project.json",
 		outputs = { "rbxm", "rbxmx" },
 	},
 }

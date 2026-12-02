@@ -24,7 +24,15 @@ local snapshot = {}
 export type Snapshot = common.Snapshot
 type Context = common.Context
 
-type ScriptType = "Server" | "Client" | "Module" | "Plugin"
+type ScriptType =
+	"Server"
+	| "Client"
+	| "Module"
+	| "Plugin"
+	| "LegacyServer"
+	| "LegacyClient"
+	| "RunContextServer"
+	| "RunContextClient"
 
 local INIT_FILES: { { file: string, kind: ScriptType } } = {
 	{ file = "init.luau", kind = "Module" },
@@ -55,33 +63,48 @@ for _, init in INIT_FILES do
 	SKIPPED_FILES[init.file] = true
 end
 
-type FileRule = { suffix: string, kind: string, trim: boolean }
+local function defaultRule(pattern: string, use: string, suffix: string?, exclude: string?): common.SyncRule
+	return {
+		include = glob.plain(pattern),
+		exclude = if exclude then glob.plain(exclude) else nil,
+		use = use,
+		suffix = suffix,
+		base = nil,
+	}
+end
 
--- Rojo's default sync rules, in order. `trim` removes the suffix from the name, otherwise the last extension.
-local FILE_RULES: { FileRule } = {
-	{ suffix = ".server.lua", kind = "Server", trim = true },
-	{ suffix = ".server.luau", kind = "Server", trim = true },
-	{ suffix = ".client.lua", kind = "Client", trim = true },
-	{ suffix = ".client.luau", kind = "Client", trim = true },
-	{ suffix = ".plugin.lua", kind = "Plugin", trim = true },
-	{ suffix = ".plugin.luau", kind = "Plugin", trim = true },
-	{ suffix = ".lua", kind = "Module", trim = false },
-	{ suffix = ".luau", kind = "Module", trim = false },
-	{ suffix = ".project.json", kind = "Project", trim = true },
-	{ suffix = ".project.jsonc", kind = "Project", trim = true },
-	{ suffix = ".model.json", kind = "JsonModel", trim = true },
-	{ suffix = ".model.jsonc", kind = "JsonModel", trim = true },
-	{ suffix = ".meta.json", kind = "ignore", trim = true },
-	{ suffix = ".meta.jsonc", kind = "ignore", trim = true },
-	{ suffix = ".json", kind = "Json", trim = true },
-	{ suffix = ".jsonc", kind = "Json", trim = true },
-	{ suffix = ".toml", kind = "Toml", trim = false },
-	{ suffix = ".csv", kind = "Csv", trim = false },
-	{ suffix = ".txt", kind = "Text", trim = false },
-	{ suffix = ".rbxmx", kind = "Rbxmx", trim = false },
-	{ suffix = ".rbxm", kind = "Rbxm", trim = false },
-	{ suffix = ".yml", kind = "Yaml", trim = false },
-	{ suffix = ".yaml", kind = "Yaml", trim = false },
+-- Rojo's default sync rules, in order (src/snapshot_middleware/mod.rs, default_sync_rules).
+local DEFAULT_SYNC_RULES: { common.SyncRule } = {
+	defaultRule("*.server.lua", "ServerScript", ".server.lua"),
+	defaultRule("*.server.luau", "ServerScript", ".server.luau"),
+	defaultRule("*.client.lua", "ClientScript", ".client.lua"),
+	defaultRule("*.client.luau", "ClientScript", ".client.luau"),
+	defaultRule("*.plugin.lua", "PluginScript", ".plugin.lua"),
+	defaultRule("*.plugin.luau", "PluginScript", ".plugin.luau"),
+	defaultRule("*.{lua,luau}", "ModuleScript"),
+	defaultRule("*.project.json", "Project", ".project.json"),
+	defaultRule("*.project.jsonc", "Project", ".project.jsonc"),
+	defaultRule("*.model.json", "JsonModel", ".model.json"),
+	defaultRule("*.model.jsonc", "JsonModel", ".model.jsonc"),
+	defaultRule("*.json", "Json", ".json", "*.meta.json"),
+	defaultRule("*.jsonc", "Json", ".jsonc", "*.meta.jsonc"),
+	defaultRule("*.toml", "Toml"),
+	defaultRule("*.csv", "Csv"),
+	defaultRule("*.txt", "Text"),
+	defaultRule("*.rbxmx", "Rbxmx"),
+	defaultRule("*.rbxm", "Rbxm"),
+	defaultRule("*.{yml,yaml}", "Yaml"),
+}
+
+local SCRIPT_KIND: { [string]: ScriptType } = {
+	ServerScript = "Server",
+	ClientScript = "Client",
+	ModuleScript = "Module",
+	PluginScript = "Plugin",
+	LegacyServerScript = "LegacyServer",
+	LegacyClientScript = "LegacyClient",
+	RunContextServerScript = "RunContextServer",
+	RunContextClientScript = "RunContextClient",
 }
 
 -- File middlewares by Rojo's middleware name (src/snapshot_middleware/mod.rs, enum Middleware), each in its own
@@ -109,7 +132,7 @@ local applyDirectoryMeta = common.applyDirectoryMeta
 local setAttributes = common.setAttributes
 
 local function endsWith(text: string, suffix: string): boolean
-	return #text >= #suffix and string.sub(text, -#suffix) == suffix
+	return suffix == "" or (#text >= #suffix and string.sub(text, -#suffix) == suffix)
 end
 
 local function isIgnored(context: Context, filePath: string): boolean
@@ -135,6 +158,17 @@ local function snapshotScript(context: Context, filePath: string, name: string, 
 	elseif kind == "Plugin" then
 		className = "Script"
 		runContext = "Plugin"
+	elseif kind == "LegacyServer" then
+		className = "Script"
+		runContext = "Legacy"
+	elseif kind == "LegacyClient" then
+		className = "LocalScript"
+	elseif kind == "RunContextServer" then
+		className = "Script"
+		runContext = "Server"
+	elseif kind == "RunContextClient" then
+		className = "Script"
+		runContext = "Client"
 	end
 	local result = new(name, className, { filePath })
 	result.properties.Source = common.readSource(filePath)
@@ -197,38 +231,72 @@ local function snapshotDir(context: Context, folder: string): Snapshot
 	return result
 end
 
+local function ruleMatches(rule: common.SyncRule, filePath: string): boolean
+	local target: string? = if rule.base then pathLib.stripPrefix(filePath, rule.base) else filePath
+	if not target then
+		return false
+	end
+	if rule.exclude and glob.matches(rule.exclude, target) then
+		return false
+	end
+	return glob.matches(rule.include, target)
+end
+
+local function findSyncRule(context: Context, filePath: string): common.SyncRule?
+	for _, rule in context.syncRules do
+		if ruleMatches(rule, filePath) then
+			return rule
+		end
+	end
+	for _, rule in DEFAULT_SYNC_RULES do
+		if ruleMatches(rule, filePath) then
+			return rule
+		end
+	end
+	return nil
+end
+
+local function instanceNameForRule(fileName: string, suffix: string?): string
+	if suffix ~= nil then
+		if endsWith(fileName, suffix) then
+			return string.sub(fileName, 1, #fileName - #suffix)
+		end
+		return fileName
+	end
+	return string.match(fileName, "^(.+)%.[^.]*$") or fileName
+end
+
 local function snapshotFile(context: Context, filePath: string): Snapshot?
 	local fileName = pathLib.fileName(filePath)
 	if SKIPPED_FILES[fileName] then
 		return nil
 	end
-	for _, rule in FILE_RULES do
-		if not endsWith(fileName, rule.suffix) then
-			continue
-		end
-		local name = if rule.trim
-			then string.sub(fileName, 1, #fileName - #rule.suffix)
-			else (string.match(fileName, "^(.+)%.[^.]*$") or fileName)
-		local kind = rule.kind
-		if kind == "ignore" then
-			return nil
-		elseif kind == "Project" then
-			return (snapshotProjectFile(context, filePath, name))
-		elseif kind == "Text" then
-			local result = new(name, "StringValue", { filePath })
-			result.properties.Value = fs.readFile(filePath)
-			applyAdjacentMeta(context, result, filePath, name)
-			return result
-		elseif kind == "Server" or kind == "Client" or kind == "Module" or kind == "Plugin" then
-			return snapshotScript(context, filePath, name, kind :: ScriptType)
-		end
-		local middleware = MIDDLEWARE[kind]
-		if not middleware then
-			fail(`{pathLib.display(filePath)}: {rule.suffix} files are not supported by Umbilical yet`)
-		end
-		return middleware(context, filePath, name)
+	local rule = findSyncRule(context, filePath)
+	if not rule then
+		return nil
 	end
-	return nil
+	local name = instanceNameForRule(fileName, rule.suffix)
+	local kind = rule.use
+	if kind == "Ignore" then
+		return nil
+	elseif kind == "Project" then
+		return (snapshotProjectFile(context, filePath, name))
+	elseif kind == "Text" then
+		local result = new(name, "StringValue", { filePath })
+		result.properties.Value = fs.readFile(filePath)
+		applyAdjacentMeta(context, result, filePath, name)
+		return result
+	end
+	local scriptKind = SCRIPT_KIND[kind]
+	if scriptKind then
+		return snapshotScript(context, filePath, name, scriptKind :: ScriptType)
+	end
+	local middleware = MIDDLEWARE[kind]
+	if not middleware then
+		local label = rule.suffix or kind
+		fail(`{pathLib.display(filePath)}: {label} files are not supported by Umbilical yet`)
+	end
+	return middleware(context, filePath, name)
 end
 
 snapshotPath = function(context: Context, target: string): Snapshot?
@@ -335,15 +403,26 @@ local function snapshotNode(
 	return result
 end
 
--- project.rs, snapshot_project: nested projects add their ignore globs and choose legacy scripts.
+-- project.rs, snapshot_project: nested projects replace sync rules, add ignore globs and choose legacy scripts.
 snapshotProjectFile = function(
 	context: Context,
 	filePath: string,
 	name: string?
 ): (Snapshot, projectLib.Project)
 	local project = projectLib.load(filePath, name)
+	local syncRules: { common.SyncRule } = {}
+	for _, rule in project.syncRules do
+		table.insert(syncRules, {
+			include = rule.include,
+			exclude = rule.exclude,
+			use = rule.use,
+			suffix = rule.suffix,
+			base = project.folder,
+		})
+	end
 	local inner: Context = {
 		ignoreRules = table.clone(context.ignoreRules),
+		syncRules = syncRules,
 		emitLegacyScripts = if project.emitLegacyScripts == nil then true else project.emitLegacyScripts,
 		vfs = context.vfs,
 	}
@@ -360,7 +439,12 @@ end
 
 -- The snapshot of a whole project, from the absolute path of its project file.
 function snapshot.fromProject(projectPath: string, files: vfsLib.Vfs?): (Snapshot, projectLib.Project)
-	local context = { ignoreRules = {}, emitLegacyScripts = true, vfs = files or vfsLib.new() }
+	local context: Context = {
+		ignoreRules = {},
+		syncRules = {},
+		emitLegacyScripts = true,
+		vfs = files or vfsLib.new(),
+	}
 	return snapshotProjectFile(context, projectPath, nil)
 end
 

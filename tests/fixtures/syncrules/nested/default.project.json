@@ -1,0 +1,12 @@
+{
+	"name": "Nested",
+	"tree": {
+		"$path": "files"
+	},
+	"syncRules": [
+		{
+			"pattern": "files/*.md",
+			"use": "moduleScript"
+		}
+	]
+}

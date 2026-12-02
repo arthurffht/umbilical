@@ -1,0 +1,39 @@
+{
+	"name": "FixtureSyncRules",
+	"emitLegacyScripts": false,
+	"tree": {
+		"$className": "Folder",
+		"Root": { "$path": "src" },
+		"Nested": { "$path": "nested/default.project.json" }
+	},
+	"syncRules": [
+		{
+			"pattern": "**/notes/*.md",
+			"use": "text",
+			"suffix": ".md"
+		},
+		{
+			"pattern": "src/scripts/*.lua",
+			"exclude": "src/scripts/*.skip.lua",
+			"use": "serverScript",
+			"suffix": ".lua"
+		},
+		{
+			"pattern": "src/legacy/*.lua",
+			"use": "legacyClientScript"
+		},
+		{
+			"pattern": "src/rc/*.txt",
+			"use": "runContextClientScript",
+			"suffix": ".custom.txt"
+		},
+		{
+			"pattern": "src/ignored/**",
+			"use": "ignore"
+		},
+		{
+			"pattern": "*.extra",
+			"use": "text"
+		}
+	]
+}

@@ -24,6 +24,13 @@ export type ProjectNode = {
 	children: { { name: string, node: ProjectNode } },
 }
 
+export type SyncRule = {
+	include: glob.Glob,
+	exclude: glob.Glob?,
+	use: string,
+	suffix: string?,
+}
+
 export type Project = {
 	name: string,
 	tree: ProjectNode,
@@ -38,6 +45,7 @@ export type Project = {
 	serveAddress: string?,
 	emitLegacyScripts: boolean?,
 	globIgnorePaths: { glob.Glob },
+	syncRules: { SyncRule },
 }
 
 project.DEFAULT_NAMES = { "default.project.json", "default.project.jsonc" }
@@ -67,6 +75,49 @@ local NODE_KEYS = {
 	["$ignoreUnknownInstances"] = true,
 	["$id"] = true,
 }
+
+local SYNC_RULE_KEYS = {
+	pattern = true,
+	exclude = true,
+	use = true,
+	suffix = true,
+}
+
+-- Rojo's Middleware enum (src/snapshot_middleware/mod.rs), camelCase JSON names mapped to PascalCase names.
+local MIDDLEWARE_NAMES: { [string]: string } = {
+	csv = "Csv",
+	jsonModel = "JsonModel",
+	json = "Json",
+	serverScript = "ServerScript",
+	clientScript = "ClientScript",
+	moduleScript = "ModuleScript",
+	pluginScript = "PluginScript",
+	legacyClientScript = "LegacyClientScript",
+	legacyServerScript = "LegacyServerScript",
+	runContextServerScript = "RunContextServerScript",
+	runContextClientScript = "RunContextClientScript",
+	project = "Project",
+	rbxm = "Rbxm",
+	rbxmx = "Rbxmx",
+	toml = "Toml",
+	text = "Text",
+	yaml = "Yaml",
+	ignore = "Ignore",
+}
+
+local function isArray(value: any): boolean
+	if type(value) ~= "table" then
+		return false
+	end
+	local count = 0
+	for k in value do
+		if type(k) ~= "number" or k < 1 or math.floor(k) ~= k then
+			return false
+		end
+		count += 1
+	end
+	return count == #value
+end
 
 function project.isProjectFile(filePath: string): boolean
 	local name = pathLib.fileName(filePath)
@@ -149,6 +200,56 @@ local function parseNode(raw: any, label: string, where: string): ProjectNode
 	return node
 end
 
+local function parseSyncRules(rawRules: any, label: string): { SyncRule }
+	if rawRules == nil then
+		return {}
+	end
+	expect(isArray(rawRules), label, "syncRules must be an array of objects")
+	local rules: { SyncRule } = {}
+	for i, entry in rawRules :: { any } do
+		local where = `syncRules[{i}]`
+		expect(type(entry) == "table", label, `{where} must be an object`)
+		for key in entry do
+			expect(type(key) == "string", label, `{where} must be an object`)
+			expect(SYNC_RULE_KEYS[key], label, `{where}: unknown field {key}`)
+		end
+		expect(entry.pattern ~= nil, label, `{where} is missing field pattern`)
+		expect(type(entry.pattern) == "string", label, `{where}.pattern must be a string`)
+		local okInclude, includeGlob = pcall(glob.plain, entry.pattern)
+		if not okInclude then
+			error(`{label}: {where}.pattern: {includeGlob}`, 0)
+		end
+
+		local excludeGlob: glob.Glob? = nil
+		if entry.exclude ~= nil then
+			expect(type(entry.exclude) == "string", label, `{where}.exclude must be a string`)
+			local okExclude, compiled = pcall(glob.plain, entry.exclude)
+			if not okExclude then
+				error(`{label}: {where}.exclude: {compiled}`, 0)
+			end
+			excludeGlob = compiled
+		end
+
+		expect(entry.use ~= nil, label, `{where} is missing field use`)
+		expect(type(entry.use) == "string", label, `{where}.use must be a string`)
+		local middleware = MIDDLEWARE_NAMES[entry.use]
+		expect(middleware ~= nil, label, `{where}.use: unknown middleware "{entry.use}"`)
+
+		expect(
+			entry.suffix == nil or type(entry.suffix) == "string",
+			label,
+			`{where}.suffix must be a string`
+		)
+		table.insert(rules, {
+			include = includeGlob,
+			exclude = excludeGlob,
+			use = middleware,
+			suffix = entry.suffix,
+		})
+	end
+	return rules
+end
+
 -- Reads a project file. `fallbackName` names a project without `name` (Rojo: the instance name of a nested
 -- project); `default.project.json` takes its folder's name.
 function project.load(filePath: string, fallbackName: string?): Project
@@ -160,9 +261,6 @@ function project.load(filePath: string, fallbackName: string?): Project
 	expect(type(raw) == "table", label, "a project must be a JSON object")
 	for key in raw do
 		expect(TOP_LEVEL_KEYS[key], label, `unknown field {key}`)
-	end
-	if raw.syncRules ~= nil and next(raw.syncRules) ~= nil then
-		error(`{label}: syncRules are not supported by Umbilical yet`, 0)
 	end
 
 	local folder = pathLib.parent(filePath)
@@ -182,12 +280,13 @@ function project.load(filePath: string, fallbackName: string?): Project
 	expect(raw.tree ~= nil, label, "missing field tree")
 	local globs: { glob.Glob } = {}
 	if raw.globIgnorePaths ~= nil then
-		expect(type(raw.globIgnorePaths) == "table", label, "globIgnorePaths must be an array of strings")
+		expect(isArray(raw.globIgnorePaths), label, "globIgnorePaths must be an array of strings")
 		for _, pattern in raw.globIgnorePaths do
 			expect(type(pattern) == "string", label, "globIgnorePaths must be an array of strings")
 			table.insert(globs, glob.new(pattern))
 		end
 	end
+	local syncRules = parseSyncRules(raw.syncRules, label)
 	expect(
 		raw.emitLegacyScripts == nil or type(raw.emitLegacyScripts) == "boolean",
 		label,
@@ -215,6 +314,7 @@ function project.load(filePath: string, fallbackName: string?): Project
 		serveAddress = raw.serveAddress,
 		emitLegacyScripts = raw.emitLegacyScripts,
 		globIgnorePaths = globs,
+		syncRules = syncRules,
 	}
 end
 

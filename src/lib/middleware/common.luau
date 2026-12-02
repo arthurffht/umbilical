@@ -27,8 +27,17 @@ export type Snapshot = {
 
 export type IgnoreRule = { glob: glob.Glob, base: string }
 
+export type SyncRule = {
+	include: glob.Glob,
+	exclude: glob.Glob?,
+	use: string,
+	suffix: string?,
+	base: string?,
+}
+
 export type Context = {
 	ignoreRules: { IgnoreRule },
+	syncRules: { SyncRule },
 	emitLegacyScripts: boolean,
 	vfs: vfsLib.Vfs,
 }

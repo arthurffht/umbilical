@@ -41,6 +41,22 @@ equal("glob negated class", matches("[!a]x", "ax"), false)
 equal("glob literal", matches("a.luau", "b.luau"), false)
 equal("glob negation flag", glob.new("!keep.luau").negated, true)
 equal("glob escaped !", glob.new("\\!x").pattern, "!x")
+equal("glob nested braces", matches("*.{lua,{luau,txt}}", "a.txt"), true)
+equal("glob nested braces miss", matches("*.{lua,{luau,txt}}", "a.md"), false)
+equal("glob escaped comma in braces", matches("{a\\,b,c}.txt", "a,b.txt"), true)
+equal("glob class inside braces", matches("{[a,b],c}.txt", ",.txt"), true)
+equal("glob empty alternative", matches("src/{,sub/}a.lua", "src/a.lua"), true)
+equal("glob empty alternative nested", matches("src/{,sub/}a.lua", "src/sub/a.lua"), true)
+equal("glob **/ boundary in braces", matches("x{**/b,c}", "xb"), false)
+equal("glob **/ after slash in braces", matches("x/{**/b,c}", "x/y/b"), true)
+equal("glob escaped bracket in class", matches("[\\]]", "]"), true)
+equal("glob plain keeps leading !", glob.plain("!a.lua").negated, false)
+equal("glob plain matches literal !", glob.matches(glob.plain("!a.lua"), "!a.lua"), true)
+equal("glob plain does not strip !", glob.matches(glob.plain("!a.lua"), "a.lua"), false)
+check("glob invalid unclosed [", not pcall(glob.plain, "[abc"))
+check("glob invalid unclosed {", not pcall(glob.plain, "{a,b"))
+check("glob invalid unopened }", not pcall(glob.plain, "a}b"))
+check("glob invalid trailing \\", not pcall(glob.plain, "a\\"))
 
 -- path
 equal("normalize", pathLib.normalize("c:\\a\\.\\b\\..\\c\\"), "C:/a/c")
@@ -143,6 +159,42 @@ failsWith("meta-class-on-script", {
 	["src/init.luau"] = "return 1",
 	["src/init.meta.json"] = '{ "className": "Configuration" }',
 }, "className in init.meta.json can only be specified")
+failsWith("syncRules-not-array", {
+	["default.project.json"] = '{ "name": "T", "tree": { "$className": "Folder" }, "syncRules": { "pattern": "*.lua", "use": "text" } }',
+}, "syncRules must be an array of objects")
+failsWith("syncRules-entry-not-object", {
+	["default.project.json"] = '{ "name": "T", "tree": { "$className": "Folder" }, "syncRules": ["*.lua"] }',
+}, "syncRules[1] must be an object")
+failsWith("syncRules-unknown-field", {
+	["default.project.json"] = '{ "name": "T", "tree": { "$className": "Folder" }, "syncRules": [{ "patterns": "*.lua", "use": "text" }] }',
+}, "syncRules[1]: unknown field patterns")
+failsWith("syncRules-missing-pattern", {
+	["default.project.json"] = '{ "name": "T", "tree": { "$className": "Folder" }, "syncRules": [{ "use": "text" }] }',
+}, "syncRules[1] is missing field pattern")
+failsWith("syncRules-bad-pattern-type", {
+	["default.project.json"] = '{ "name": "T", "tree": { "$className": "Folder" }, "syncRules": [{ "pattern": 123, "use": "text" }] }',
+}, "syncRules[1].pattern must be a string")
+failsWith("syncRules-invalid-pattern", {
+	["default.project.json"] = '{ "name": "T", "tree": { "$className": "Folder" }, "syncRules": [{ "pattern": "[bad", "use": "text" }] }',
+}, "syncRules[1].pattern: invalid glob")
+failsWith("syncRules-bad-exclude-type", {
+	["default.project.json"] = '{ "name": "T", "tree": { "$className": "Folder" }, "syncRules": [{ "pattern": "*.lua", "exclude": 5, "use": "text" }] }',
+}, "syncRules[1].exclude must be a string")
+failsWith("syncRules-invalid-exclude", {
+	["default.project.json"] = '{ "name": "T", "tree": { "$className": "Folder" }, "syncRules": [{ "pattern": "*.lua", "exclude": "{bad", "use": "text" }] }',
+}, "syncRules[1].exclude: invalid glob")
+failsWith("syncRules-missing-use", {
+	["default.project.json"] = '{ "name": "T", "tree": { "$className": "Folder" }, "syncRules": [{ "pattern": "*.lua" }] }',
+}, "syncRules[1] is missing field use")
+failsWith("syncRules-bad-use-type", {
+	["default.project.json"] = '{ "name": "T", "tree": { "$className": "Folder" }, "syncRules": [{ "pattern": "*.lua", "use": true }] }',
+}, "syncRules[1].use must be a string")
+failsWith("syncRules-unknown-middleware", {
+	["default.project.json"] = '{ "name": "T", "tree": { "$className": "Folder" }, "syncRules": [{ "pattern": "*.lua", "use": "moduleScriptDir" }] }',
+}, 'syncRules[1].use: unknown middleware "moduleScriptDir"')
+failsWith("syncRules-bad-suffix-type", {
+	["default.project.json"] = '{ "name": "T", "tree": { "$className": "Folder" }, "syncRules": [{ "pattern": "*.lua", "use": "text", "suffix": 42 }] }',
+}, "syncRules[1].suffix must be a string")
 
 local okFolder = pcall(
 	snapshot.fromProject,
