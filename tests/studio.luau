@@ -1,6 +1,6 @@
 --!strict
 -- The Studio plugin against a real Roblox Studio, through Studio's official command-line interface (RunScript
--- task, hidden windows; tests/studio/studio-hidden.ps1).
+-- task, hidden windows via `umbilical-native studio`).
 --
 --   lune run tests/studio.luau [--show] [--exe <umbilical.exe>] [--project <file.project.json>]
 --
@@ -26,6 +26,7 @@ local task = require("@lune/task")
 local dom = require("../src/lib/dom")
 local pathLib = require("../src/lib/path")
 local snapshotLib = require("../src/lib/snapshot")
+local studioRunner = require("../src/lib/studio_runner")
 local tree = require("../src/lib/tree")
 local values = require("../src/lib/values")
 local wire = require("../src/lib/wire")
@@ -578,26 +579,14 @@ local function launchStudio(
 
 	local output: string? = nil
 	task.spawn(function()
-		local params = {
-			"-NoProfile",
-			"-ExecutionPolicy",
-			"Bypass",
-			"-File",
-			windows(pathLib.absolute("tests/studio/studio-hidden.ps1")),
-			"-Place",
-			windows(placeFile),
-			"-Script",
-			windows(runnerFile),
-			"-Out",
-			windows(workDir .. "/studio-output.log"),
-			"-TimeoutSec",
-			"300",
-		}
-		if SHOW then
-			table.insert(params, "-Show")
-		end
-		local result = process.exec("powershell", params)
-		output = result.stdout .. result.stderr
+		local result = studioRunner.run({
+			place = placeFile,
+			script = runnerFile,
+			out = workDir .. "/studio-output.log",
+			timeout = 300,
+			show = SHOW,
+		})
+		output = result.summary
 	end)
 	return function(): string?
 		return output

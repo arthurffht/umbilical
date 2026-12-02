@@ -1,6 +1,6 @@
 --!strict
--- Release files in dist/: umbilical-<version>-windows-x86_64.zip (umbilical.exe, which Rokit installs; the C#
--- watcher and the Studio plugin are embedded), Umbilical.rbxm (the plugin, for a manual install) and SHA256SUMS.
+-- Release files in dist/: umbilical-<version>-windows-x86_64.zip (umbilical.exe, which Rokit installs; the native
+-- helper and the Studio plugin are embedded), Umbilical.rbxm (the plugin, for a manual install) and SHA256SUMS.
 --
 --   lune run scripts/package.luau [--tag vX.Y.Z]
 --

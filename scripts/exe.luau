@@ -22,8 +22,9 @@ end
 if not fs.isDir("build/bundle") then
 	fs.writeDir("build/bundle")
 end
--- The Studio plugin is embedded (src/generated/plugin.luau) for `umbilical plugin install`.
+-- The Studio plugin and native helper are embedded in src/generated/ before bundling.
 run("lune", { "run", "scripts/plugin.luau" })
+run("lune", { "run", "scripts/native.luau" })
 local start = os.clock()
 run("darklua", { "process", "src/main.luau", BUNDLE, "--config", ".darklua.json" })
 local bundled = os.clock()
