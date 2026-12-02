@@ -16,6 +16,8 @@ export type ViewModel = {
 	revision: number,
 	instances: number,
 	logsCount: number,
+	lastSyncTime: string?,
+	lastSyncLatencyMs: number?,
 	port: number,
 	portPinned: boolean,
 	placeId: number,
@@ -496,9 +498,32 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 	pinHintLabel.Text = "Pinned by Workspace.UmbilicalPort. Click Unpin or clear the attribute to edit."
 	pinHintLabel.Parent = pinHintRow
 
+	local portErrorRow = Instance.new("Frame")
+	portErrorRow.Name = "PortErrorRow"
+	portErrorRow.LayoutOrder = 4
+	portErrorRow.Size = UDim2.new(1, 0, 0, 0)
+	portErrorRow.AutomaticSize = Enum.AutomaticSize.Y
+	portErrorRow.BackgroundTransparency = 1
+	portErrorRow.Visible = false
+	portErrorRow.Parent = rowsContainer
+	padding(portErrorRow, 0, 12, 2, 12)
+
+	local portErrorLabel = Instance.new("TextLabel")
+	portErrorLabel.Name = "PortErrorLabel"
+	portErrorLabel.Size = UDim2.new(1, 0, 0, 0)
+	portErrorLabel.AutomaticSize = Enum.AutomaticSize.Y
+	portErrorLabel.BackgroundTransparency = 1
+	portErrorLabel.FontFace = FONT_REGULAR
+	portErrorLabel.TextSize = 11
+	portErrorLabel.TextWrapped = true
+	portErrorLabel.TextXAlignment = Enum.TextXAlignment.Left
+	portErrorLabel.Text = "Enter a port between 1024 and 65535."
+	portErrorLabel.Parent = portErrorRow
+
 	-- Row 3: Telemetry (clean inline summary instead of SaaS KPI cards)
-	local _, telemetryKey, telemetryValHolder = createInspectorRow(rowsContainer, "TelemetryRow", "Tree", 4)
+	local _, telemetryKey, telemetryValHolder = createInspectorRow(rowsContainer, "TelemetryRow", "Tree", 5)
 	local telemetryValue = Instance.new("TextLabel")
+	telemetryValue.Name = "TelemetryValue"
 	telemetryValue.Size = UDim2.fromScale(1, 1)
 	telemetryValue.BackgroundTransparency = 1
 	telemetryValue.FontFace = FONT_REGULAR
@@ -507,6 +532,19 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 	telemetryValue.TextTruncate = Enum.TextTruncate.AtEnd
 	telemetryValue.Text = "—"
 	telemetryValue.Parent = telemetryValHolder
+
+	-- Row 4: Last sync timestamp and apply latency
+	local _, lastSyncKey, lastSyncValHolder = createInspectorRow(rowsContainer, "LastSyncRow", "Last sync", 6)
+	local lastSyncValue = Instance.new("TextLabel")
+	lastSyncValue.Name = "LastSyncValue"
+	lastSyncValue.Size = UDim2.fromScale(1, 1)
+	lastSyncValue.BackgroundTransparency = 1
+	lastSyncValue.FontFace = FONT_REGULAR
+	lastSyncValue.TextSize = 12
+	lastSyncValue.TextXAlignment = Enum.TextXAlignment.Left
+	lastSyncValue.TextTruncate = Enum.TextTruncate.AtEnd
+	lastSyncValue.Text = "—"
+	lastSyncValue.Parent = lastSyncValHolder
 
 	local paneDivider = divider(body, 2, false)
 	paneDivider.Name = "PaneDivider"
@@ -603,9 +641,22 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 
 	local activityListLayout = Instance.new("UIListLayout")
 	activityListLayout.FillDirection = Enum.FillDirection.Vertical
-	activityListLayout.Padding = UDim.new(0, 2)
+	activityListLayout.Padding = UDim.new(0, 3)
 	activityListLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	activityListLayout.Parent = activityScroll
+
+	local activityEmpty = Instance.new("TextLabel")
+	activityEmpty.Name = "ActivityEmpty"
+	activityEmpty.LayoutOrder = 0
+	activityEmpty.Size = UDim2.new(1, 0, 0, 0)
+	activityEmpty.AutomaticSize = Enum.AutomaticSize.Y
+	activityEmpty.BackgroundTransparency = 1
+	activityEmpty.FontFace = FONT_REGULAR
+	activityEmpty.TextSize = 12
+	activityEmpty.TextWrapped = true
+	activityEmpty.TextXAlignment = Enum.TextXAlignment.Left
+	activityEmpty.Text = "No activity yet — waiting for sync events."
+	activityEmpty.Parent = activityScroll
 
 	-- Theme & interaction colors ----------------------------------------------------------------------------------
 	local dark = true
@@ -621,10 +672,11 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 	local hoveringReconnect = false
 	local hoveringUnpin = false
 	local portFocused = false
+	local portInvalid = false
 	local currentPort = 34873
 	local currentPinned = false
 
-	local allKeyLabels = { statusKey, portKey, telemetryKey }
+	local allKeyLabels = { statusKey, portKey, telemetryKey, lastSyncKey }
 
 	local function statusPalette(): { [string]: { label: string, color: Color3 } }
 		return if dark then STATUS_DARK else STATUS_LIGHT
@@ -666,8 +718,11 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 		activityCount.TextColor3 = mutedTextColor
 		clearBtn.TextColor3 = mutedTextColor
 		telemetryValue.TextColor3 = mainTextColor
+		lastSyncValue.TextColor3 = mainTextColor
 		hostPrefix.TextColor3 = mutedTextColor
 		pinnedLabel.TextColor3 = mutedTextColor
+		activityEmpty.TextColor3 = mutedTextColor
+		portErrorLabel.TextColor3 = statusPalette()["refused"].color
 
 		for _, lbl in allKeyLabels do
 			lbl.TextColor3 = mutedTextColor
@@ -676,7 +731,10 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 		portBox.BackgroundColor3 = inputBgColor
 		portBox.TextColor3 = if currentPinned then mutedTextColor else mainTextColor
 		portBox.PlaceholderColor3 = mutedTextColor
-		portStroke.Color = if portFocused then FOCUS_RING_COLOR else lineDividerColor
+		portStroke.Color = if portFocused
+			then FOCUS_RING_COLOR
+			elseif portInvalid then statusPalette()["refused"].color
+			else lineDividerColor
 
 		pinHintLabel.TextColor3 = mutedTextColor
 		unpinBtn.BackgroundColor3 = if hoveringUnpin then btnHoverColor else btnBgColor
@@ -739,7 +797,7 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 			inspectorPane.AutomaticSize = Enum.AutomaticSize.Y
 			inspectorPane.Size = UDim2.new(1, 0, 0, 0)
 			inspectorFlex.FlexMode = Enum.UIFlexMode.None
-			local maxInspectorH = math.max(92, math.floor((h - 41) * 0.62))
+			local maxInspectorH = math.max(114, math.floor((h - 41) * 0.62))
 			local remaining = h - 41 - math.min(inspectorPane.AbsoluteSize.Y, maxInspectorH)
 			local showActivity = remaining >= 42
 			activityPane.Visible = showActivity
@@ -785,10 +843,15 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 				portBox.Text = tostring(currentPort)
 				callbacks.onInvalidPort("pinned")
 			end
+			portInvalid = false
+			portErrorRow.Visible = false
 			return false
 		end
 		local parsed = parsePortText(portBox.Text)
 		if parsed then
+			portInvalid = false
+			portErrorRow.Visible = false
+			portStroke.Color = lineDividerColor
 			portBox.Text = tostring(parsed)
 			if parsed ~= currentPort then
 				callbacks.onPortChanged(parsed)
@@ -799,7 +862,13 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 			local raw = portBox.Text
 			portBox.Text = tostring(currentPort)
 			if string.match(raw, "%S") then
+				portInvalid = true
+				portErrorRow.Visible = true
+				portStroke.Color = statusPalette()["refused"].color
 				callbacks.onInvalidPort(raw)
+			else
+				portInvalid = false
+				portErrorRow.Visible = false
 			end
 			return false
 		end
@@ -822,6 +891,8 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 
 	local focusGainedConn = portBox.Focused:Connect(function()
 		portFocused = true
+		portInvalid = false
+		portErrorRow.Visible = false
 		portStroke.Color = FOCUS_RING_COLOR
 	end)
 
@@ -882,6 +953,7 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 
 	type ActivityRow = {
 		frame: Frame,
+		iconLabel: TextLabel,
 		timeLabel: TextLabel,
 		msgLabel: TextLabel,
 	}
@@ -911,9 +983,11 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 		end
 
 		if showErr then
-			statusValue.Text = statusLabel
+			statusValue.Text = if vm.revision > 0 then `{statusLabel} · r{vm.revision}` else statusLabel
 		elseif vm.state == "connected" and vm.revision > 0 then
-			statusValue.Text = `{statusLabel} (r{vm.revision})`
+			statusValue.Text = `{statusLabel} · r{vm.revision}`
+		elseif vm.state == "connecting" then
+			statusValue.Text = `{statusLabel} · :{vm.port}`
 		elseif vm.state == "busy" and vm.detail ~= "" then
 			statusValue.Text = vm.detail
 		else
@@ -922,7 +996,7 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 		statusValue.TextColor3 = accent
 
 		if vm.instances > 0 then
-			telemetryValue.Text = `{vm.instances} instances · {vm.logsCount} logs`
+			telemetryValue.Text = `{vm.instances} inst · {vm.logsCount} logs`
 		elseif vm.logsCount > 0 then
 			telemetryValue.Text = `{vm.logsCount} logs streamed`
 		elseif vm.placeId ~= 0 then
@@ -931,21 +1005,39 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 			telemetryValue.Text = "Waiting for sync"
 		end
 
-		-- Diagnostics callout
+		if vm.lastSyncTime and vm.lastSyncLatencyMs then
+			local ms = math.max(0, math.floor(vm.lastSyncLatencyMs + 0.5))
+			lastSyncValue.Text = `{vm.lastSyncTime} ({ms} ms)`
+		elseif vm.lastSyncTime then
+			lastSyncValue.Text = vm.lastSyncTime
+		else
+			lastSyncValue.Text = "—"
+		end
+
+		-- Diagnostics callout with actionable next steps
 		local diagMessage: string? = nil
 		local diagColor = pal["refused"].color
 		if vm.state == "disabled" then
-			diagMessage = vm.detail
+			if vm.placeId ~= 0 then
+				diagMessage = `Published place (PlaceId {vm.placeId}). Open a local .rbxl file to sync.`
+			else
+				diagMessage =
+					"Sync disabled by Workspace.UmbilicalDisableSync. Clear the attribute to re-enable."
+			end
 			diagColor = pal["connecting"].color
 		elseif vm.state == "refused" then
-			diagMessage = "Refused: " .. vm.detail
+			diagMessage = `Refused: {vm.detail}. Check servePlaceIds/blockedPlaceIds or switch port.`
 			diagColor = pal["refused"].color
 		elseif vm.serverError then
-			diagMessage = "Project error: " .. vm.serverError
+			diagMessage = `Project error: {vm.serverError}. Fix the project file and save to resume.`
 			diagColor = pal["refused"].color
 		elseif #vm.lastErrors > 0 then
 			diagMessage = `{#vm.lastErrors} apply error(s): {vm.lastErrors[1]}`
 			diagColor = pal["refused"].color
+		elseif vm.state == "connecting" and vm.detail ~= "" and string.sub(vm.detail, 1, 5) ~= "ws://" then
+			diagMessage =
+				`Cannot reach 127.0.0.1:{vm.port} ({vm.detail}). Start 'umbilical serve' or enter another port.`
+			diagColor = pal["connecting"].color
 		end
 
 		if diagMessage then
@@ -970,29 +1062,37 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 		pinHintRow.Visible = vm.portPinned
 		reconnectBtn.Visible = vm.state ~= "disabled"
 
-		-- Activity rows (newest first, fixed time column + flex-fill message)
+		-- Activity rows (newest first, fixed time + level icon + wrapped message)
 		local needed = #vm.activity
 		activityCount.Text = tostring(needed)
 		clearBtn.Visible = needed > 0
+		activityEmpty.Visible = needed == 0
+		if needed == 0 then
+			activityEmpty.Text = if vm.state == "connecting"
+				then `No activity yet — waiting for umbilical serve on :{vm.port}.`
+				elseif vm.state == "disabled" then "Sync is disabled for this place."
+				else "No activity yet."
+		end
 		for i = 1, needed do
 			local row = activityRows[i]
 			if not row then
 				local frame = Instance.new("Frame")
-				frame.Size = UDim2.new(1, 0, 0, 18)
+				frame.Size = UDim2.new(1, 0, 0, 0)
+				frame.AutomaticSize = Enum.AutomaticSize.Y
 				frame.BackgroundTransparency = 1
 				frame.ClipsDescendants = true
 				frame.Parent = activityScroll
 
 				local rl = Instance.new("UIListLayout")
 				rl.FillDirection = Enum.FillDirection.Horizontal
-				rl.VerticalAlignment = Enum.VerticalAlignment.Center
-				rl.Padding = UDim.new(0, 6)
+				rl.VerticalAlignment = Enum.VerticalAlignment.Top
+				rl.Padding = UDim.new(0, 5)
 				rl.SortOrder = Enum.SortOrder.LayoutOrder
 				rl.Parent = frame
 
 				local tLbl = Instance.new("TextLabel")
 				tLbl.LayoutOrder = 1
-				tLbl.Size = UDim2.new(0, 52, 1, 0)
+				tLbl.Size = UDim2.new(0, 50, 0, 16)
 				tLbl.BackgroundTransparency = 1
 				tLbl.FontFace = FONT_MONO
 				tLbl.TextSize = 11
@@ -1000,18 +1100,30 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 				tLbl.Parent = frame
 				flex(tLbl, Enum.UIFlexMode.None)
 
+				local iLbl = Instance.new("TextLabel")
+				iLbl.LayoutOrder = 2
+				iLbl.Size = UDim2.new(0, 12, 0, 16)
+				iLbl.BackgroundTransparency = 1
+				iLbl.FontFace = FONT_BOLD
+				iLbl.TextSize = 11
+				iLbl.TextXAlignment = Enum.TextXAlignment.Center
+				iLbl.Parent = frame
+				flex(iLbl, Enum.UIFlexMode.None)
+
 				local mLbl = Instance.new("TextLabel")
-				mLbl.LayoutOrder = 2
-				mLbl.Size = UDim2.new(0, 0, 1, 0)
+				mLbl.LayoutOrder = 3
+				mLbl.Size = UDim2.new(0, 0, 0, 0)
+				mLbl.AutomaticSize = Enum.AutomaticSize.Y
 				mLbl.BackgroundTransparency = 1
 				mLbl.FontFace = FONT_REGULAR
 				mLbl.TextSize = 12
+				mLbl.TextWrapped = true
 				mLbl.TextXAlignment = Enum.TextXAlignment.Left
-				mLbl.TextTruncate = Enum.TextTruncate.AtEnd
+				mLbl.TextYAlignment = Enum.TextYAlignment.Top
 				mLbl.Parent = frame
 				flex(mLbl, Enum.UIFlexMode.Fill)
 
-				row = { frame = frame, timeLabel = tLbl, msgLabel = mLbl }
+				row = { frame = frame, iconLabel = iLbl, timeLabel = tLbl, msgLabel = mLbl }
 				activityRows[i] = row
 			end
 			local entry = vm.activity[needed - i + 1]
@@ -1021,12 +1133,20 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 			row.timeLabel.TextColor3 = mutedTextColor
 			row.msgLabel.Text = entry.text
 			if entry.level == "error" then
+				row.iconLabel.Text = "✕"
+				row.iconLabel.TextColor3 = pal["refused"].color
 				row.msgLabel.TextColor3 = pal["refused"].color
 			elseif entry.level == "warn" then
+				row.iconLabel.Text = "!"
+				row.iconLabel.TextColor3 = pal["connecting"].color
 				row.msgLabel.TextColor3 = pal["connecting"].color
 			elseif entry.level == "ok" then
+				row.iconLabel.Text = "✓"
+				row.iconLabel.TextColor3 = pal["connected"].color
 				row.msgLabel.TextColor3 = pal["connected"].color
 			else
+				row.iconLabel.Text = "•"
+				row.iconLabel.TextColor3 = pal["busy"].color
 				row.msgLabel.TextColor3 = mainTextColor
 			end
 		end

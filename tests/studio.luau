@@ -1172,7 +1172,10 @@ end
 		local divRep = waitAuditReport(98, 15)
 		check(
 			"Audit: UI PaneDivider becomes visible again in wide horizontal split after short layout",
-			divRep ~= nil and divRep.shortVisible == false and divRep.wideVisible == true,
+			divRep ~= nil
+				and divRep.shortVisible == false
+				and divRep.wideVisible == true
+				and divRep.narrowReconnectText == "↻",
 			if divRep then serde.encode("json", divRep) else "no report"
 		)
 
@@ -1242,7 +1245,7 @@ end
 			errBannerRep ~= nil
 				and errBannerRep.diagVisible == true
 				and string.find(tostring(errBannerRep.diagText or ""), "Project error", 1, true) ~= nil
-				and errBannerRep.statusText == "Sync Error",
+				and string.find(tostring(errBannerRep.statusText or ""), "Sync Error", 1, true) ~= nil,
 			if errBannerRep then serde.encode("json", errBannerRep) else "no report"
 		)
 
@@ -1264,7 +1267,8 @@ end
 			"Audit: full sync clears serverError banner and restores In Sync status",
 			clearedBannerRep ~= nil
 				and clearedBannerRep.diagVisible == false
-				and string.find(tostring(clearedBannerRep.statusText or ""), "In Sync", 1, true) ~= nil,
+				and string.find(tostring(clearedBannerRep.statusText or ""), "In Sync", 1, true) ~= nil
+				and string.find(tostring(clearedBannerRep.lastSyncText or ""), "ms)", 1, true) ~= nil,
 			if clearedBannerRep then serde.encode("json", clearedBannerRep) else "no report"
 		)
 	end

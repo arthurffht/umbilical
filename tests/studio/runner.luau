@@ -300,9 +300,16 @@ while os.clock() - started < 600 do
 			end
 			local root = if widget then widget:FindFirstChild("Root") else nil
 			local divider = if widget then widget:FindFirstChild("PaneDivider", true) else nil
+			local reconnectBtn = if widget then widget:FindFirstChild("Reconnect", true) else nil
 			local shortVisible: boolean? = nil
 			local wideVisible: boolean? = nil
+			local narrowReconnectText = ""
 			if root and root:IsA("GuiObject") and divider and divider:IsA("GuiObject") then
+				root.Size = UDim2.fromOffset(210, 320)
+				task.wait(0.1)
+				narrowReconnectText = if reconnectBtn and reconnectBtn:IsA("TextButton")
+					then reconnectBtn.Text
+					else ""
 				root.Size = UDim2.fromOffset(300, 110)
 				task.wait(0.1)
 				shortVisible = divider.Visible
@@ -316,6 +323,7 @@ while os.clock() - started < 600 do
 				step = step.step,
 				shortVisible = shortVisible,
 				wideVisible = wideVisible,
+				narrowReconnectText = narrowReconnectText,
 			})
 		elseif step.action == "readUiState" then
 			local widget = findPluginWidget()
@@ -351,12 +359,20 @@ while os.clock() - started < 600 do
 			local diagMsg = if diag then diag:FindFirstChild("Message") else nil
 			local statusVal = if widget then widget:FindFirstChild("StatusValue", true) else nil
 			local titleLabel = if widget then widget:FindFirstChild("ProjectTitle", true) else nil
+			local lastSyncLabel = if widget then widget:FindFirstChild("LastSyncValue", true) else nil
+			local telemetryLabel = if widget then widget:FindFirstChild("TelemetryValue", true) else nil
 			post(HARNESS .. "/report", {
 				step = step.step,
 				diagVisible = if diag and diag:IsA("GuiObject") then diag.Visible else nil,
 				diagText = if diagMsg and diagMsg:IsA("TextLabel") then diagMsg.Text else "",
 				statusText = if statusVal and statusVal:IsA("TextLabel") then statusVal.Text else "",
 				titleText = if titleLabel and titleLabel:IsA("TextLabel") then titleLabel.Text else "",
+				lastSyncText = if lastSyncLabel and lastSyncLabel:IsA("TextLabel")
+					then lastSyncLabel.Text
+					else "",
+				telemetryText = if telemetryLabel and telemetryLabel:IsA("TextLabel")
+					then telemetryLabel.Text
+					else "",
 			})
 		elseif step.action == "openScriptDoc" then
 			local scriptEditor = game:GetService("ScriptEditorService")

@@ -33,6 +33,8 @@ local detail = ""
 local project = ""
 local mount: Apply.Mount = "game"
 local revision = 0
+local lastSyncTime: string? = nil
+local lastSyncLatencyMs: number? = nil
 local lastErrors: { string } = {}
 local serverError: string? = nil
 local active = true
@@ -127,6 +129,8 @@ local function render()
 		revision = revision,
 		instances = Apply.count(),
 		logsCount = Logs.count(),
+		lastSyncTime = lastSyncTime,
+		lastSyncLatencyMs = lastSyncLatencyMs,
 		port = currentPort(),
 		portPinned = pinnedPort() ~= nil,
 		placeId = game.PlaceId,
@@ -246,17 +250,20 @@ local function send(message: { [string]: any }): (boolean, string?)
 	return true, nil
 end
 
-local function applied(newRevision: number, errors: { string }, kind: string)
+local function applied(newRevision: number, errors: { string }, kind: string, latencyMs: number)
 	revision = newRevision
+	lastSyncTime = os.date("%H:%M:%S") :: string
+	lastSyncLatencyMs = latencyMs
 	lastErrors = errors
 	for _, err in errors do
 		log(err)
 	end
 	send({ type = "ack", revision = newRevision, errors = errors })
+	local roundedMs = math.max(0, math.floor(latencyMs + 0.5))
 	if #errors > 0 then
-		record("error", `{kind} r{newRevision}: {#errors} error(s)`)
+		record("error", `{kind} r{newRevision}: {#errors} error(s) ({roundedMs} ms)`)
 	else
-		record("ok", `{kind} r{newRevision} ({Apply.count()} inst)`)
+		record("ok", `{kind} r{newRevision} ({Apply.count()} inst, {roundedMs} ms)`)
 	end
 end
 
@@ -279,7 +286,9 @@ local function drainApplyQueue()
 					then "ServerStorage"
 					elseif type(msg.root) == "table" and msg.root.className == "DataModel" then "game"
 					else mount
+				local t0 = os.clock()
 				local okApply, result = pcall(Apply.sync, msg.root, syncMount)
+				local latencyMs = (os.clock() - t0) * 1000
 				if not active or syncDisabled or item.gen ~= connectGen then
 					continue
 				end
@@ -288,17 +297,19 @@ local function drainApplyQueue()
 					else { `sync failed: {tostring(result)}` }
 				state = "connected"
 				detail = `ws://127.0.0.1:{currentPort()}`
-				applied(tonumber(msg.revision) or revision, errors, "Synced")
+				applied(tonumber(msg.revision) or revision, errors, "Synced", latencyMs)
 			elseif msg.type == "patch" then
 				serverError = nil
+				local t0 = os.clock()
 				local okApply, result = pcall(Apply.patch, msg)
+				local latencyMs = (os.clock() - t0) * 1000
 				if not active or syncDisabled or item.gen ~= connectGen then
 					continue
 				end
 				local errors: { string } = if okApply and type(result) == "table"
 					then result
 					else { `patch failed: {tostring(result)}` }
-				applied(tonumber(msg.revision) or revision, errors, "Patched")
+				applied(tonumber(msg.revision) or revision, errors, "Patched", latencyMs)
 			end
 		end
 		applyRunning = false
