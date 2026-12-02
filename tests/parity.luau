@@ -34,7 +34,6 @@ local BUILD_TESTS = `{ROJO_SRC}/rojo-test/build-tests`
 
 -- Rojo build tests that Umbilical does not pass yet (phase 4 empties this list).
 local PENDING: { [string]: boolean } = {
-	attributes = true,
 	csv_bug_145 = true,
 	csv_bug_147 = true,
 	csv_in_folder = true,

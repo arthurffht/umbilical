@@ -1,6 +1,6 @@
 --!strict
 -- Attributes in Roblox's binary format (the AttributesSerialize property), written the way rbx_types writes
--- them for Rojo: entries sorted by name, numbers as Float64.
+-- them for Rojo: entries sorted by name, ambiguous numbers as Float64, explicit Float32 and Int32 preserved.
 --
 -- Lune's `Instance:SetAttribute` is not used for builds: it stores whole numbers as Int32, so 2^40 reads back
 -- as 0, and the bytes differ from Rojo's.
@@ -58,13 +58,18 @@ local function rotation(m: { number }): string
 	return "\0" .. f32(table.unpack(m))
 end
 
-local function encodeValue(name: string, value: any): string
+local function encodeValue(name: string, value: any, explicitType: string?): string
 	local kind = typeof(value)
 	if kind == "string" then
 		return "\2" .. str(value)
 	elseif kind == "boolean" then
 		return "\3" .. string.char(if value then 1 else 0)
 	elseif kind == "number" then
+		if explicitType == "Int32" then
+			return "\4" .. string.pack("<i4", value)
+		elseif explicitType == "Float32" then
+			return "\5" .. string.pack("<f", value)
+		end
 		return "\6" .. string.pack("<d", value)
 	elseif kind == "UDim" then
 		return "\9" .. udim(value)
@@ -81,6 +86,11 @@ local function encodeValue(name: string, value: any): string
 	elseif kind == "CFrame" then
 		local c = { value:GetComponents() }
 		return "\20" .. f32(c[1], c[2], c[3]) .. rotation({ table.unpack(c, 4, 12) })
+	elseif kind == "EnumItem" then
+		local enumName = string.match(tostring(value), "^Enum%.([%w_]+)%.")
+		if enumName then
+			return "\21" .. str(enumName) .. string.pack("<I4", value.Value)
+		end
 	elseif kind == "NumberSequence" then
 		local out = { "\23", string.pack("<I4", #value.Keypoints) }
 		for _, k in value.Keypoints do
@@ -106,16 +116,26 @@ local function encodeValue(name: string, value: any): string
 	error(`attribute {name}: {kind} values are not supported by Umbilical yet`, 0)
 end
 
-function attributes.encode(map: { [string]: any }): string
+function attributes.encode(map: { [string]: any }, types: { [string]: string }?): string
 	local names: { string } = {}
 	for name in map do
 		table.insert(names, name)
 	end
+	if #names == 0 then
+		return ""
+	end
 	table.sort(names)
+	local explicitTypes = types
+	if explicitTypes == nil then
+		local meta = getmetatable(map :: any)
+		if type(meta) == "table" then
+			explicitTypes = meta.__attributeTypes
+		end
+	end
 	local out = { string.pack("<I4", #names) }
 	for _, name in names do
 		table.insert(out, str(name))
-		table.insert(out, encodeValue(name, map[name]))
+		table.insert(out, encodeValue(name, map[name], if explicitTypes then explicitTypes[name] else nil))
 	end
 	return table.concat(out)
 end

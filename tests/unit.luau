@@ -4,11 +4,13 @@
 local fs = require("@lune/fs")
 local process = require("@lune/process")
 
+local attributes = require("../src/lib/attributes")
 local dom = require("../src/lib/dom")
 local glob = require("../src/lib/glob")
 local jsonc = require("../src/lib/jsonc")
 local pathLib = require("../src/lib/path")
 local snapshot = require("../src/lib/snapshot")
+local values = require("../src/lib/values")
 
 local passed = 0
 local failed = 0
@@ -58,6 +60,23 @@ equal("jsonc keeps // in strings", decoded.a, "http://x")
 equal("jsonc trailing commas", #decoded.b, 2)
 local okJson, errJson = pcall(jsonc.decode, '{ "a": }', "bad.json")
 check("jsonc error names the file", not okJson and string.find(tostring(errJson), "bad.json", 1, true) ~= nil)
+
+-- attributes binary encoding (rbx_types layout)
+equal("attributes empty", attributes.encode({}), "")
+local resolvedAttrs = values.resolve("Instance", values.ATTRIBUTES, {
+	A_Int32 = { Int32 = -7 },
+	B_Float32 = { Float32 = 1.5 },
+	C_Float64 = { Float64 = 1.5 },
+	D_Implicit = 2.5,
+})
+local expectedAttrBytes = table.concat({
+	string.pack("<I4", 4),
+	string.pack("<I4", 7) .. "A_Int32" .. "\4" .. string.pack("<i4", -7),
+	string.pack("<I4", 9) .. "B_Float32" .. "\5" .. string.pack("<f", 1.5),
+	string.pack("<I4", 9) .. "C_Float64" .. "\6" .. string.pack("<d", 1.5),
+	string.pack("<I4", 10) .. "D_Implicit" .. "\6" .. string.pack("<d", 2.5),
+})
+equal("attributes numeric types", attributes.encode(resolvedAttrs), expectedAttrBytes)
 
 -- errors a user sees, from small projects written under build/unit
 local ROOT = pathLib.absolute("build/unit")

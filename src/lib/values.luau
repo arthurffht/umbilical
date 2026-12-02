@@ -173,6 +173,7 @@ local function font(raw: any): any
 	return R.Font.new(raw.family, weight, style)
 end
 
+local fullyQualified: (raw: any) -> string?
 local resolveUnambiguous: (raw: any) -> any
 
 local function attributes(raw: any): { [string]: any }
@@ -180,6 +181,7 @@ local function attributes(raw: any): { [string]: any }
 		error("expected an object of attributes", 0)
 	end
 	local out: { [string]: any } = {}
+	local kinds: { [string]: string }? = nil
 	for name, value in raw do
 		if string.sub(name, 1, 12) == "Rojo_Target_" or string.sub(name, 1, 7) == "Rojo_Id" then
 			error(`attribute {name}: Rojo references are not supported by Umbilical yet`, 0)
@@ -189,6 +191,16 @@ local function attributes(raw: any): { [string]: any }
 			error(`attribute {name}: {result}`, 0)
 		end
 		out[name] = result
+		local typeName = fullyQualified(value)
+		if typeName == "Float32" or typeName == "Int32" then
+			if not kinds then
+				kinds = {}
+			end
+			(kinds :: { [string]: string })[name] = typeName
+		end
+	end
+	if kinds then
+		setmetatable(out :: any, { __attributeTypes = kinds })
 	end
 	return out
 end
@@ -334,7 +346,7 @@ local function fromVariant(typeName: string, raw: any, enumName: string?): any
 	error(`{typeName} values are not supported by Umbilical yet`, 0)
 end
 
-local function fullyQualified(raw: any): string?
+fullyQualified = function(raw: any): string?
 	if type(raw) ~= "table" or isArray(raw) then
 		return nil
 	end
