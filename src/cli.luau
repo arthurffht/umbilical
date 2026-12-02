@@ -34,15 +34,24 @@ function cli.studioPluginsFolder(): string?
 	return nil
 end
 
-local function resolvePort(explicit: number?, projectPath: string?): number
+function cli.resolvePort(explicit: number?, projectPath: string?): number
 	if explicit then
 		return explicit
+	end
+	if projectPath ~= nil then
+		local located = projectLib.locate(projectPath)
+		local proj = projectLib.load(located, nil)
+		local envPort = tonumber(process.env.UMBILICAL_PORT)
+		if envPort then
+			return envPort
+		end
+		return proj.servePort or DEFAULT_PORT
 	end
 	local envPort = tonumber(process.env.UMBILICAL_PORT)
 	if envPort then
 		return envPort
 	end
-	local okLoc, located = pcall(projectLib.locate, projectPath)
+	local okLoc, located = pcall(projectLib.locate, nil)
 	if okLoc and located then
 		local okLoad, proj = pcall(projectLib.load, located, nil)
 		if okLoad and proj and proj.servePort then
@@ -51,6 +60,7 @@ local function resolvePort(explicit: number?, projectPath: string?): number
 	end
 	return DEFAULT_PORT
 end
+local resolvePort = cli.resolvePort
 
 local function httpGet(url: string, query: { [string]: string }?): (boolean, number, any)
 	local params: net.FetchParams = {
@@ -457,8 +467,10 @@ function cli.doctor(options: {
 
 	-- 6. Project file in current folder (or positional arg)
 	local okLoc, located = pcall(projectLib.locate, options.projectPath)
+	local okLoad = false
 	if okLoc and located then
-		local okLoad, projOrErr = pcall(projectLib.load, located, nil)
+		local projOrErr
+		okLoad, projOrErr = pcall(projectLib.load, located, nil)
 		if okLoad and type(projOrErr) == "table" then
 			add("Project file", true, `{projOrErr.name} ({pathLib.display(located)})`)
 		else
@@ -469,12 +481,14 @@ function cli.doctor(options: {
 				"Fix the syntax or schema error in the project file"
 			)
 		end
+	elseif options.projectPath ~= nil then
+		add("Project file", false, tostring(located), "Pass a valid *.project.json file or folder")
 	else
 		add("Project file", true, "none in current directory (pass [PROJECT] explicitly)")
 	end
 
 	-- 7. Live server check (informational)
-	local port = resolvePort(options.port, if okLoc then located else nil)
+	local port = resolvePort(options.port, if okLoc and okLoad then located else nil)
 	local okServe, _, st = httpGet(`http://127.0.0.1:{port}/status`, nil)
 	if okServe and type(st) == "table" then
 		local count = if type(st.clients) == "table" then #st.clients else 0

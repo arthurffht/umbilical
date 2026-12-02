@@ -8,7 +8,9 @@ local net = require("@lune/net")
 local process = require("@lune/process")
 local roblox = require("@lune/roblox")
 local serde = require("@lune/serde")
+local stdio = require("@lune/stdio")
 
+local cliLib = require("./cli")
 local dom = require("./lib/dom")
 local pathLib = require("./lib/path")
 local projectLib = require("./lib/project")
@@ -17,7 +19,6 @@ local studioRunner = require("./lib/studio_runner")
 
 local test = {}
 
-local DEFAULT_PORT = 34873
 local MARK = "[UMBILICAL-TEST]"
 
 export type Mode = "auto" | "open" | "hidden"
@@ -177,17 +178,13 @@ local function postJson(url: string, body: { [string]: any }): (boolean, number,
 	return response.ok, response.statusCode, if decodedOk then data else { ok = false, error = response.body }
 end
 
-local function resolvePort(options: Options): number
-	if options.port then
-		return options.port
+local function sameProjectPath(a: string, b: string): boolean
+	local normA = pathLib.normalize(a)
+	local normB = pathLib.normalize(b)
+	if process.os == "windows" then
+		return string.lower(normA) == string.lower(normB)
 	end
-	if options.projectPath then
-		local ok, proj = pcall(projectLib.load, options.projectPath, nil)
-		if ok and proj and proj.servePort then
-			return proj.servePort
-		end
-	end
-	return DEFAULT_PORT
+	return normA == normB
 end
 
 local function runOpen(
@@ -578,9 +575,19 @@ function test.execute(options: Options): Report
 	end
 
 	local mode: Mode = options.mode or "auto"
-	local port = resolvePort(options)
+	local port = cliLib.resolvePort(options.port, options.projectPath)
 	local timeout = options.timeout or 150
 	local show = options.show == true
+
+	local requestedProject: string? = nil
+	if options.projectPath ~= nil then
+		requestedProject = projectLib.locate(options.projectPath)
+	else
+		local okLoc, located = pcall(projectLib.locate, nil)
+		if okLoc then
+			requestedProject = located
+		end
+	end
 
 	local useOpen = false
 	if mode == "open" then
@@ -588,7 +595,16 @@ function test.execute(options: Options): Report
 	elseif mode == "auto" and not show then
 		local st = getServerStatus(port)
 		if st and type(st.clients) == "table" and #st.clients > 0 then
-			useOpen = true
+			local servedFile = if type(st.projectFile) == "string" then st.projectFile else nil
+			if requestedProject and servedFile and not sameProjectPath(servedFile, requestedProject) then
+				stdio.ewrite(
+					`note: server on 127.0.0.1:{port} is serving {pathLib.display(
+						pathLib.normalize(servedFile)
+					)} instead of {pathLib.display(requestedProject)}; running in hidden Studio\n`
+				)
+			else
+				useOpen = true
+			end
 		end
 	end
 
@@ -596,7 +612,7 @@ function test.execute(options: Options): Report
 		return runOpen(port, scripts, playtests, timeout, started)
 	end
 
-	local projectPath = options.projectPath or projectLib.locate(nil)
+	local projectPath = requestedProject or projectLib.locate(nil)
 	return runHidden(projectPath, scripts, playtests, timeout, show, started)
 end
 

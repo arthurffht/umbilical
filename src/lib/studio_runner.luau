@@ -6,6 +6,7 @@
 local fs = require("@lune/fs")
 local process = require("@lune/process")
 local serde = require("@lune/serde")
+local stdio = require("@lune/stdio")
 
 local pathLib = require("./path")
 
@@ -124,10 +125,13 @@ local function windowsPath(p: string): string
 end
 
 -- Ensures Studio does not throttle playtests immediately when hidden/unfocused.
-function studioRunner.ensureThrottleFlags()
-	local localAppData = process.env.LOCALAPPDATA
+function studioRunner.ensureThrottleFlags(localAppDataOverride: string?, onWarning: ((string) -> ())?)
+	local localAppData = localAppDataOverride or process.env.LOCALAPPDATA
 	if not localAppData or localAppData == "" then
 		return
+	end
+	local warnOut = onWarning or function(message: string)
+		stdio.ewrite(message .. "\n")
 	end
 	local versions = pathLib.join(localAppData, "Roblox/Versions")
 	if not fs.isDir(versions) then
@@ -140,9 +144,16 @@ function studioRunner.ensureThrottleFlags()
 			local settingsPath = pathLib.join(settingsDir, "ClientAppSettings.json")
 			local current: { [string]: any } = {}
 			if fs.isFile(settingsPath) then
-				local ok, decoded = pcall(serde.decode, "json" :: "json", fs.readFile(settingsPath))
-				if ok and type(decoded) == "table" then
+				local ok, decoded = pcall(function(): any
+					return serde.decode("json" :: "json", fs.readFile(settingsPath))
+				end)
+				if ok and type(decoded) == "table" and decoded[1] == nil then
 					current = decoded
+				else
+					warnOut(
+						`warning: {pathLib.display(settingsPath)} could not be parsed as JSON; leaving it untouched`
+					)
+					continue
 				end
 			end
 			local changed = false
