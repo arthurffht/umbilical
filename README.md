@@ -16,7 +16,7 @@
 [![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-3b82f6?style=flat-square)](LICENSE)
 [![Windows 10/11](https://img.shields.io/badge/Windows-10%20%2F%2011-0ea5e9?style=flat-square)](https://github.com/arthurffht/umbilical/releases)
 
-[Why it exists](#why-it-exists) · [Install](#install) · [Daily workflow](#daily-workflow) · [Studio plugin](#studio-plugin) · [AI agents (MCP)](#ai-agents-mcp) · [How it works](#how-it-works)
+[Why it exists](#why-it-exists) · [Install](#install) · [Rojo compatibility](#rojo-compatibility) · [Daily workflow](#daily-workflow) · [Studio plugin](#studio-plugin) · [AI agents (MCP)](#ai-agents-mcp) · [How it works](#how-it-works)
 
 </div>
 
@@ -24,7 +24,7 @@
 
 In motorsport, the umbilical is the cable plugged into a car in the garage: firmware goes in, telemetry comes out, and checks run before the car leaves the pit lane.
 
-Umbilical is a single Windows executable written in Luau on [Lune](https://lune-org.github.io/docs) that replaces Rojo for local Roblox Studio development. It reads your existing `default.project.json`, keeps Studio synced across git branch switches, streams Studio Output to your terminal, runs Studio specs and Play Solo tests from the CLI, and exposes the whole thing over [MCP](https://modelcontextprotocol.io) so AI coding agents can see and verify their changes directly in Studio.
+Umbilical is a single Windows executable written in Luau on [Lune](https://lune-org.github.io/docs) that replaces Rojo for local Roblox Studio development. It reads any existing Rojo project (every file type, `syncRules` and references) and builds it to the same bytes as Rojo 7.7.1, keeps Studio synced across git branch switches, streams Studio Output to your terminal, runs Studio specs and Play Solo tests from the CLI, and exposes the whole thing over [MCP](https://modelcontextprotocol.io) so AI coding agents can see and verify their changes directly in Studio.
 
 ## Why it exists
 
@@ -40,14 +40,17 @@ If you build Roblox games from an external editor with Git and coding agents, fo
 | Capability | Umbilical `v0.3.0` | Rojo `7.7.1` |
 |---|---|---|
 | Every Rojo file type and project feature: scripts, `.meta.json`, `.model.json`, `.json`, `.toml`, `.yaml`, `.csv`/`init.csv`, `.txt`, `.rbxm`/`.rbxmx`, `syncRules`, references (`$id`, `Rojo_Target_*`), JSONC, `globIgnorePaths` | Byte-identical `build` & `sourcemap`, checked on Rojo's 47 build tests and 8 open-source projects | Reference implementation |
-| Live file sync to Roblox Studio (`serve`) | Full-tree diff on every save batch | Incremental middleware watcher |
+| Live file sync to Roblox Studio (`serve`) | Full-tree diff on every save batch, every revision acknowledged | Incremental middleware watcher |
+| Editor sourcemap for luau-lsp | `serve` keeps `sourcemap.json` current, no second process | Separate `rojo sourcemap --watch` |
+| Model and plugin projects | `serve` mounts them under `ServerStorage`; `build --plugin --watch` for plugin development | `build --plugin`, `--watch` |
 | Live `LogService.MessageOut` streaming to CLI | `umbilical logs [-f]` | — |
 | Edit-mode Luau evaluation from CLI | `umbilical eval` (no `LoadStringEnabled`) | — |
 | Automated open & hidden Studio test runner | `umbilical test --open` / `--hidden` | — |
 | Built-in MCP server for AI coding agents | `umbilical mcp` (6 tools) | — |
 | Environment health check | `umbilical doctor` | — |
-| Platforms | Windows 10/11 only | Windows, macOS, Linux |
-| Two-way sync (Studio → disk) | Not planned (one-way: disk → Studio) | Experimental / third-party |
+| Platforms | Windows 10/11 (macOS on Apple Silicon is next) | Windows, macOS, Linux |
+| Two-way sync (Studio → disk) | Planned ([roadmap](docs/roadmap.md), phase 8) | `rojo syncback` from a place file |
+| Build and sourcemap speed | up to 1.9× Rojo's time on large projects today ([benchmarks](#benchmarks)); matching Rojo is the next performance goal | Reference |
 
 ## Install
 
@@ -66,7 +69,7 @@ Or download `umbilical-0.3.0-windows-x86_64.zip` from [Releases](https://github.
 ```text
 umbilical doctor (v0.3.0)
   ok   Roblox Studio: 1 install(s) found (version-7f4fdf0456f844a4)
-  ok   Studio plugin: up to date (0.3.0, 27130 bytes)
+  ok   Studio plugin: up to date (0.3.0, 28155 bytes)
   ok   Plugin icons: Dark and Light icons installed
   ok   Hidden test flags: StudioDelayRenderThrottleOnFocusLoss configured
   ok   File watcher (csc.exe): available
@@ -74,15 +77,39 @@ umbilical doctor (v0.3.0)
   ok   Live server: running on 127.0.0.1:34873 (Subframe, r4, 1 Studio client(s))
 ```
 
-### Migrating from Rojo
+## Rojo compatibility
 
-Umbilical reads the same `default.project.json` format (including JSONC comments, `*.meta.json`, `globIgnorePaths`, `emitLegacyScripts`, attributes, tags, and explicit `CFrame`). Both `build` and `sourcemap` produce byte-for-byte identical output to Rojo 7.7.1:
+Umbilical reads Rojo projects as they are: nothing to convert. `build` and `sourcemap` produce byte-for-byte the same output as Rojo 7.7.1:
 
 ```bash
 umbilical build default.project.json -o build/Dev.rbxl
 umbilical sourcemap default.project.json --include-non-scripts -o sourcemap.json
 umbilical serve default.project.json
 ```
+
+| Supported | |
+|---|---|
+| Scripts | `.luau`/`.lua`, `.server`, `.client`, `.plugin`, `init.*` folders, `emitLegacyScripts` |
+| Data files | `.json`/`.jsonc`, `.toml`, `.yaml`/`.yml` (as ModuleScripts), `.txt` (StringValue), `.csv` and `init.csv` (LocalizationTable) |
+| Models | `.model.json`/`.model.jsonc`, `.rbxm`, `.rbxmx` (Ref properties inside them included) |
+| Project features | nested projects, `$path` (also optional), `$properties`, `$attributes`, `$ignoreUnknownInstances`, `*.meta.json`, `globIgnorePaths`, `syncRules`, JSONC comments |
+| References | `$id`, `id` in `.model.json` and `.meta.json`, `Rojo_Id`, `Rojo_Target_<Property>` |
+| Values | every type Rojo resolves, except the few Lune 0.11 cannot write (MaterialColors, SecurityCapabilities, NetAssetRef, UniqueId, Region3int16): those stop the build with an error naming the type |
+
+**How this is proved.** The parity gate (`lune run tests/parity.luau --corpus --strict`) builds each project with Rojo and with Umbilical and requires the same bytes for `.rbxl`/`.rbxm`, `.rbxlx`/`.rbxmx` and three sourcemap modes: Rojo's own 47 build tests, Umbilical's fixtures, and 8 open-source projects pinned by commit ([tests/corpus.json](tests/corpus.json)):
+
+| Project | What it covers | Instances |
+|---|---|---:|
+| [Vesteria](https://github.com/berezaa/vesteria) | a real game, meta files | 443 |
+| [RbxUtil](https://github.com/Sleitnick/RbxUtil) | Wally library monorepo, `.toml`, `.json` | 117 |
+| [VMF Importer](https://github.com/MaximumADHD/Roblox-Plugins) | a Studio plugin, `.rbxmx` | 306 |
+| [NevermoreEngine](https://github.com/Quenty/NevermoreEngine) | large monorepo, 660 nested projects, `globIgnorePaths` | 2,447 |
+| [Iris](https://github.com/SirMallard/Iris) | UI library, nested projects, `$properties` | 72 |
+| [Adonis](https://github.com/Epix-Incorporated/Adonis) | 84 `.rbxm`/`.rbxmx` assets, `.model.json` | 2,638 |
+| [rbx-bufferize](https://github.com/EgoMoose/rbx-bufferize) | `syncRules` | 141 |
+| [Roblox gear](https://github.com/Roblox/gear) | references (`id`, `Rojo_Target_*`) | 27 |
+
+All 8 match Rojo exactly.
 
 > [!NOTE]
 > `umbilical serve` listens on `127.0.0.1:34873` by default (override with `--port` or `servePort` in your project file) so it never collides with an existing Rojo port if you run them side by side.
@@ -112,6 +139,8 @@ umbilical test default.project.json --hidden --script tests/run.luau --json
 # Stop a background server cleanly (safe even behind Rokit shims on Windows)
 umbilical stop
 ```
+
+`serve` also keeps `sourcemap.json` up to date for luau-lsp, so your editor needs no second process. Without Studio, `umbilical build -o build/Dev.rbxl --watch` rebuilds on every save, and `umbilical build --plugin MyPlugin.rbxm --watch` writes straight into Studio's local Plugins folder while you develop a plugin.
 
 ## Studio plugin
 
@@ -248,12 +277,20 @@ HTTP endpoints on `http://127.0.0.1:<port>` (full spec in [docs/protocol.md](doc
 
 ## Benchmarks
 
-Measured on Windows 10 (i7-3770, 16 GB RAM) against [Subframe](https://github.com/arthurffht/subframe) (112 instances, 214 KB place):
+Measured on Windows 10 (i7-3770, 16 GB RAM), `umbilical.exe` 0.3.0 against Rojo 7.7.1, best of 3 runs, same output bytes:
 
-| Operation | Measured |
+| Project (instances) | `build`: Rojo / Umbilical | `sourcemap --include-non-scripts`: Rojo / Umbilical |
+|---|---:|---:|
+| [Subframe](https://github.com/arthurffht/subframe) (112) | 158 / 205 ms | 171 / 167 ms |
+| RbxUtil (117) | 171 / 242 ms | 170 / 229 ms |
+| Vesteria (443) | 286 / 483 ms | 289 / 457 ms |
+| Adonis (2,638) | 862 / 1,622 ms | 852 / 1,423 ms |
+| NevermoreEngine (2,447) | 1,449 / 2,509 ms | 1,519 / 2,427 ms |
+
+Rojo is still faster on large projects; equal or better speed on every project is the gate of the next performance phase ([roadmap](docs/roadmap.md), phase 6).
+
+| Live sync (Subframe) | Measured |
 |---|---:|
-| `umbilical build` (cold exe, byte-identical to Rojo 7.7.1) | 105 ms (Rojo: 97 ms) |
-| `umbilical sourcemap --include-non-scripts` | 94 ms (Rojo: 99 ms) |
 | File save → live patch delivered (includes 30 ms debounce) | 47 ms median |
 | Branch switch (41 files replaced at once) | 80–146 ms |
 | Idle footprint (`umbilical serve` + C# watcher) | 0% CPU, 31 MB RAM |
@@ -267,9 +304,10 @@ Requires [Rokit](https://github.com/rojo-rbx/rokit) on Windows 10/11 (`rokit ins
 lune run scripts/check.luau                 # format, types (CLI + plugin), unit, Rojo parity, serve, mcp
 lune run scripts/check.luau --exe           # also builds build/umbilical.exe and re-runs all suites against it
 lune run scripts/check.luau --exe --studio  # also runs the full end-to-end suite in a real hidden Roblox Studio
+lune run scripts/check.luau --corpus        # also checks the 8 open-source projects against Rojo (first run ~3 min)
 ```
 
-Phase logs and technical notes: [docs/spike.md](docs/spike.md) · [docs/phase2.md](docs/phase2.md) · [docs/phase3.md](docs/phase3.md) · [docs/protocol.md](docs/protocol.md).
+Roadmap to 1.0: [docs/roadmap.md](docs/roadmap.md). Phase logs and technical notes: [docs/spike.md](docs/spike.md) · [docs/phase2.md](docs/phase2.md) · [docs/phase3.md](docs/phase3.md) · [docs/phase4.md](docs/phase4.md) · [docs/protocol.md](docs/protocol.md).
 
 ## License
 
