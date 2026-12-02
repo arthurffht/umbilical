@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" fill="none">
+  <defs>
+    <linearGradient id="tile-bg" x1="512" y1="102" x2="512" y2="922" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1F232B"/>
+      <stop offset="100%" stop-color="#16181D"/>
+    </linearGradient>
+    <linearGradient id="tile-border" x1="512" y1="102" x2="512" y2="922" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.05"/>
+    </linearGradient>
+  </defs>
+  <rect x="102" y="102" width="820" height="820" rx="180" ry="180" fill="url(#tile-bg)"/>
+  <rect x="106" y="106" width="812" height="812" rx="176" ry="176" stroke="url(#tile-border)" stroke-width="8"/>
+  <g transform="translate(512 512) scale(14.5) rotate(-45)">
+    <line x1="-22.2" y1="0" x2="-16.8" y2="0" stroke="#E8EAF0" stroke-width="4.0" stroke-linecap="round"/>
+    <line x1="16.8" y1="0" x2="22.2" y2="0" stroke="#E8EAF0" stroke-width="4.0" stroke-linecap="round"/>
+    <path d="M -5.8 -7.8 H -11.6 A 5.4 7.8 0 0 0 -11.6 7.8 H -5.8 Z" stroke="#E8EAF0" stroke-width="3.8" stroke-linejoin="round"/>
+    <path d="M 5.8 -7.8 H 11.6 A 5.4 7.8 0 0 1 11.6 7.8 H 5.8 Z" stroke="#E8EAF0" stroke-width="3.8" stroke-linejoin="round"/>
+    <line x1="0" y1="-7.8" x2="0" y2="7.8" stroke="#F97316" stroke-width="4.6" stroke-linecap="round"/>
+  </g>
+</svg>
