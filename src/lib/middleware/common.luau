@@ -45,6 +45,7 @@ export type Context = {
 	emitLegacyScripts: boolean,
 	vfs: vfsLib.Vfs,
 	sourcemapOnly: boolean?,
+	origins: any?,
 }
 
 -- A middleware: the snapshot of one file named `name` (the file name without the rule's suffix), or nil when the

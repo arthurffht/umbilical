@@ -28,10 +28,26 @@ local R = roblox :: any
 local snapshot = {}
 
 export type Snapshot = common.Snapshot
+export type NodeOrigin = {
+	kind: "projectNode" | "dir" | "file",
+	context: Context,
+	project: projectLib.Project?,
+	projectNode: projectLib.ProjectNode?,
+	nodeName: string?,
+	parentClass: string?,
+	folder: string?,
+	filePath: string?,
+}
+export type OriginMap = {
+	nodes: { [Snapshot]: NodeOrigin },
+	projectFiles: { [string]: boolean },
+	pendingOptionalPaths: { [string]: boolean },
+}
 export type Options = {
 	sourcemapOnly: boolean?,
+	trackOrigins: boolean?,
 }
-type Context = common.Context
+export type Context = common.Context
 
 type ScriptType =
 	"Server"
@@ -271,6 +287,13 @@ local function snapshotDir(context: Context, folder: string): Snapshot?
 				script.ignoreUnknownInstances = dir.ignoreUnknownInstances
 				script.refId = nil
 				applyDirectoryMeta(context, script, folder, listing)
+				if context.origins then
+					(context.origins :: OriginMap).nodes[script] = {
+						kind = "dir",
+						context = context,
+						folder = folder,
+					}
+				end
 				return script
 			end
 		end
@@ -287,11 +310,25 @@ local function snapshotDir(context: Context, folder: string): Snapshot?
 			tableSnapshot.children = dir.children
 			tableSnapshot.ignoreUnknownInstances = dir.ignoreUnknownInstances
 			applyDirectoryMeta(context, tableSnapshot, folder, listing)
+			if context.origins then
+				(context.origins :: OriginMap).nodes[tableSnapshot] = {
+					kind = "dir",
+					context = context,
+					folder = folder,
+				}
+			end
 			return tableSnapshot
 		end
 	end
 	local result = snapshotDirNoMeta(context, folder, name, listing)
 	applyDirectoryMeta(context, result, folder, listing)
+	if context.origins then
+		(context.origins :: OriginMap).nodes[result] = {
+			kind = "dir",
+			context = context,
+			folder = folder,
+		}
+	end
 	return result
 end
 
@@ -416,29 +453,38 @@ snapshotFile = function(
 	end
 	local name = instanceNameForRule(fileName, rule.suffix)
 	local kind = rule.use
+	local result: Snapshot? = nil
 	if kind == "Ignore" then
 		return nil
 	elseif kind == "Project" then
 		return (snapshotProjectFile(context, filePath, name))
 	elseif kind == "Text" then
-		local result = new(name, "StringValue", { filePath })
+		local textSnap = new(name, "StringValue", { filePath })
 		if not context.sourcemapOnly then
-			result.properties.Value = fs.readFile(filePath)
+			textSnap.properties.Value = fs.readFile(filePath)
 		end
-		applyAdjacentMeta(context, result, filePath, name, folder, listing)
-		return result
+		applyAdjacentMeta(context, textSnap, filePath, name, folder, listing)
+		result = textSnap
+	else
+		local scriptKind = SCRIPT_KIND[kind]
+		if scriptKind then
+			result = snapshotScript(context, filePath, name, scriptKind :: ScriptType, folder, listing)
+		else
+			local middleware = MIDDLEWARE[kind]
+			if not middleware then
+				local label = rule.suffix or kind
+				fail(`{pathLib.display(filePath)}: {label} files are not supported by Umbilical yet`)
+			end
+			result = middleware(context, filePath, name)
+		end
 	end
-	local scriptKind = SCRIPT_KIND[kind]
-	if scriptKind then
-		return snapshotScript(context, filePath, name, scriptKind :: ScriptType, folder, listing)
+	if result and context.origins then
+		(context.origins :: OriginMap).nodes[result] = {
+			kind = "file",
+			context = context,
+			filePath = filePath,
+		}
 	end
-	local middleware = MIDDLEWARE[kind]
-	if not middleware then
-		local label = rule.suffix or kind
-		fail(`{pathLib.display(filePath)}: {label} files are not supported by Umbilical yet`)
-	end
-	local result = middleware(context, filePath, name)
-	-- Note: middlewares call applyAdjacentMeta themselves; for json/toml/yaml/csv without listing, still fast.
 	return result
 end
 
@@ -493,6 +539,12 @@ local function snapshotNode(
 	elseif inferred then
 		className = inferred
 	elseif node.path and node.path.optional then
+		if context.origins then
+			(context.origins :: OriginMap).pendingOptionalPaths[string.lower(
+				pathLib.join(project.folder, node.path.path)
+			)] =
+				true
+		end
 		return nil
 	elseif node.path then
 		fail(
@@ -550,6 +602,16 @@ local function snapshotNode(
 	if node.id ~= nil then
 		result.refId = node.id
 	end
+	if context.origins then
+		(context.origins :: OriginMap).nodes[result] = {
+			kind = "projectNode",
+			context = context,
+			project = project,
+			projectNode = node,
+			nodeName = name,
+			parentClass = parentClass,
+		}
+	end
 	return result
 end
 
@@ -559,6 +621,9 @@ snapshotProjectFile = function(
 	filePath: string,
 	name: string?
 ): (Snapshot?, projectLib.Project)
+	if context.origins then
+		(context.origins :: OriginMap).projectFiles[string.lower(filePath)] = true
+	end
 	local project = projectLib.load(filePath, name)
 	local syncRules: { common.SyncRule } = {}
 	for _, rule in project.syncRules do
@@ -576,6 +641,7 @@ snapshotProjectFile = function(
 		emitLegacyScripts = if project.emitLegacyScripts == nil then true else project.emitLegacyScripts,
 		vfs = context.vfs,
 		sourcemapOnly = context.sourcemapOnly,
+		origins = context.origins,
 	}
 	for _, pattern in project.globIgnorePaths do
 		table.insert(inner.ignoreRules, { glob = pattern, base = project.folder })
@@ -593,19 +659,41 @@ function snapshot.fromProject(
 	projectPath: string,
 	files: vfsLib.Vfs?,
 	options: Options?
-): (Snapshot, projectLib.Project)
+): (Snapshot, projectLib.Project, OriginMap?)
+	local origins: OriginMap? = if options and options.trackOrigins
+		then { nodes = {}, projectFiles = {}, pendingOptionalPaths = {} }
+		else nil
 	local context: Context = {
 		ignoreRules = {},
 		syncRules = {},
 		emitLegacyScripts = true,
 		vfs = files or vfsLib.new(),
 		sourcemapOnly = if options then options.sourcemapOnly else nil,
+		origins = origins,
 	}
 	local root, project = snapshotProjectFile(context, projectPath, nil)
 	if not root then
 		return fail(`{pathLib.display(projectPath)}: the project tree is empty`)
 	end
-	return root, project
+	return root, project, origins
+end
+
+function snapshot.isIgnored(context: Context, filePath: string): boolean
+	return isIgnored(context, filePath)
+end
+
+function snapshot.snapshotPathWithContext(context: Context, target: string): Snapshot?
+	return snapshotPath(context, target)
+end
+
+function snapshot.snapshotNodeWithContext(
+	context: Context,
+	project: projectLib.Project,
+	name: string,
+	node: projectLib.ProjectNode,
+	parentClass: string?
+): Snapshot?
+	return snapshotNode(context, project, name, node, parentClass)
 end
 
 function snapshot.needsPivotMigration(className: string): boolean

@@ -10,6 +10,7 @@ local process = require("@lune/process")
 local serde = require("@lune/serde")
 local task = require("@lune/task")
 
+local incremental = require("./lib/incremental")
 local pathLib = require("./lib/path")
 local projectLib = require("./lib/project")
 local snapshotLib = require("./lib/snapshot")
@@ -24,8 +25,6 @@ local serve = {}
 
 serve.PROTOCOL = 1
 serve.DEFAULT_PORT = 34873
--- Studio refuses to set a Source this long or longer.
-local MAX_SOURCE = 200000
 -- Maximum Studio log entries retained in memory for /logs and MCP.
 local MAX_LOGS = 2000
 
@@ -70,21 +69,14 @@ local function mountTarget(root: Snapshot): string
 	return if root.className == "DataModel" then "game" else "ServerStorage"
 end
 
-local function rootPrefix(root: Snapshot): string
-	return if root.className == "DataModel" then "game" else "ServerStorage." .. root.name
-end
-
-local function longSources(root: Snapshot, prefix: string, out: { string })
-	local source = root.properties.Source
-	if type(source) == "string" and #source >= MAX_SOURCE then
-		table.insert(
-			out,
-			`{prefix}: Source is {#source} characters; Studio refuses {MAX_SOURCE} or more, so it will not sync`
-		)
+local function hasMetaEvent(events: { watcher.Event }): boolean
+	for _, ev in events do
+		local lower = string.lower(ev.path)
+		if string.sub(lower, -10) == ".meta.json" or string.sub(lower, -11) == ".meta.jsonc" then
+			return true
+		end
 	end
-	for _, child in root.children do
-		longSources(child, `{prefix}.{child.name}`, out)
-	end
+	return false
 end
 
 function serve.run(projectPath: string, options: Options)
@@ -92,15 +84,15 @@ function serve.run(projectPath: string, options: Options)
 		print(line)
 	end
 	local started = os.clock()
-	local files = vfsLib.new()
-	local root, project = snapshotLib.fromProject(projectPath, files)
+	local incState, files = incremental.init(projectPath)
+	local root = incState.root
+	local project = incState.project
 	local served = tree.new(root)
 	local revision = 1
 	local lastError: string? = nil
-	local warnings: { string } = {}
+	local warnings: { string } = incremental.warnings(incState)
 	-- Properties changed in the files that a plugin cannot set: Studio keeps the old value until the place is rebuilt.
 	local rebuildNeeded: { string } = {}
-	longSources(root, rootPrefix(root), warnings)
 	for _, warning in warnings do
 		log("warning: " .. warning)
 	end
@@ -111,12 +103,22 @@ function serve.run(projectPath: string, options: Options)
 	local lastSourcemap: string? = if sourcemapPath and fs.isFile(sourcemapPath)
 		then fs.readFile(sourcemapPath)
 		else nil
-	local function writeSourcemap(snap: Snapshot, proj: projectLib.Project, snapFiles: vfsLib.Vfs)
+	local function writeSourcemap(
+		snap: Snapshot,
+		proj: projectLib.Project,
+		snapFiles: vfsLib.Vfs,
+		smCache: sourcemapLib.NodeCache
+	)
 		if not sourcemapPath then
 			return
 		end
-		local encoded =
-			sourcemapLib.encode(snap, proj.folder, { includeNonScripts = true, absolute = false }, snapFiles)
+		local encoded = sourcemapLib.encodeIncremental(
+			snap,
+			proj.folder,
+			{ includeNonScripts = true, absolute = false },
+			snapFiles,
+			smCache
+		)
 		if encoded ~= lastSourcemap then
 			local parent = pathLib.parent(sourcemapPath)
 			if parent ~= "." and not fs.isDir(parent) then
@@ -126,9 +128,9 @@ function serve.run(projectPath: string, options: Options)
 			lastSourcemap = encoded
 		end
 	end
-	writeSourcemap(root, project, files)
+	writeSourcemap(root, project, files, incState.smCache)
 
-	local relevant = watcher.relevantSet(root, project)
+	local relevant = incState.relevant
 	local roots = watcher.watchRoots(relevant, project.folder)
 
 	local clients: { Client } = {}
@@ -487,26 +489,60 @@ function serve.run(projectPath: string, options: Options)
 		disconnectClient(client)
 	end
 
-	-- Changes: collect relevant events, then resnapshot once things are quiet.
-	local resnapshotFn: (number) -> { [string]: boolean }? = function()
-		return nil
-	end
+	-- Changes: collect relevant events, then incrementally resnapshot touched subtrees once things are quiet.
+	local QUIET = 0.03
+	local MAX_DELAY = 0.3
 	local ignorePaths: { [string]: boolean }? = if sourcemapPath
 		then { [string.lower(sourcemapPath)] = true }
 		else nil
-	local watchSession = watcher.createSession({
-		roots = roots,
-		relevant = relevant,
-		ignorePaths = ignorePaths,
-		initialDirty = true,
-		onStopped = function()
+	local dirtySince: number? = nil
+	local lastEvent = 0
+	local busy = false
+	local running = true
+	local batchEvents: { watcher.Event } = {}
+	local watchHandle: watcher.Watcher? = nil
+	local stopFile = process.env.UMBILICAL_STOP_FILE
+	local watchStopFile = type(stopFile) == "string" and stopFile ~= ""
+
+	local function onWatchEvent(event: watcher.Event)
+		if event.kind == "Stopped" then
 			log("error: the file watcher stopped")
 			process.exit(1)
+			return
+		end
+		local lower = string.lower(event.path)
+		if ignorePaths and ignorePaths[lower] then
+			return
+		end
+		if
+			event.kind == "Overflow"
+			or relevant[lower]
+			or relevant[pathLib.parent(lower)]
+			or projectLib.isProjectFile(lower)
+		then
+			table.insert(batchEvents, event)
+			lastEvent = os.clock()
+			if not dirtySince then
+				dirtySince = lastEvent
+			end
+		end
+	end
+
+	local watchSession = {
+		start = function()
+			watchHandle = watcher.start(roots, onWatchEvent)
 		end,
-		onBatch = function(since: number): { [string]: boolean }?
-			return resnapshotFn(since)
+		stop = function()
+			running = false
+			if watchHandle then
+				watchHandle.stop()
+				watchHandle = nil
+			end
 		end,
-	})
+		isBusy = function(): boolean
+			return dirtySince ~= nil or busy
+		end,
+	}
 	watchSession.start()
 
 	local function jsonResponse(code: number, payload: { [string]: any }): net.ServeResponse
@@ -677,27 +713,29 @@ function serve.run(projectPath: string, options: Options)
 		)
 	)
 
-	resnapshotFn = function(since: number): { [string]: boolean }?
+	local function resnapshot(since: number, events: { watcher.Event })
 		local snapStart = os.clock()
-		local snapFiles = vfsLib.new()
-		local ok, newRoot, newProject = pcall(snapshotLib.fromProject, projectPath, snapFiles)
+		local ok, changedOrErr, newRoot, newProject, snapFiles, didFull =
+			pcall(incremental.applyEvents, incState, events)
 		if not ok then
-			local message = tostring(newRoot)
+			local message = tostring(changedOrErr)
 			if message ~= lastError then
 				log("error: " .. message)
 				broadcast({ type = "error", message = message })
 			end
 			lastError = message
-			return nil
+			return
+		end
+		if not changedOrErr then
+			return
 		end
 		if lastError then
 			log("fixed: the project builds again")
 			lastError = nil
 		end
 		local activeProject = if type(newProject) == "table" then newProject else project
-		writeSourcemap(newRoot, activeProject, snapFiles)
-		local newWarnings: { string } = {}
-		longSources(newRoot, rootPrefix(newRoot), newWarnings)
+		project = activeProject
+		local newWarnings = incremental.warnings(incState)
 		for _, warning in newWarnings do
 			if not table.find(warnings, warning) then
 				log("warning: " .. warning)
@@ -705,7 +743,10 @@ function serve.run(projectPath: string, options: Options)
 		end
 		warnings = newWarnings
 		local patch = tree.update(served, newRoot)
-		local nextRelevant = watcher.relevantSet(newRoot, activeProject)
+		relevant = incState.relevant
+		if didFull or patch == nil or #patch.added > 0 or #patch.removed > 0 or hasMetaEvent(events) then
+			writeSourcemap(newRoot, activeProject, snapFiles, incState.smCache)
+		end
 		local unsyncable: { string } = if patch then patch.unsyncable else {}
 		for _, property in unsyncable do
 			if not table.find(rebuildNeeded, property) then
@@ -716,7 +757,7 @@ function serve.run(projectPath: string, options: Options)
 			end
 		end
 		if patch and tree.isEmpty(patch) then
-			return nextRelevant
+			return
 		end
 		revision += 1
 		if patch then
@@ -747,10 +788,27 @@ function serve.run(projectPath: string, options: Options)
 			end
 			log(`revision {revision}: the root changed, full sync sent`)
 		end
-		return nextRelevant
 	end
 
-	watchSession.run()
+	while running do
+		task.wait(0.01)
+		if watchStopFile and not fs.isFile(stopFile :: string) then
+			watchSession.stop()
+			break
+		end
+		local since = dirtySince
+		if since then
+			local now = os.clock()
+			if now - lastEvent >= QUIET or now - since >= MAX_DELAY then
+				dirtySince = nil
+				local events = batchEvents
+				batchEvents = {}
+				busy = true
+				resnapshot(since, events)
+				busy = false
+			end
+		end
+	end
 end
 
 return serve
