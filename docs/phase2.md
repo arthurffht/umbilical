@@ -209,7 +209,7 @@ The CI caught a real race in `serve` (the port opened before a cold watcher, com
 change made then was lost): the watcher now starts first and one snapshot follows it.
 
 ### First release
-The repository was made public (so Rokit and Subframe.s CI download releases without a token) and v0.1.0 was
+The repository was made public (so Rokit and Subframe's CI download releases without a token) and v0.1.0 was
 published by the workflow: https://github.com/arthurffht/umbilical/releases/tag/v0.1.0 (zip 5,570,283 bytes,
 `Umbilical.rbxm`, `SHA256SUMS`). In a clean folder, `rokit trust arthurffht/umbilical` (once, as for any new tool)
 and `rokit install` installed it; that `umbilical` reports 0.1.0 and builds the Subframe place byte for byte like
