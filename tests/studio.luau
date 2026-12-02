@@ -922,6 +922,114 @@ end
 			mcpOut
 		)
 	end
+
+	-- 6. Port bug checks: pinned port explanation/lock, then unpin + switch while first server is down (pending).
+	do
+		local SECOND_PORT = SERVER_PORT + 4
+		local SECOND_WORK = WORK .. "/second"
+		local SECOND_PROJECT = SECOND_WORK .. "/default.project.json"
+		if not serverStatusAt(SECOND_PORT) then
+			fs.copy("tests/fixtures/full", SECOND_WORK)
+			fs.writeFile(SECOND_WORK .. "/src/shared/Util.luau", "return { fromSecondServer = true }\n")
+			fs.writeFile(SECOND_WORK .. "/src/shared/SecondOnly.luau", 'return "second"\n')
+			local secondServer = startServerOn(
+				SECOND_PORT,
+				{ "serve", SECOND_PROJECT, "--port", tostring(SECOND_PORT), "--no-sourcemap" },
+				serverLog
+			)
+			local function waitReport(stepId: number, timeout: number): any?
+				local s = os.clock()
+				while
+					harness.getReport(stepId) == nil
+					and os.clock() - s < timeout
+					and getStudioOut() == nil
+				do
+					task.wait(0.05)
+				end
+				return harness.getReport(stepId)
+			end
+
+			harness.setCurrent({
+				ready = true,
+				step = 100,
+				action = "checkPinnedPort",
+				tryPort = SECOND_PORT,
+			})
+			local pinRep = waitReport(100, 15)
+			local pinOk = pinRep ~= nil
+				and pinRep.hasWidget == true
+				and pinRep.initialText == tostring(SERVER_PORT)
+				and pinRep.initialEditable == false
+				and pinRep.pinHintVisible == true
+				and string.find(tostring(pinRep.pinHintText or ""), "UmbilicalPort", 1, true) ~= nil
+				and pinRep.unpinVisible == true
+				and pinRep.afterEditText == tostring(SERVER_PORT)
+			check(
+				"Port UI shows current port, explains Workspace.UmbilicalPort pin, and blocks edits while pinned",
+				pinOk,
+				if pinRep then serde.encode("json", pinRep) else "no report"
+			)
+
+			-- Stop the first server so the plugin enters a pending reconnect loop on SERVER_PORT.
+			stopServer()
+			task.wait(0.25)
+
+			local secondStatus = serverStatusAt(SECOND_PORT)
+			local secondRev = if secondStatus then secondStatus.revision else 1
+			local secondDisk = snapshotLib.fromProject(SECOND_PROJECT)
+			local secondRefs = tree.refTargets(secondDisk)
+			harness.setCurrent({
+				ready = true,
+				step = 101,
+				action = "portSwitch",
+				newPort = SECOND_PORT,
+				expectedRevision = secondRev,
+				expected = skeleton(secondDisk, secondRefs),
+			})
+			local switchRep = waitReport(101, 20)
+			local switchDiffs = if switchRep and switchRep.tree
+				then compareSnapshot(switchRep.tree, SECOND_PROJECT, "game")
+				else { "no tree report" }
+			local switchOk = switchRep ~= nil
+				and switchRep.unpinnedEditable == true
+				and switchRep.unpinnedHintVisible == false
+				and switchRep.unpinnedBtnVisible == false
+				and switchRep.acked == true
+				and switchRep.finalText == tostring(SECOND_PORT)
+				and #switchDiffs == 0
+				and (switchRep.seconds or 99) < 4
+			check(
+				string.format(
+					"Port change abandons pending attempt and syncs from second server (%.0f ms)",
+					((if switchRep then switchRep.seconds else 0) or 0) * 1000
+				),
+				switchOk,
+				if switchRep
+					then serde.encode("json", {
+						acked = switchRep.acked,
+						seconds = switchRep.seconds,
+						unpinnedEditable = switchRep.unpinnedEditable,
+						unpinnedHintVisible = switchRep.unpinnedHintVisible,
+						unpinnedBtnVisible = switchRep.unpinnedBtnVisible,
+						finalText = switchRep.finalText,
+						diffs = switchDiffs,
+					})
+					else "no report"
+			)
+
+			local st2 = serverStatusAt(SECOND_PORT)
+			for _, client in (if st2 then st2.clients else {}) do
+				check(
+					`Second server client {client.client} reported no apply errors`,
+					#client.errors == 0,
+					table.concat(client.errors, "; ")
+				)
+			end
+			stopServerOn(secondServer, SECOND_PORT)
+		else
+			check("second test port available", false, `port {SECOND_PORT} busy`)
+		end
+	end
 end
 
 local function closeStudioSession(

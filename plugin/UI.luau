@@ -26,6 +26,8 @@ export type ViewModel = {
 
 export type Callbacks = {
 	onPortChanged: (port: number) -> (),
+	onUnpinPort: () -> (),
+	onInvalidPort: (raw: string) -> (),
 	onReconnect: () -> (),
 	onClearActivity: () -> (),
 }
@@ -434,6 +436,7 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 	portBox.BorderSizePixel = 0
 	portBox.FontFace = FONT_MONO
 	portBox.TextSize = 12
+	portBox.Text = "34873"
 	portBox.PlaceholderText = "34873"
 	portBox.Parent = portValHolder
 	corner(portBox, 4)
@@ -453,8 +456,47 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 	pinnedLabel.Parent = portValHolder
 	flex(pinnedLabel, Enum.UIFlexMode.None)
 
+	local unpinBtn = Instance.new("TextButton")
+	unpinBtn.Name = "Unpin"
+	unpinBtn.LayoutOrder = 4
+	unpinBtn.AutomaticSize = Enum.AutomaticSize.X
+	unpinBtn.Size = UDim2.fromOffset(0, 20)
+	unpinBtn.BorderSizePixel = 0
+	unpinBtn.AutoButtonColor = false
+	unpinBtn.FontFace = FONT_MEDIUM
+	unpinBtn.TextSize = 11
+	unpinBtn.Text = "Unpin"
+	unpinBtn.Visible = false
+	unpinBtn.Parent = portValHolder
+	corner(unpinBtn, 4)
+	local unpinStroke = stroke(unpinBtn, 1)
+	padding(unpinBtn, 0, 6, 0, 6)
+	flex(unpinBtn, Enum.UIFlexMode.None)
+
+	local pinHintRow = Instance.new("Frame")
+	pinHintRow.Name = "PinHintRow"
+	pinHintRow.LayoutOrder = 3
+	pinHintRow.Size = UDim2.new(1, 0, 0, 0)
+	pinHintRow.AutomaticSize = Enum.AutomaticSize.Y
+	pinHintRow.BackgroundTransparency = 1
+	pinHintRow.Visible = false
+	pinHintRow.Parent = rowsContainer
+	padding(pinHintRow, 0, 12, 2, 12)
+
+	local pinHintLabel = Instance.new("TextLabel")
+	pinHintLabel.Name = "PinHint"
+	pinHintLabel.Size = UDim2.new(1, 0, 0, 0)
+	pinHintLabel.AutomaticSize = Enum.AutomaticSize.Y
+	pinHintLabel.BackgroundTransparency = 1
+	pinHintLabel.FontFace = FONT_REGULAR
+	pinHintLabel.TextSize = 11
+	pinHintLabel.TextWrapped = true
+	pinHintLabel.TextXAlignment = Enum.TextXAlignment.Left
+	pinHintLabel.Text = "Pinned by Workspace.UmbilicalPort. Click Unpin or clear the attribute to edit."
+	pinHintLabel.Parent = pinHintRow
+
 	-- Row 3: Telemetry (clean inline summary instead of SaaS KPI cards)
-	local _, telemetryKey, telemetryValHolder = createInspectorRow(rowsContainer, "TelemetryRow", "Tree", 3)
+	local _, telemetryKey, telemetryValHolder = createInspectorRow(rowsContainer, "TelemetryRow", "Tree", 4)
 	local telemetryValue = Instance.new("TextLabel")
 	telemetryValue.Size = UDim2.fromScale(1, 1)
 	telemetryValue.BackgroundTransparency = 1
@@ -575,7 +617,10 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 	local btnBgColor = Color3.fromRGB(48, 50, 59)
 	local btnHoverColor = Color3.fromRGB(58, 61, 72)
 	local hoveringReconnect = false
+	local hoveringUnpin = false
 	local portFocused = false
+	local currentPort = 34873
+	local currentPinned = false
 
 	local allKeyLabels = { statusKey, portKey, telemetryKey }
 
@@ -627,9 +672,14 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 		end
 
 		portBox.BackgroundColor3 = inputBgColor
-		portBox.TextColor3 = mainTextColor
+		portBox.TextColor3 = if currentPinned then mutedTextColor else mainTextColor
 		portBox.PlaceholderColor3 = mutedTextColor
 		portStroke.Color = if portFocused then FOCUS_RING_COLOR else lineDividerColor
+
+		pinHintLabel.TextColor3 = mutedTextColor
+		unpinBtn.BackgroundColor3 = if hoveringUnpin then btnHoverColor else btnBgColor
+		unpinBtn.TextColor3 = mainTextColor
+		unpinStroke.Color = lineDividerColor
 
 		reconnectBtn.BackgroundColor3 = if hoveringReconnect then btnHoverColor else btnBgColor
 		reconnectBtn.TextColor3 = mainTextColor
@@ -711,8 +761,43 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 	local themeConn = settings().Studio.ThemeChanged:Connect(applyTheme)
 	local sizeConn = widget:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateResponsiveLayout)
 
-	local currentPort = 34873
-	local currentPinned = false
+	local function parsePortText(raw: string): number?
+		local trimmed = string.match(raw, "^%s*(.-)%s*$") or ""
+		local withoutHost = string.match(trimmed, "^127%.0%.0%.1:(%d+)$")
+			or string.match(trimmed, "^:(%d+)$")
+			or trimmed
+		local parsed = tonumber(withoutHost)
+		if parsed and parsed >= 1024 and parsed <= 65535 and math.floor(parsed) == parsed then
+			return parsed
+		end
+		return nil
+	end
+
+	local function commitPortInput(): boolean
+		if currentPinned then
+			if portBox.Text ~= tostring(currentPort) then
+				portBox.Text = tostring(currentPort)
+				callbacks.onInvalidPort("pinned")
+			end
+			return false
+		end
+		local parsed = parsePortText(portBox.Text)
+		if parsed then
+			portBox.Text = tostring(parsed)
+			if parsed ~= currentPort then
+				callbacks.onPortChanged(parsed)
+				return true
+			end
+			return false
+		else
+			local raw = portBox.Text
+			portBox.Text = tostring(currentPort)
+			if string.match(raw, "%S") then
+				callbacks.onInvalidPort(raw)
+			end
+			return false
+		end
+	end
 
 	local clickConn = button.Click:Connect(function()
 		widget.Enabled = not widget.Enabled
@@ -737,18 +822,21 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 	local focusLostConn = portBox.FocusLost:Connect(function()
 		portFocused = false
 		portStroke.Color = lineDividerColor
-		if currentPinned then
-			portBox.Text = tostring(currentPort)
-			return
-		end
-		local parsed = tonumber(portBox.Text)
-		if parsed and parsed >= 1024 and parsed <= 65535 and math.floor(parsed) == parsed then
-			if parsed ~= currentPort then
-				callbacks.onPortChanged(parsed)
-			end
-		else
-			portBox.Text = tostring(currentPort)
-		end
+		commitPortInput()
+	end)
+
+	local unpinHoverInConn = unpinBtn.MouseEnter:Connect(function()
+		hoveringUnpin = true
+		unpinBtn.BackgroundColor3 = btnHoverColor
+	end)
+
+	local unpinHoverOutConn = unpinBtn.MouseLeave:Connect(function()
+		hoveringUnpin = false
+		unpinBtn.BackgroundColor3 = btnBgColor
+	end)
+
+	local unpinConn = unpinBtn.MouseButton1Click:Connect(function()
+		callbacks.onUnpinPort()
 	end)
 
 	local hoverInConn = reconnectBtn.MouseEnter:Connect(function()
@@ -762,7 +850,16 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 	end)
 
 	local reconnectConn = reconnectBtn.MouseButton1Click:Connect(function()
-		callbacks.onReconnect()
+		if portFocused then
+			portFocused = false
+			portStroke.Color = lineDividerColor
+			if portBox:IsFocused() then
+				portBox:ReleaseFocus(false)
+			end
+		end
+		if not commitPortInput() then
+			callbacks.onReconnect()
+		end
 	end)
 
 	local clearHoverInConn = clearBtn.MouseEnter:Connect(function()
@@ -857,11 +954,14 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 			bannerDivider.Visible = false
 		end
 
-		if not portBox:IsFocused() then
+		if not portFocused then
 			portBox.Text = tostring(vm.port)
 		end
 		portBox.TextEditable = not vm.portPinned
+		portBox.TextColor3 = if vm.portPinned then mutedTextColor else mainTextColor
 		pinnedLabel.Visible = vm.portPinned
+		unpinBtn.Visible = vm.portPinned
+		pinHintRow.Visible = vm.portPinned
 		reconnectBtn.Visible = vm.state ~= "disabled"
 
 		-- Activity rows (newest first, fixed time column + flex-fill message)
@@ -948,6 +1048,9 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 			enabledConn:Disconnect()
 			focusGainedConn:Disconnect()
 			focusLostConn:Disconnect()
+			unpinHoverInConn:Disconnect()
+			unpinHoverOutConn:Disconnect()
+			unpinConn:Disconnect()
 			hoverInConn:Disconnect()
 			hoverOutConn:Disconnect()
 			reconnectConn:Disconnect()

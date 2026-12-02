@@ -35,13 +35,52 @@ local lastErrors: { string } = {}
 local serverError: string? = nil
 local active = true
 local socket: any = nil
+local pendingClient: any = nil
+local connectGen = 0
+local sessionPort: number? = nil
 local activity: { { time: string, level: string, text: string } } = {}
 
 -- A place can pin its server with a Workspace attribute (set by the project in $attributes), so a test place and
--- your own place never sync from the same server. Otherwise the port from the widget, or the default.
+-- your own place never sync from the same server. Otherwise the port from the widget (per-place), or the default.
 local function pinnedPort(): number?
 	local pinned = workspace:GetAttribute("UmbilicalPort")
 	return if type(pinned) == "number" then pinned else nil
+end
+
+local function placeStorageKey(): string?
+	local name = game.Name
+	if name == "" or name == "Place1" or name == "DataModel" then
+		return nil
+	end
+	return name
+end
+
+local function loadPlacePort(): number?
+	local key = placeStorageKey()
+	if not key then
+		return nil
+	end
+	local ok, saved = pcall(function()
+		return pluginObject:GetSetting("PlacePorts")
+	end)
+	if ok and type(saved) == "table" and type(saved[key]) == "number" then
+		return saved[key]
+	end
+	return nil
+end
+
+local function savePlacePort(port: number)
+	sessionPort = port
+	local key = placeStorageKey()
+	if not key then
+		return
+	end
+	pcall(function()
+		local existing = pluginObject:GetSetting("PlacePorts")
+		local map: { [string]: number } = if type(existing) == "table" then table.clone(existing) else {}
+		map[key] = port
+		pluginObject:SetSetting("PlacePorts", map)
+	end)
 end
 
 local function currentPort(): number
@@ -49,8 +88,10 @@ local function currentPort(): number
 	if pinned then
 		return pinned
 	end
-	local saved = pluginObject:GetSetting("Port")
-	return if type(saved) == "number" then saved else DEFAULT_PORT
+	if sessionPort then
+		return sessionPort
+	end
+	return loadPlacePort() or DEFAULT_PORT
 end
 
 local function log(message: string)
@@ -96,20 +137,49 @@ local function setState(newState: UI.State, newDetail: string?)
 end
 
 local function forceReconnect()
+	connectGen += 1
 	if socket then
-		pcall(socket.Close, socket)
+		local s = socket
+		socket = nil
+		pcall(s.Close, s)
+	end
+	if pendingClient then
+		local c = pendingClient
+		pendingClient = nil
+		pcall(c.Close, c)
 	end
 end
 
 ui = UI.create(pluginObject, {
 	onPortChanged = function(newPort: number)
-		pluginObject:SetSetting("Port", newPort)
+		savePlacePort(newPort)
+		project = ""
+		revision = 0
+		serverError = nil
+		lastErrors = {}
 		record("info", `Port set to {newPort}`)
-		forceReconnect()
+		if state ~= "disabled" then
+			setState("connecting", `ws://127.0.0.1:{newPort}`)
+			forceReconnect()
+		end
+	end,
+	onUnpinPort = function()
+		workspace:SetAttribute("UmbilicalPort", nil)
+		record("info", "Unpinned Workspace.UmbilicalPort")
+	end,
+	onInvalidPort = function(raw: string)
+		if raw == "pinned" then
+			record("warn", "Port is pinned by Workspace.UmbilicalPort; unpin to edit")
+		else
+			record("warn", `Invalid port "{raw}" (expected 1024-65535)`)
+		end
 	end,
 	onReconnect = function()
 		record("info", "Reconnecting...")
-		forceReconnect()
+		if state ~= "disabled" then
+			setState("connecting", `ws://127.0.0.1:{currentPort()}`)
+			forceReconnect()
+		end
 	end,
 	onClearActivity = function()
 		table.clear(activity)
@@ -222,6 +292,7 @@ end
 
 -- One connection: returns when it closes.
 local function connectOnce()
+	local myGen = connectGen
 	local targetPort = currentPort()
 	local ok, client = pcall(function()
 		return HttpService:CreateWebStreamClient(Enum.WebStreamClientType.WebSocket, {
@@ -229,15 +300,24 @@ local function connectOnce()
 		})
 	end)
 	if not ok then
-		setState("connecting", tostring(client))
+		if myGen == connectGen and state ~= "disabled" then
+			setState("connecting", tostring(client))
+		end
 		return
 	end
+	pendingClient = client
 	local closed = false
 	local opened = false
 	local started = os.clock()
 	local connections = {
 		client.Opened:Connect(function()
+			if myGen ~= connectGen or not active then
+				return
+			end
 			opened = true
+			if pendingClient == client then
+				pendingClient = nil
+			end
 			socket = client
 			send({
 				type = "hello",
@@ -248,9 +328,18 @@ local function connectOnce()
 				capabilities = { "logs", "rpc" },
 			})
 		end),
-		client.MessageReceived:Connect(onMessage),
+		client.MessageReceived:Connect(function(raw: string)
+			if myGen ~= connectGen or not active then
+				return
+			end
+			onMessage(raw)
+		end),
 		client.Error:Connect(function(_status, message)
-			if state ~= "refused" then
+			if myGen ~= connectGen or not active then
+				closed = true
+				return
+			end
+			if state ~= "refused" and state ~= "disabled" then
 				setState("connecting", tostring(message))
 			end
 			closed = true
@@ -259,18 +348,23 @@ local function connectOnce()
 			closed = true
 		end),
 	}
-	while not closed and active do
+	while not closed and active and myGen == connectGen do
 		if not opened and os.clock() - started > 5 then
 			break -- no answer: try again
 		end
-		task.wait(0.2)
+		task.wait(0.05)
 	end
 	for _, connection in connections do
 		connection:Disconnect()
 	end
-	socket = nil
+	if pendingClient == client then
+		pendingClient = nil
+	end
+	if socket == client then
+		socket = nil
+	end
 	pcall(client.Close, client)
-	if state == "connected" or state == "busy" then
+	if myGen == connectGen and (state == "connected" or state == "busy") then
 		log("disconnected; reconnecting")
 		record("warn", "Disconnected; reconnecting")
 		setState("connecting", `ws://127.0.0.1:{currentPort()}`)
@@ -278,9 +372,14 @@ local function connectOnce()
 end
 
 workspace:GetAttributeChangedSignal("UmbilicalPort"):Connect(function()
-	record("info", `Port changed to {currentPort()}`)
-	forceReconnect()
-	render()
+	local portNow = currentPort()
+	record("info", `Port changed to {portNow}`)
+	if state ~= "disabled" then
+		setState("connecting", `ws://127.0.0.1:{portNow}`)
+		forceReconnect()
+	else
+		render()
+	end
 end)
 
 pluginObject.Unloading:Connect(function()
@@ -315,10 +414,18 @@ end)
 setState("connecting", `ws://127.0.0.1:{currentPort()}`)
 task.spawn(function()
 	while active do
+		local genBefore = connectGen
 		connectOnce()
 		if not active then
 			break
 		end
-		task.wait(if state == "refused" then REFUSED_RETRY_SECONDS else RETRY_SECONDS)
+		if connectGen == genBefore then
+			local delaySeconds = if state == "refused" then REFUSED_RETRY_SECONDS else RETRY_SECONDS
+			local slept = 0
+			while active and connectGen == genBefore and slept < delaySeconds do
+				task.wait(0.05)
+				slept += 0.05
+			end
+		end
 	end
 end)

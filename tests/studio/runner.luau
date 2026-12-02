@@ -159,8 +159,8 @@ local function report(instance: Instance, expected: any): any
 	return out
 end
 
-local function acked(revision: number): boolean
-	local status = get(SERVER .. "/status")
+local function ackedAt(baseUrl: string, revision: number): boolean
+	local status = get(baseUrl .. "/status")
 	if not status then
 		return false
 	end
@@ -170,6 +170,15 @@ local function acked(revision: number): boolean
 		end
 	end
 	return false
+end
+
+local function findPluginWidget(): DockWidgetPluginGui?
+	local guiService = game:GetService("PluginGuiService")
+	local found = guiService:FindFirstChild("Umbilical")
+	if found and found:IsA("DockWidgetPluginGui") then
+		return found
+	end
+	return nil
 end
 
 emit("started")
@@ -186,32 +195,110 @@ while os.clock() - started < 600 do
 	end
 	if step.ready and step.step ~= lastStep then
 		lastStep = step.step
-		local waited = os.clock()
-		while not acked(step.revision) and os.clock() - waited < 20 do
-			task.wait(0.1)
-		end
-		local ok = acked(step.revision)
-		local targetRoot: Instance? = game
-		if step.mount == "ServerStorage" then
-			local serverStorage = game:GetService("ServerStorage")
-			local found: Instance? = nil
-			for _, child in serverStorage:GetChildren() do
-				if child.Name == step.expected.name and child.ClassName == step.expected.className then
-					found = child
-					break
-				end
+		if step.action == "checkPinnedPort" then
+			local widget = findPluginWidget()
+			if widget then
+				widget.Enabled = true
+				task.wait(0.15)
 			end
-			targetRoot = found
+			local portBox = if widget then widget:FindFirstChild("PortInput", true) else nil
+			local pinHintRow = if widget then widget:FindFirstChild("PinHintRow", true) else nil
+			local pinHint = if widget then widget:FindFirstChild("PinHint", true) else nil
+			local unpinBtn = if widget then widget:FindFirstChild("Unpin", true) else nil
+			local initialText = if portBox and portBox:IsA("TextBox") then portBox.Text else ""
+			local initialEditable = if portBox and portBox:IsA("TextBox") then portBox.TextEditable else nil
+			local pinHintVisible = if pinHintRow and pinHintRow:IsA("GuiObject")
+				then pinHintRow.Visible
+				else false
+			local pinHintText = if pinHint and pinHint:IsA("TextLabel") then pinHint.Text else ""
+			local unpinVisible = if unpinBtn and unpinBtn:IsA("GuiObject") then unpinBtn.Visible else false
+			local afterEditText = ""
+			if portBox and portBox:IsA("TextBox") then
+				portBox:CaptureFocus()
+				portBox.Text = tostring(step.tryPort)
+				portBox:ReleaseFocus(true)
+				task.wait(0.1)
+				afterEditText = portBox.Text
+			end
+			post(HARNESS .. "/report", {
+				step = step.step,
+				hasWidget = widget ~= nil,
+				initialText = initialText,
+				initialEditable = initialEditable,
+				pinHintVisible = pinHintVisible,
+				pinHintText = pinHintText,
+				unpinVisible = unpinVisible,
+				afterEditText = afterEditText,
+			})
+		elseif step.action == "portSwitch" then
+			local widget = findPluginWidget()
+			if widget then
+				widget.Enabled = true
+			end
+			workspace:SetAttribute("UmbilicalPort", nil)
+			task.wait(0.15)
+			local portBox = if widget then widget:FindFirstChild("PortInput", true) else nil
+			local pinHintRow = if widget then widget:FindFirstChild("PinHintRow", true) else nil
+			local unpinBtn = if widget then widget:FindFirstChild("Unpin", true) else nil
+			local unpinnedEditable = if portBox and portBox:IsA("TextBox") then portBox.TextEditable else nil
+			local unpinnedHintVisible = if pinHintRow and pinHintRow:IsA("GuiObject")
+				then pinHintRow.Visible
+				else true
+			local unpinnedBtnVisible = if unpinBtn and unpinBtn:IsA("GuiObject")
+				then unpinBtn.Visible
+				else true
+			local t0 = os.clock()
+			if portBox and portBox:IsA("TextBox") then
+				portBox:CaptureFocus()
+				portBox.Text = tostring(step.newPort)
+				portBox:ReleaseFocus(true)
+			end
+			local targetUrl = `http://127.0.0.1:{step.newPort}`
+			while not ackedAt(targetUrl, step.expectedRevision) and os.clock() - t0 < 12 do
+				task.wait(0.05)
+			end
+			local ok = ackedAt(targetUrl, step.expectedRevision)
+			local elapsed = os.clock() - t0
+			local finalText = if portBox and portBox:IsA("TextBox") then portBox.Text else ""
+			post(HARNESS .. "/report", {
+				step = step.step,
+				acked = ok,
+				seconds = elapsed,
+				unpinnedEditable = unpinnedEditable,
+				unpinnedHintVisible = unpinnedHintVisible,
+				unpinnedBtnVisible = unpinnedBtnVisible,
+				finalText = finalText,
+				tree = report(game, step.expected),
+			})
+		else
+			local serverUrl = if step.port then `http://127.0.0.1:{step.port}` else SERVER
+			local waited = os.clock()
+			while not ackedAt(serverUrl, step.revision) and os.clock() - waited < 20 do
+				task.wait(0.1)
+			end
+			local ok = ackedAt(serverUrl, step.revision)
+			local targetRoot: Instance? = game
+			if step.mount == "ServerStorage" then
+				local serverStorage = game:GetService("ServerStorage")
+				local found: Instance? = nil
+				for _, child in serverStorage:GetChildren() do
+					if child.Name == step.expected.name and child.ClassName == step.expected.className then
+						found = child
+						break
+					end
+				end
+				targetRoot = found
+			end
+			local treeReport = if targetRoot
+				then report(targetRoot, step.expected)
+				else { name = step.expected.name, className = step.expected.className, missing = true }
+			post(HARNESS .. "/report", {
+				step = step.step,
+				acked = ok,
+				seconds = os.clock() - waited,
+				tree = treeReport,
+			})
 		end
-		local treeReport = if targetRoot
-			then report(targetRoot, step.expected)
-			else { name = step.expected.name, className = step.expected.className, missing = true }
-		post(HARNESS .. "/report", {
-			step = step.step,
-			acked = ok,
-			seconds = os.clock() - waited,
-			tree = treeReport,
-		})
 	end
 	task.wait(0.1)
 end
