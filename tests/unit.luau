@@ -3,6 +3,7 @@
 
 local fs = require("@lune/fs")
 local process = require("@lune/process")
+local roblox = require("@lune/roblox")
 
 local dom = require("../src/lib/dom")
 local glob = require("../src/lib/glob")
@@ -143,6 +144,41 @@ failsWith("meta-class-on-script", {
 	["src/init.luau"] = "return 1",
 	["src/init.meta.json"] = '{ "className": "Configuration" }',
 }, "className in init.meta.json can only be specified")
+failsWith("malformed-rbxm", {
+	["default.project.json"] = tree('{ "$path": "src" }'),
+	["src/bad.rbxm"] = "not a valid rbxm",
+}, "Malformed rbxm file:")
+failsWith("malformed-rbxmx", {
+	["default.project.json"] = tree('{ "$path": "src" }'),
+	["src/bad.rbxmx"] = "<roblox><broken",
+}, "Malformed rbxmx file:")
+failsWith("rbxmx-two-roots", {
+	["default.project.json"] = tree('{ "$path": "src" }'),
+	["src/two.rbxmx"] = '<roblox version="4"><Item class="Folder" referent="0"><Properties><string name="Name">A</string></Properties></Item><Item class="Folder" referent="1"><Properties><string name="Name">B</string></Properties></Item></roblox>',
+}, "only supports model files with one top-level instance")
+failsWith("rbxmx-zero-roots", {
+	["default.project.json"] = tree('{ "$path": "src" }'),
+	["src/empty.rbxmx"] = '<roblox version="4"></roblox>',
+}, "only supports model files with one top-level instance")
+
+do
+	local modelProject = project("model-ref-unit", {
+		["default.project.json"] = tree('{ "$path": "model.rbxmx" }'),
+		["model.rbxmx"] = '<roblox version="4"><Item class="Model" referent="0"><Properties><string name="Name">WrongName</string><Ref name="PrimaryPart">1</Ref></Properties><Item class="Part" referent="1"><Properties><string name="Name">Main</string><bool name="Anchored">true</bool></Properties></Item></Item></roblox>',
+	})
+	local rootSnap = snapshot.fromProject(modelProject)
+	equal("rbxmx root takes project/file name", rootSnap.name, "T")
+	equal("rbxmx root className", rootSnap.className, "Model")
+	local built = dom.instantiate(rootSnap) :: any
+	equal("dom built root name", built.Name, "T")
+	local main = built:FindFirstChild("Main")
+	check("dom built child exists", main ~= nil and main.Anchored == true)
+	check("dom built PrimaryPart remapped to new child", built.PrimaryPart == main)
+	check(
+		"dom built PrimaryPart is not original snapshot instance",
+		built.PrimaryPart ~= (rootSnap.children[1].instance :: roblox.Instance)
+	)
+end
 
 local okFolder = pcall(
 	snapshot.fromProject,

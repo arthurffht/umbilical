@@ -16,6 +16,7 @@ local values = require("./values")
 local vfsLib = require("./vfs")
 
 local common = require("./middleware/common")
+local rbxm = require("./middleware/rbxm")
 
 local R = roblox :: any
 
@@ -87,7 +88,10 @@ local FILE_RULES: { FileRule } = {
 -- File middlewares by Rojo's middleware name (src/snapshot_middleware/mod.rs, enum Middleware), each in its own
 -- module under ./middleware. Scripts, projects and text files are handled here. A kind without an entry is reported
 -- as not supported yet.
-local MIDDLEWARE: { [string]: common.Middleware } = {}
+local MIDDLEWARE: { [string]: common.Middleware } = {
+	Rbxm = rbxm.rbxm,
+	Rbxmx = rbxm.rbxmx,
+}
 
 -- Rojo's NeedsPivotMigration workaround (src/snapshot/tree.rs): Model and its subclasses get
 -- NeedsPivotMigration = false so pivots build correctly.
@@ -297,6 +301,7 @@ local function snapshotNode(
 		result.children = fromPath.children
 		result.relevantPaths = fromPath.relevantPaths
 		result.ignoreUnknownInstances = fromPath.ignoreUnknownInstances
+		result.instance = fromPath.instance
 	end
 
 	for _, child in node.children do

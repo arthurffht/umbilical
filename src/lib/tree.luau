@@ -4,6 +4,8 @@
 -- addition (Studio cannot change an instance's class), so a branch switch or a deleted folder is an ordinary
 -- diff.
 
+local roblox = require("@lune/roblox")
+
 local snapshotLib = require("./snapshot")
 local values = require("./values")
 local wire = require("./wire")
@@ -11,6 +13,115 @@ local wire = require("./wire")
 type Snapshot = snapshotLib.Snapshot
 
 local tree = {}
+
+local db = roblox.getReflectionDatabase()
+local classPropsCache: { [string]: { string } } = {}
+local defaultInstanceCache: { [string]: roblox.Instance? } = {}
+local missingDefaultCache: { [string]: boolean } = {}
+local instancePropsCache: { [any]: { [string]: any } } = setmetatable({}, { __mode = "k" }) :: any
+
+local function propertiesOf(className: string): { string }
+	local cached = classPropsCache[className]
+	if cached then
+		return cached
+	end
+	local list: { string } = {}
+	local current: string? = className
+	while current do
+		local class = db:GetClass(current)
+		if not class then
+			break
+		end
+		for propName, prop in class.Properties do
+			if propName == "Name" or propName == "Parent" then
+				continue
+			end
+			-- Ref properties are skipped in serve for now; references are a later task.
+			if prop.Datatype == "Ref" then
+				continue
+			end
+			if table.find(prop.Tags, "NotScriptable") ~= nil or table.find(prop.Tags, "ReadOnly") ~= nil then
+				continue
+			end
+			table.insert(list, propName)
+		end
+		current = class.Superclass
+	end
+	table.sort(list)
+	classPropsCache[className] = list
+	return list
+end
+
+local function defaultInstance(className: string): roblox.Instance?
+	if missingDefaultCache[className] then
+		return nil
+	end
+	local cached = defaultInstanceCache[className]
+	if cached then
+		return cached
+	end
+	local ok, fresh = pcall(roblox.Instance.new, className)
+	if ok then
+		defaultInstanceCache[className] = fresh
+		return fresh
+	end
+	missingDefaultCache[className] = true
+	return nil
+end
+
+local function extractInstanceProperties(instance: roblox.Instance, className: string): { [string]: any }
+	local cached = instancePropsCache[instance]
+	if cached then
+		return cached
+	end
+	local out: { [string]: any } = {}
+	local def = defaultInstance(className)
+	for _, propName in propertiesOf(className) do
+		local ok, value = pcall(function()
+			return (instance :: any)[propName]
+		end)
+		if not ok or value == nil or not wire.canEncode(value, propName) then
+			continue
+		end
+		if def then
+			local okDef, defValue = pcall(function()
+				return (def :: any)[propName]
+			end)
+			if okDef and wire.equal(value, defValue) then
+				continue
+			end
+		end
+		out[propName] = value
+	end
+	local attrs = instance:GetAttributes()
+	if next(attrs) ~= nil and wire.canEncode(attrs, values.ATTRIBUTES) then
+		out[values.ATTRIBUTES] = attrs
+	end
+	local tags = instance:GetTags()
+	if #tags > 0 then
+		table.sort(tags)
+		out[values.TAGS] = tags
+	end
+	instancePropsCache[instance] = out
+	return out
+end
+
+-- Effective properties of a snapshot node for serve: model instances contribute non-default scriptable
+-- properties, attributes and tags; `node.properties` (from project/meta overrides) wins on top.
+function tree.properties(node: Snapshot): { [string]: any }
+	if not node.instance then
+		return node.properties
+	end
+	local extracted = extractInstanceProperties(node.instance :: roblox.Instance, node.className)
+	if next(node.properties) == nil then
+		return extracted
+	end
+	local merged = table.clone(extracted)
+	for name, value in node.properties do
+		merged[name] = value
+	end
+	return merged
+end
 
 export type Tree = {
 	root: Snapshot,
@@ -49,7 +160,7 @@ end
 -- set are left out (the place file built from the project already has them).
 function tree.encodeNode(self: Tree, node: Snapshot): { [string]: any }
 	local properties: { [string]: any } = {}
-	for name, value in node.properties do
+	for name, value in tree.properties(node) do
 		if values.isScriptable(node.className, name) then
 			properties[name] = wire.encode(value, name)
 		end
@@ -83,10 +194,12 @@ local function diffNode(
 	local id = self.ids[old]
 	ids[new] = id
 
+	local oldProps = tree.properties(old)
+	local newProps = tree.properties(new)
 	local changed: { [string]: any } = {}
 	local any = false
-	for name, value in new.properties do
-		if not wire.equal(value, old.properties[name]) then
+	for name, value in newProps do
+		if not wire.equal(value, oldProps[name]) then
 			if values.isScriptable(new.className, name) then
 				changed[name] = wire.encode(value, name)
 				any = true
@@ -96,8 +209,8 @@ local function diffNode(
 		end
 	end
 	local reset: { string } = {}
-	for name in old.properties do
-		if new.properties[name] == nil then
+	for name in oldProps do
+		if newProps[name] == nil then
 			if values.isScriptable(new.className, name) then
 				table.insert(reset, name)
 			else

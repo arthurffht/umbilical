@@ -42,13 +42,9 @@ local PENDING: { [string]: boolean } = {
 	json_as_lua = true,
 	json_model_in_folder = true,
 	json_model_legacy_name = true,
-	rbxm_in_folder = true,
-	rbxmx_in_folder = true,
-	rbxmx_ref = true,
 	sync_rule_alone = true,
 	sync_rule_complex = true,
 	sync_rule_nested_projects = true,
-	weldconstraint = true,
 }
 
 type Case = { name: string, project: string, outputs: { string }, pending: boolean? }
@@ -62,6 +58,11 @@ local cases: { Case } = {
 	{
 		name = "fixture-model",
 		project = "tests/fixtures/full/model.project.json",
+		outputs = { "rbxm", "rbxmx" },
+	},
+	{
+		name = "fixture-models",
+		project = "tests/fixtures/models/default.project.json",
 		outputs = { "rbxm", "rbxmx" },
 	},
 }

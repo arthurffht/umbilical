@@ -9,6 +9,57 @@ local R = roblox :: any
 
 local wire = {}
 
+local ENCODABLE_KINDS: { [string]: boolean } = {
+	string = true,
+	boolean = true,
+	EnumItem = true,
+	Vector2 = true,
+	Vector2int16 = true,
+	Vector3 = true,
+	Vector3int16 = true,
+	Color3 = true,
+	CFrame = true,
+	UDim = true,
+	UDim2 = true,
+	NumberRange = true,
+	Rect = true,
+	BrickColor = true,
+	NumberSequence = true,
+	ColorSequence = true,
+	Font = true,
+	PhysicalProperties = true,
+	Content = true,
+}
+
+function wire.canEncode(value: any, name: string?): boolean
+	if name == "Attributes" then
+		if type(value) ~= "table" then
+			return false
+		end
+		for _, attributeValue in value do
+			if not wire.canEncode(attributeValue) then
+				return false
+			end
+		end
+		return true
+	elseif name == "Tags" then
+		if type(value) ~= "table" then
+			return false
+		end
+		for _, tag in value do
+			if type(tag) ~= "string" then
+				return false
+			end
+		end
+		return true
+	end
+	local kind = typeof(value)
+	if kind == "number" then
+		return value == value
+	end
+	return ENCODABLE_KINDS[kind] == true
+end
+
 local function enumParts(item: any): (string, string)
 	local enumName, itemName = string.match(tostring(item), "Enum%.([%w_]+)%.([%w_]+)")
 	return enumName :: string, itemName :: string
@@ -159,6 +210,8 @@ function wire.equal(a: any, b: any): boolean
 		return true
 	elseif typeof(a) ~= typeof(b) then
 		return false
+	elseif type(a) == "number" and a ~= a and b ~= b then
+		return true
 	end
 	return a == b
 end

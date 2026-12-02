@@ -23,6 +23,8 @@ export type Snapshot = {
 	-- that do).
 	relevantPaths: { string },
 	ignoreUnknownInstances: boolean,
+	-- Optional Lune instance read from a .rbxm or .rbxmx model file; dom.luau clones it to preserve exact properties.
+	instance: any?,
 }
 
 export type IgnoreRule = { glob: glob.Glob, base: string }
