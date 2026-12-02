@@ -1,8 +1,8 @@
-,Key,Source,Context,Example,es,fr,pt-br
-IgnoredCol,Ack,Ack!,,An exclamation,¡Ay!,,
+,Key,Source,Context,Example,pt-br,zh-cn,fr,es,de,ar,ja
+IgnoredCol,Ack,Ack!,,An exclamation,Opa!,哎,,¡Ay!,Ach!,آه,あっ
 ,"a,b","line1
-line2","ctx ""q""",,hola,bonjour,olá
-,EmptyBoth,,,,x,y,z
-,,OnlySource,,Ex,,,
-,OnlyKey,,,"",,,
-,,,,,ignored_row,,
+line2","ctx ""q""",,olá,你好,bonjour,hola,hallo,مرحبا,こんにちは
+,EmptyBoth,,,,z,w,y,x,v,u,t
+,,OnlySource,,Ex,,,,,,,
+,OnlyKey,,,"",,,,,,,
+,,,,,ignored_row,,,,,,
