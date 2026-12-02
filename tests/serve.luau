@@ -185,6 +185,7 @@ local function connect(): Client
 		client = "tests/serve.luau",
 		placeId = 0,
 		placeName = "test",
+		capabilities = { "logs", "rpc" },
 	}))
 	task.spawn(function()
 		while true do
@@ -413,6 +414,111 @@ for _, entry in (if state then state.clients else {}) do
 end
 check("status lists both clients in sync", clientsInSync == 2, serde.encode("json", state))
 
+-- Phase 3: log streaming, /logs filtering, /sync/wait, and bidirectional RPC + disconnect handling.
+client.socket:send(serde.encode("json", {
+	type = "logs",
+	entries = {
+		{ time = 1000, level = "output", message = "Hello Studio" },
+		{ time = 1001, level = "warning", message = "Brake temperature high" },
+		{ time = 1002, level = "error", message = "Missing wheel attachment" },
+	},
+}))
+task.wait(0.1)
+do
+	local res = net.request(`http://127.0.0.1:{PORT}/logs`)
+	local data = serde.decode("json", res.body)
+	check(
+		"/logs returns streamed entries with monotonic seq",
+		res.ok and #data.entries == 3 and data.seq == 3
+	)
+
+	local filtered = net.request(`http://127.0.0.1:{PORT}/logs?level=warning,error&contains=brake`)
+	local fData = serde.decode("json", filtered.body)
+	check(
+		"/logs filters by level and case-insensitive substring",
+		filtered.ok and #fData.entries == 1 and fData.entries[1].message == "Brake temperature high"
+	)
+
+	local since = net.request(`http://127.0.0.1:{PORT}/logs?since=2`)
+	local sData = serde.decode("json", since.body)
+	check(
+		"/logs?since=2 returns only newer entries",
+		since.ok and #sData.entries == 1 and sData.entries[1].seq == 3
+	)
+
+	local clrReq: net.FetchParams = { url = `http://127.0.0.1:{PORT}/logs/clear`, method = "POST" }
+	local clr = net.request(clrReq)
+	local after = serde.decode("json", net.request(`http://127.0.0.1:{PORT}/logs`).body)
+	check(
+		"/logs/clear empties buffer and keeps seq monotonic",
+		clr.ok and #after.entries == 0 and after.seq == 3
+	)
+end
+
+do
+	local waitReq: net.FetchParams = {
+		url = `http://127.0.0.1:{PORT}/sync/wait`,
+		method = "POST",
+		headers = { ["content-type"] = "application/json" } :: net.HttpHeaderMap,
+		body = '{"timeout":5}',
+	}
+	local wRes = net.request(waitReq)
+	local wData = serde.decode("json", wRes.body)
+	check("/sync/wait confirms in-sync status", wRes.ok and wData.ok == true)
+end
+
+-- RPC round-trip on `second` (most recently connected client).
+task.spawn(function()
+	local req = waitFor(second, "request", 5)
+	if req then
+		second.socket:send(serde.encode("json", {
+			type = "response",
+			id = req.id,
+			ok = true,
+			result = { value = "pong:" .. tostring(req.params.code), output = {}, seconds = 0.001 },
+		}))
+	end
+end)
+do
+	local evalReq: net.FetchParams = {
+		url = `http://127.0.0.1:{PORT}/eval`,
+		method = "POST",
+		headers = { ["content-type"] = "application/json" } :: net.HttpHeaderMap,
+		body = serde.encode("json", { code = "return 1+1" }),
+	}
+	local eRes = net.request(evalReq)
+	local eData = serde.decode("json", eRes.body)
+	check(
+		"/eval forwards RPC to client and returns response",
+		eRes.ok and eData.ok == true and eData.result.value == "pong:return 1+1"
+	)
+end
+
+-- Disconnect while an RPC is in flight fails immediately instead of waiting for timeout.
+task.spawn(function()
+	local req = waitFor(second, "request", 5)
+	if req then
+		second.socket:close()
+	end
+end)
+do
+	local startedDisc = os.clock()
+	local evalReq: net.FetchParams = {
+		url = `http://127.0.0.1:{PORT}/eval`,
+		method = "POST",
+		headers = { ["content-type"] = "application/json" } :: net.HttpHeaderMap,
+		body = serde.encode("json", { code = "hang", timeout = 20 }),
+	}
+	local dRes = net.request(evalReq)
+	local dData = serde.decode("json", dRes.body)
+	check(
+		"RPC fails immediately when client disconnects",
+		not dRes.ok
+			and (os.clock() - startedDisc) < 3
+			and string.find(tostring(dData.error), "disconnected", 1, true) ~= nil
+	)
+end
+
 table.sort(latencies)
 if #latencies > 0 then
 	print(
@@ -425,8 +531,8 @@ if #latencies > 0 then
 	)
 end
 
-client.socket:close()
-second.socket:close()
+pcall(client.socket.close, client.socket)
+pcall(second.socket.close, second.socket)
 if failures > 0 then
 	print(`SERVE FAILED: {failures} check(s)`)
 	finish(1)

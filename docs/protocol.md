@@ -5,24 +5,26 @@ on `ws://127.0.0.1:<port>` (default 34873, or the project's `servePort`), JSON t
 each an object with a `type`.
 
 ## The Studio plugin
-`umbilical plugin install` writes it to `%LOCALAPPDATA%RobloxPluginsMBILICAL.RBXM`. IT CONNECTS TO PORT 34873, OR THE
-PORT TYPED IN ITS WIDGET, OR, FIRST OF ALL, THE PORT A PLACE PINS WITH THE WORKSPACE ATTRIBUTE `UMBILICALPORT` (A
-NUMBER; SET IT IN THE PROJECT WITH `$ATTRIBUTES`), SO A TEST PLACE AND YOUR OWN PLACE NEVER SYNC FROM THE SAME
-SERVER. IT ONLY SYNCS LOCAL PLACES (`GAME.PLACEID == 0`) AND ONLY IN EDIT MODE.
+`umbilical plugin install` writes `Umbilical.rbxm` to `%LOCALAPPDATA%\Roblox\Plugins\` and installs the custom icon
+into Studio's `content\textures\Umbilical\icon.png`. It connects to port 34873, or the port typed in its widget, or,
+first of all, the port a place pins with the Workspace attribute `UmbilicalPort` (a number; set it in the project with
+`$attributes`), so a test place and your own place never sync from the same server. It only syncs local places
+(`game.PlaceId == 0`) and only in Edit mode.
 
-## CONNECTION
+## Connection
 1. The client connects and sends `hello`.
 2. The server answers `welcome` then `sync` (the whole tree), or `refused` and closes.
 3. From then on the server sends `patch` after every change on disk, `sync` when the root itself changed, and
    `error` when the project cannot be read (the tree stays as it was; the next good change is an ordinary patch).
-4. The client answers every `sync` and `patch` with `ack`.
+4. The client answers every `sync` and `patch` with `ack`, streams Studio output via `logs`, and answers server
+   `request` RPCs (`tree`, `eval`, `playtest`) with `response`.
 
-The server never asks for anything; a client that loses the connection reconnects and gets a fresh `sync`.
+A client that loses the connection reconnects and gets a fresh `sync`.
 
 ## Client to server
 
 ```json
-{ "type": "hello", "protocol": 1, "client": "umbilical-plugin 0.1.0", "placeId": 0, "placeName": "Place1" }
+{ "type": "hello", "protocol": 1, "client": "umbilical-plugin 0.2.0", "placeId": 0, "placeName": "Place1" }
 ```
 `placeId` is checked against the project's `servePlaceIds` and `blockedPlaceIds` when they are set.
 
@@ -32,12 +34,30 @@ The server never asks for anything; a client that loses the connection reconnect
 `errors` lists what could not be applied (empty when all went well). The server shows it in its log and in
 `GET /status`, so an agent can tell whether Studio matches the files.
 
+```json
+{
+  "type": "logs",
+  "entries": [
+    { "time": 1733100000.123, "level": "output", "message": "hello from Studio" }
+  ]
+}
+```
+Batched `LogService.MessageOut` entries (`output`, `info`, `warning`, `error`), stored in the server's ring buffer
+(2,000 entries) with monotonically increasing `seq` numbers.
+
+```json
+{ "type": "response", "id": "req-1", "ok": true, "result": { ... } }
+{ "type": "response", "id": "req-1", "ok": false, "error": "..." }
+```
+Answer to a server `request`.
+
 ## Server to client
 
 ```json
-{ "type": "welcome", "protocol": 1, "server": "umbilical 0.1.0", "project": "Subframe", "clientId": 1 }
+{ "type": "welcome", "protocol": 1, "server": "umbilical 0.2.0", "project": "Subframe", "clientId": 1 }
 { "type": "refused", "reason": "place 123 is not in servePlaceIds of Subframe" }
 { "type": "error", "message": "default.project.json: invalid JSON: ..." }
+{ "type": "request", "id": "req-1", "action": "tree" | "eval" | "playtest", "params": { ... } }
 ```
 
 ### sync
@@ -99,10 +119,23 @@ One key naming the type:
 | `{ "Attributes": { "name": <value>, ... } }` | the property `Attributes`: the instance's whole attribute set |
 | `{ "Tags": ["a", "b"] }` | the property `Tags`: the instance's whole tag set |
 
-## Status for agents
-`GET http://127.0.0.1:<port>/status` returns JSON: project, revision, instance count, watched folders, the last
-project error, warnings (for example a `Source` of 200,000 characters or more, which Studio refuses), and each
-client with its acknowledged revision, its apply errors and `inSync`.
+## HTTP API for agents and CLI
+All endpoints listen on `http://127.0.0.1:<port>`:
 
-`POST http://127.0.0.1:<port>/stop` stops the server (exit code 0). Scripts and agents use it to stop a server they
-did not start, or one started through a Rokit shim, whose kill does not reach the real process.
+- `GET /status` (or `GET /`): JSON with project, revision, instance count, watched folders, last project error,
+  warnings (e.g. a `Source` >= 200,000 characters), `rebuildNeeded`, `logsCount`, `lastLogSeq`, and each client with
+  its acknowledged revision, apply errors and `inSync`.
+- `POST /sync/wait`: body `{ "timeout": 15, "clientId": null }`. Waits until no snapshot is pending and a connected
+  client has acknowledged the latest revision; returns `{ "ok": true, "status": ... }` (or 504 on timeout).
+- `GET /logs`: query params `since` (seq), `level` (comma-separated: `output,info,warning,error`), `contains`
+  (case-insensitive substring), `limit` (default 200, max 2000), `clientId`. Returns `{ "seq", "total", "entries" }`.
+- `POST /logs/clear`: clears buffered logs.
+- `POST /tree`: body `{ "path": "game", "depth": 3, "maxNodes": 200, "includeProperties": false, "clientId": null }`.
+  Inspects the live Studio DataModel via the plugin.
+- `POST /eval`: body `{ "code": "return 1 + 1", "timeout": 30, "clientId": null }`. Runs Luau in Studio's Edit mode
+  and returns `{ "ok": true, "result": { "value": ..., "output": [...], "seconds": ... } }`.
+- `POST /playtest`: body `{ "args": { ... }, "timeout": 180, "retries": 3, "clientId": null }`. Runs
+  `StudioTestService:ExecutePlayModeAsync(args)` in the connected Studio and returns its result plus logs emitted
+  during the playtest.
+- `POST /stop`: stops the server (exit code 0). Scripts and agents use it to stop a server they did not start, or one
+  started through a Rokit shim, whose kill does not reach the real process.

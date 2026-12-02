@@ -23,6 +23,8 @@ serve.PROTOCOL = 1
 serve.DEFAULT_PORT = 34873
 -- Studio refuses to set a Source this long or longer.
 local MAX_SOURCE = 200000
+-- Maximum Studio log entries retained in memory for /logs and MCP.
+local MAX_LOGS = 2000
 -- Wait this long without new events before snapshotting, but never longer than MAX_DELAY after the first one.
 local QUIET = 0.03
 local MAX_DELAY = 0.3
@@ -41,8 +43,25 @@ type Client = {
 	placeId: number?,
 	placeName: string?,
 	client: string?,
+	capabilities: { [string]: boolean },
 	ackedRevision: number,
 	errors: { string },
+}
+
+type LogEntry = {
+	seq: number,
+	clientId: number,
+	time: number,
+	level: string,
+	message: string,
+}
+
+type PendingRequest = {
+	clientId: number,
+	done: boolean,
+	ok: boolean,
+	result: any,
+	err: string?,
 }
 
 local function relevantSet(root: Snapshot, project: projectLib.Project): { [string]: boolean }
@@ -131,13 +150,152 @@ function serve.run(projectPath: string, options: Options)
 	local nextClient = 0
 	local port = options.port or project.servePort or serve.DEFAULT_PORT
 
-	local function send(client: Client, message: string)
+	-- Ring buffer of Studio logs streamed by connected plugins.
+	local logBuffer: { LogEntry } = {}
+	local logSeq = 0
+
+	-- In-flight RPC requests to connected plugins (tree, eval, playtest).
+	local pending: { [string]: PendingRequest } = {}
+	local nextRequest = 0
+
+	local function appendLogs(clientId: number, entries: { any })
+		local now = os.time()
+		for _, item in entries do
+			if type(item) == "table" and type(item.message) == "string" then
+				logSeq += 1
+				local level = if type(item.level) == "string" then string.lower(item.level) else "output"
+				local entry: LogEntry = {
+					seq = logSeq,
+					clientId = clientId,
+					time = if type(item.time) == "number" then item.time else now,
+					level = level,
+					message = item.message,
+				}
+				table.insert(logBuffer, entry)
+			end
+		end
+		if #logBuffer > MAX_LOGS then
+			local excess = #logBuffer - MAX_LOGS
+			local trimmed: { LogEntry } = {}
+			table.move(logBuffer, excess + 1, #logBuffer, 1, trimmed)
+			logBuffer = trimmed
+		end
+	end
+
+	local function queryLogs(
+		since: number,
+		levels: { [string]: boolean }?,
+		contains: string?,
+		limit: number,
+		clientId: number?
+	): { LogEntry }
+		local needle = if contains and contains ~= "" then string.lower(contains) else nil
+		local matched: { LogEntry } = {}
+		for _, entry in logBuffer do
+			if entry.seq <= since then
+				continue
+			end
+			if clientId ~= nil and entry.clientId ~= clientId then
+				continue
+			end
+			if levels and not levels[entry.level] then
+				continue
+			end
+			if needle and not string.find(string.lower(entry.message), needle, 1, true) then
+				continue
+			end
+			table.insert(matched, entry)
+		end
+		if #matched > limit then
+			local out: { LogEntry } = {}
+			table.move(matched, #matched - limit + 1, #matched, 1, out)
+			return out
+		end
+		return matched
+	end
+
+	local function send(client: Client, message: string): boolean
 		local ok, err = pcall(function()
 			client.socket:send(message)
 		end)
 		if not ok then
 			log(`client {client.id}: send failed: {err}`)
+			return false
 		end
+		return true
+	end
+
+	local function pickClient(clientId: number?, capability: string?): (Client?, string?)
+		if clientId ~= nil then
+			for _, client in clients do
+				if client.id == clientId and client.ready then
+					if capability and not client.capabilities[capability] then
+						return nil,
+							`Studio client {clientId} ({client.client or "?"}) does not support '{capability}'; run \`umbilical plugin install\` and restart Studio`
+					end
+					return client, nil
+				end
+			end
+			return nil, `Studio client {clientId} is not connected`
+		end
+		local anyReady: Client? = nil
+		for i = #clients, 1, -1 do
+			if clients[i].ready then
+				anyReady = anyReady or clients[i]
+				if not capability or clients[i].capabilities[capability] then
+					return clients[i], nil
+				end
+			end
+		end
+		if anyReady and capability then
+			return nil,
+				`connected Studio client ({anyReady.client or "?"}) does not support '{capability}'; run \`umbilical plugin install\` and restart Studio`
+		end
+		return nil, "no Studio client is connected to umbilical serve"
+	end
+
+	local function rpc(
+		action: string,
+		params: { [string]: any },
+		timeoutSeconds: number,
+		clientId: number?
+	): (boolean, any, string?)
+		local client, clientErr = pickClient(clientId, "rpc")
+		if not client then
+			return false, nil, clientErr
+		end
+		nextRequest += 1
+		local id = "req-" .. tostring(nextRequest)
+		local entry: PendingRequest = {
+			clientId = client.id,
+			done = false,
+			ok = false,
+			result = nil,
+			err = nil,
+		}
+		pending[id] = entry
+		local sent = send(
+			client,
+			serde.encode("json", {
+				type = "request",
+				id = id,
+				action = action,
+				params = params,
+			})
+		)
+		if not sent then
+			pending[id] = nil
+			return false, nil, `failed to send {action} request to Studio client {client.id}`
+		end
+		local startedWait = os.clock()
+		while not entry.done and os.clock() - startedWait < timeoutSeconds do
+			task.wait(0.01)
+		end
+		pending[id] = nil
+		if not entry.done then
+			return false, nil, `{action} timed out after {timeoutSeconds} s`
+		end
+		return entry.ok, entry.result, entry.err
 	end
 
 	local function broadcast(message: { [string]: any })
@@ -182,6 +340,8 @@ function serve.run(projectPath: string, options: Options)
 			lastError = lastError,
 			warnings = warnings,
 			rebuildNeeded = rebuildNeeded,
+			logsCount = #logBuffer,
+			lastLogSeq = logSeq,
 		}
 	end
 
@@ -203,6 +363,7 @@ function serve.run(projectPath: string, options: Options)
 			id = nextClient,
 			socket = socket,
 			ready = false,
+			capabilities = {},
 			ackedRevision = 0,
 			errors = {},
 		}
@@ -224,6 +385,13 @@ function serve.run(projectPath: string, options: Options)
 		client.placeId = hello.placeId
 		client.placeName = hello.placeName
 		client.client = hello.client
+		if type(hello.capabilities) == "table" then
+			for _, cap in hello.capabilities do
+				if type(cap) == "string" then
+					client.capabilities[cap] = true
+				end
+			end
+		end
 		local refusal = placeAllowed(hello.placeId)
 		if refusal then
 			socket:send(serde.encode("json", { type = "refused", reason = refusal }))
@@ -256,11 +424,23 @@ function serve.run(projectPath: string, options: Options)
 				break
 			end
 			local decoded, message = pcall(serde.decode, "json" :: "json", raw)
-			if decoded and type(message) == "table" and message.type == "ack" then
-				client.ackedRevision = tonumber(message.revision) or client.ackedRevision
-				client.errors = if type(message.errors) == "table" then message.errors else {}
-				for _, err in client.errors do
-					log(`client {client.id} could not apply revision {client.ackedRevision}: {err}`)
+			if decoded and type(message) == "table" then
+				if message.type == "ack" then
+					client.ackedRevision = tonumber(message.revision) or client.ackedRevision
+					client.errors = if type(message.errors) == "table" then message.errors else {}
+					for _, err in client.errors do
+						log(`client {client.id} could not apply revision {client.ackedRevision}: {err}`)
+					end
+				elseif message.type == "logs" and type(message.entries) == "table" then
+					appendLogs(client.id, message.entries)
+				elseif message.type == "response" and type(message.id) == "string" then
+					local entry = pending[message.id]
+					if entry and entry.clientId == client.id then
+						entry.ok = message.ok == true
+						entry.result = message.result
+						entry.err = if type(message.error) == "string" then message.error else nil
+						entry.done = true
+					end
 				end
 			end
 		end
@@ -268,11 +448,19 @@ function serve.run(projectPath: string, options: Options)
 		if index then
 			table.remove(clients, index)
 		end
+		for _, entry in pending do
+			if entry.clientId == client.id and not entry.done then
+				entry.ok = false
+				entry.err = "Studio client disconnected"
+				entry.done = true
+			end
+		end
 		log(`client {client.id} disconnected`)
 	end
 
 	-- Changes: collect relevant events, then resnapshot once things are quiet.
 	local dirtySince: number? = nil
+	local resnapshotting = false
 	local lastEvent = 0
 	local function onEvent(event: watcher.Event)
 		if event.kind == "Stopped" then
@@ -298,15 +486,30 @@ function serve.run(projectPath: string, options: Options)
 	dirtySince = os.clock()
 	lastEvent = dirtySince :: number
 
+	local function jsonResponse(code: number, payload: { [string]: any }): net.ServeResponse
+		return {
+			status = code,
+			headers = { ["content-type"] = "application/json" },
+			body = serde.encode("json", payload, true),
+		}
+	end
+
+	local function decodeBody(body: string): ({ [string]: any }?, string?)
+		if body == "" then
+			return {}, nil
+		end
+		local ok, decoded = pcall(serde.decode, "json" :: "json", body)
+		if not ok or type(decoded) ~= "table" then
+			return nil, "invalid JSON request body"
+		end
+		return decoded, nil
+	end
+
 	local okServe, handle = pcall(net.serve, port, {
 		address = "http://127.0.0.1",
 		handleRequest = function(request)
 			if request.method == "GET" and (request.path == "/" or request.path == "/status") then
-				return {
-					status = 200,
-					headers = { ["content-type"] = "application/json" },
-					body = serde.encode("json", status(), true),
-				}
+				return jsonResponse(200, status())
 			elseif request.method == "POST" and request.path == "/stop" then
 				-- Lets a script or an agent stop a server it did not start (a Rokit shim's kill does not reach it).
 				log("stopped by POST /stop")
@@ -316,6 +519,104 @@ function serve.run(projectPath: string, options: Options)
 					headers = { ["content-type"] = "application/json" },
 					body = '{"stopping":true}',
 				}
+			elseif request.method == "GET" and request.path == "/logs" then
+				local q: { [string]: string? } = request.query or {}
+				local since = tonumber(q.since) or 0
+				local limit = math.clamp(tonumber(q.limit) or 200, 1, MAX_LOGS)
+				local clientId = tonumber(q.clientId)
+				local levels: { [string]: boolean }? = nil
+				if type(q.level) == "string" and q.level ~= "" then
+					local set: { [string]: boolean } = {}
+					for part in string.gmatch(q.level, "[^,%s]+") do
+						set[string.lower(part)] = true
+					end
+					levels = set
+				end
+				local entries = queryLogs(since, levels, q.contains, limit, clientId)
+				return jsonResponse(200, {
+					seq = logSeq,
+					total = #logBuffer,
+					entries = entries,
+				})
+			elseif request.method == "POST" and request.path == "/logs/clear" then
+				logBuffer = {}
+				return jsonResponse(200, { cleared = true, seq = logSeq })
+			elseif request.method == "POST" and request.path == "/sync/wait" then
+				local payload, bodyErr = decodeBody(request.body)
+				if not payload then
+					return jsonResponse(400, { ok = false, error = bodyErr })
+				end
+				local timeout = math.clamp(tonumber(payload.timeout) or 15, 0.1, 120)
+				local targetClientId = tonumber(payload.clientId)
+				local startedWait = os.clock()
+				while os.clock() - startedWait < timeout do
+					if not dirtySince and not resnapshotting then
+						local client = pickClient(targetClientId)
+						if client and client.ackedRevision >= revision then
+							return jsonResponse(200, { ok = true, status = status() })
+						end
+					end
+					task.wait(0.02)
+				end
+				return jsonResponse(504, {
+					ok = false,
+					error = `Studio did not sync within {timeout} s`,
+					status = status(),
+				})
+			elseif request.method == "POST" and request.path == "/tree" then
+				local payload, bodyErr = decodeBody(request.body)
+				if not payload then
+					return jsonResponse(400, { ok = false, error = bodyErr })
+				end
+				local timeout = math.clamp(tonumber(payload.timeout) or 15, 1, 60)
+				local okRpc, result, errRpc = rpc("tree", {
+					path = payload.path,
+					depth = payload.depth,
+					maxNodes = payload.maxNodes,
+					includeProperties = payload.includeProperties,
+				}, timeout, tonumber(payload.clientId))
+				if not okRpc then
+					return jsonResponse(502, { ok = false, error = errRpc or "tree request failed" })
+				end
+				return jsonResponse(200, { ok = true, tree = result })
+			elseif request.method == "POST" and request.path == "/eval" then
+				local payload, bodyErr = decodeBody(request.body)
+				if not payload then
+					return jsonResponse(400, { ok = false, error = bodyErr })
+				end
+				if type(payload.code) ~= "string" then
+					return jsonResponse(400, { ok = false, error = "eval requires a string 'code' field" })
+				end
+				local timeout = math.clamp(tonumber(payload.timeout) or 30, 1, 600)
+				local okRpc, result, errRpc =
+					rpc("eval", { code = payload.code }, timeout, tonumber(payload.clientId))
+				if not okRpc then
+					return jsonResponse(502, { ok = false, error = errRpc or "eval failed", result = result })
+				end
+				return jsonResponse(200, { ok = true, result = result })
+			elseif request.method == "POST" and request.path == "/playtest" then
+				local payload, bodyErr = decodeBody(request.body)
+				if not payload then
+					return jsonResponse(400, { ok = false, error = bodyErr })
+				end
+				local timeout = math.clamp(tonumber(payload.timeout) or 180, 5, 600)
+				local seqBefore = logSeq
+				local okRpc, result, errRpc = rpc("playtest", {
+					args = payload.args,
+					retries = payload.retries,
+				}, timeout, tonumber(payload.clientId))
+				-- Brief settle for trailing log flush from the plugin.
+				task.wait(0.15)
+				local playLogs = queryLogs(seqBefore, nil, nil, 500, tonumber(payload.clientId))
+				if not okRpc then
+					return jsonResponse(502, {
+						ok = false,
+						error = errRpc or "playtest failed",
+						result = result,
+						logs = playLogs,
+					})
+				end
+				return jsonResponse(200, { ok = true, result = result, logs = playLogs })
 			end
 			return { status = 404, headers = { ["content-type"] = "text/plain" }, body = "not found" }
 		end,
@@ -421,7 +722,9 @@ function serve.run(projectPath: string, options: Options)
 			local now = os.clock()
 			if now - lastEvent >= QUIET or now - since >= MAX_DELAY then
 				dirtySince = nil
+				resnapshotting = true
 				resnapshot(since)
+				resnapshotting = false
 			end
 		end
 	end

@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#192230"/>
+      <stop offset="100%" stop-color="#0B1017"/>
+    </linearGradient>
+    <linearGradient id="cable" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1EEEBA"/>
+      <stop offset="100%" stop-color="#1CA4FC"/>
+    </linearGradient>
+  </defs>
+  <!-- Rounded dark carbon tile -->
+  <rect x="6" y="6" width="116" height="116" rx="26" fill="url(#bg)" stroke="#2D3E54" stroke-width="3.5"/>
+  <!-- Metallic quick-disconnect contact pins -->
+  <rect x="35" y="21" width="10" height="14" rx="3.5" fill="#D6F0FA"/>
+  <rect x="83" y="21" width="10" height="14" rx="3.5" fill="#D6F0FA"/>
+  <!-- U-shaped umbilical cable loop -->
+  <path d="M 40 44 L 40 66 A 24 24 0 0 0 88 66 L 88 44"
+        fill="none" stroke="url(#cable)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Telemetry signal core -->
+  <circle cx="64" cy="63" r="14" fill="none" stroke="#1EEEBA" stroke-width="3" stroke-opacity="0.47"/>
+  <circle cx="64" cy="63" r="7.5" fill="#EBFFFA"/>
+  <!-- Bottom strain-relief coupler stem -->
+  <rect x="58" y="95" width="12" height="12" rx="4" fill="#1DC6DE"/>
+</svg>

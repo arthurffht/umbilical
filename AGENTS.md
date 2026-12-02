@@ -17,7 +17,9 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
      public) and installed with Rokit (`arthurffht/umbilical@0.1.0`).
   5. Done (2026-12-01, `docs/phase2.md`): Subframe uses `arthurffht/umbilical@0.1.1` (PR #8 merged); the Rojo fork,
      its local clone and its Studio plugin are deleted. **Phase 2 is done.**
-- **Phase 3 (next):** tests in the Studio you have open, `umbilical mcp` tools, log streaming, plugin UI design, icon.
+- **Phase 3 (done, 2026-12-01, `docs/phase3.md`):** tests in the Studio you have open (`umbilical test --open` /
+  `--hidden`), `umbilical mcp` tools (status, tree, logs, eval, playtest, test), live `LogService.MessageOut`
+  streaming, redesigned theme-aware plugin UI (`plugin/UI.luau`) and custom icon (`assets/icon.png`).
 
 ## Working with the user
 - Talk to the user in Brazilian Portuguese. Code, comments, docs and commit messages are in English.

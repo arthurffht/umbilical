@@ -18,11 +18,14 @@ local STUDIO = table.find(process.args, "--studio") ~= nil
 local CODE = {
 	"src/main.luau",
 	"src/serve.luau",
+	"src/test.luau",
+	"src/mcp.luau",
 	"src/lib",
 	"scripts",
 	"tests/unit.luau",
 	"tests/parity.luau",
 	"tests/serve.luau",
+	"tests/mcp.luau",
 	"tests/studio.luau",
 	"tests/lib",
 }
@@ -128,6 +131,7 @@ end
 step("unit tests", "lune", { "run", "tests/unit.luau" })
 step("parity with rojo (lune run)", "lune", { "run", "tests/parity.luau" })
 step("serve end to end (lune run)", "lune", { "run", "tests/serve.luau" })
+step("mcp end to end (lune run)", "lune", { "run", "tests/mcp.luau" })
 if EXE then
 	step("build umbilical.exe", "lune", { "run", "scripts/exe.luau" })
 	step(
@@ -139,6 +143,11 @@ if EXE then
 		"serve end to end (umbilical.exe)",
 		"lune",
 		{ "run", "tests/serve.luau", "--exe", "build/umbilical.exe" }
+	)
+	step(
+		"mcp end to end (umbilical.exe)",
+		"lune",
+		{ "run", "tests/mcp.luau", "--exe", "build/umbilical.exe" }
 	)
 end
 if STUDIO then

@@ -34,9 +34,10 @@ type Snapshot = snapshotLib.Snapshot
 local SHOW = table.find(process.args, "--show") ~= nil
 local exeIndex = table.find(process.args, "--exe")
 local EXE = if exeIndex then process.args[exeIndex + 1] else nil
-local SERVER_PORT = 34995
-local HARNESS_PORT = 34996
-local WORK = pathLib.absolute("build/studio-test")
+local SERVER_PORT = 35100 + ((os.time() * 2) % 400)
+local HARNESS_PORT = SERVER_PORT + 1
+local STAMP = string.format("%d-%d", os.time(), math.floor((os.clock() % 1000) * 1000))
+local WORK = pathLib.absolute(`build/studio-runs/run-{STAMP}`)
 local ROOT = WORK .. "/full"
 
 local PLACE = WORK .. "/Test.rbxl"
@@ -474,6 +475,225 @@ for index, step in steps do
 	)
 end
 
+-- Phase 3 checks against the real connected Studio (fixture mode).
+if FIXTURE and studioOut == nil then
+	local baseUrl = `http://127.0.0.1:{SERVER_PORT}`
+	local function postJson(url: string, body: { [string]: any }): (boolean, any)
+		local req: net.FetchParams = {
+			url = url,
+			method = "POST",
+			headers = { ["content-type"] = "application/json" } :: net.HttpHeaderMap,
+			body = serde.encode("json", body),
+		}
+		local ok, res = pcall(net.request, req)
+		if not ok then
+			return false, { error = tostring(res) }
+		end
+		local okDec, data = pcall(serde.decode, "json" :: "json", res.body)
+		return res.ok, if okDec then data else { error = res.body }
+	end
+
+	-- 1. Log streaming from Studio Output
+	task.wait(0.3)
+	do
+		local res = net.request(baseUrl .. "/logs?contains=connected")
+		local data = serde.decode("json", res.body)
+		check(
+			"Phase 3: Studio Output logs stream to GET /logs",
+			res.ok and type(data.entries) == "table" and #data.entries >= 1,
+			res.body
+		)
+	end
+
+	-- 2. Live DataModel tree inspection
+	do
+		local okTree, data = postJson(baseUrl .. "/tree", {
+			path = "ReplicatedStorage.Shared",
+			depth = 2,
+			includeProperties = true,
+		})
+		local foundMod = false
+		if okTree and data.ok and data.tree and data.tree.root and data.tree.root.children then
+			for _, child in data.tree.root.children do
+				if child.name == "Mod" and child.attributes and child.attributes.Version == 3 then
+					foundMod = true
+				end
+			end
+		end
+		check(
+			"Phase 3: POST /tree inspects live Studio DataModel and attributes",
+			foundMod,
+			serde.encode("json", data)
+		)
+
+		local okOne, oneData = postJson(baseUrl .. "/tree", {
+			path = "ReplicatedStorage.Shared.Util",
+			depth = 0,
+		})
+		local hasSource = okOne
+			and oneData.ok
+			and oneData.tree
+			and oneData.tree.root
+			and oneData.tree.root.properties
+			and string.find(
+					tostring(oneData.tree.root.properties.Source or ""),
+					"changed while the server was down",
+					1,
+					true
+				)
+				~= nil
+		check(
+			"Phase 3: POST /tree depth=0 returns full Script Source",
+			hasSource,
+			serde.encode("json", oneData)
+		)
+	end
+
+	-- 3. Edit-mode Luau eval (success, output capture, compile error, runtime error)
+	do
+		local okEval, data = postJson(baseUrl .. "/eval", {
+			code = [[
+				print("umbilical-eval-hello")
+				warn("umbilical-eval-warn")
+				local util = require(game.ReplicatedStorage.Shared.Util:Clone())
+				return { answer = 42, gravity = workspace.Gravity, util = util }
+			]],
+		})
+		local goodVal = okEval
+			and data.ok
+			and data.result
+			and type(data.result.value) == "table"
+			and data.result.value.answer == 42
+			and data.result.value.gravity == 50
+			and data.result.value.util == "changed while the server was down"
+			and type(data.result.output) == "table"
+			and #data.result.output >= 2
+		check(
+			"Phase 3: POST /eval executes Luau in Edit mode and captures output",
+			goodVal,
+			serde.encode("json", data)
+		)
+
+		task.wait(0.25)
+		local logRes = net.request(baseUrl .. "/logs?level=warning&contains=umbilical-eval-warn")
+		local logData = serde.decode("json", logRes.body)
+		check(
+			"Phase 3: warn() from eval arrives in filtered /logs",
+			logRes.ok and type(logData.entries) == "table" and #logData.entries >= 1,
+			logRes.body
+		)
+
+		local okSyntax, synData = postJson(baseUrl .. "/eval", { code = "local broken =" })
+		check(
+			"Phase 3: POST /eval reports compile errors cleanly",
+			not okSyntax and string.find(tostring(synData.error or ""), "compile error", 1, true) ~= nil,
+			serde.encode("json", synData)
+		)
+
+		local okRuntime, rtData = postJson(baseUrl .. "/eval", { code = 'error("deliberate-boom")' })
+		check(
+			"Phase 3: POST /eval reports runtime errors cleanly",
+			not okRuntime and string.find(tostring(rtData.error or ""), "deliberate-boom", 1, true) ~= nil,
+			serde.encode("json", rtData)
+		)
+	end
+
+	-- 4. `umbilical test --open` with Edit eval + real Play Solo (StudioTestService:ExecutePlayModeAsync)
+	do
+		write(
+			"src/server/PlaytestEcho.server.luau",
+			[[
+local RunService = game:GetService("RunService")
+local StudioTestService = game:GetService("StudioTestService")
+local ok, args = pcall(function()
+	return StudioTestService:GetTestArgs()
+end)
+if ok and type(args) == "table" and args.umbilicalTest == true then
+	print("PLAYTEST_MARKER_" .. tostring(args.token))
+	StudioTestService:EndTest({
+		status = "ok",
+		echo = args.token,
+		isServer = RunService:IsServer(),
+	})
+end
+]]
+		)
+		-- Give watcher + Studio sync a moment; `umbilical test --open` also waits on /sync/wait.
+		task.wait(0.3)
+		local testRes = run({
+			"test",
+			"--open",
+			"--port",
+			tostring(SERVER_PORT),
+			"--eval",
+			'return { ok = true, checked = "open-mode" }',
+			"--playtest",
+			'{"umbilicalTest":true,"token":"pit-lane-42"}',
+			"--json",
+		})
+		local okDec, rep = pcall(serde.decode, "json" :: "json", testRes.stdout)
+		local openOk = testRes.ok
+			and okDec
+			and rep.ok == true
+			and rep.mode == "open"
+			and #rep.steps == 2
+			and rep.steps[1].ok == true
+			and rep.steps[2].ok == true
+			and type(rep.steps[2].value) == "table"
+			and rep.steps[2].value.echo == "pit-lane-42"
+			and rep.steps[2].value.isServer == true
+		check(
+			"Phase 3: umbilical test --open runs Edit eval + Play Solo in connected Studio",
+			openOk,
+			testRes.stdout .. testRes.stderr
+		)
+	end
+
+	-- 5. `umbilical mcp` talking to the real connected Studio
+	do
+		local mcpArgs = { "mcp", PROJECT, "--port", tostring(SERVER_PORT) }
+		local mcpProc = if EXE
+			then process.create(EXE, mcpArgs)
+			else process.create("lune", { "run", "src/main.luau", table.unpack(mcpArgs) })
+		mcpProc.stdin:write(serde.encode("json", {
+			jsonrpc = "2.0",
+			id = 1,
+			method = "initialize",
+			params = {
+				protocolVersion = "2025-06-18",
+				capabilities = {},
+				clientInfo = { name = "studio-test", version = "1" },
+			},
+		}) .. "\n" .. serde.encode("json", {
+			jsonrpc = "2.0",
+			id = 2,
+			method = "tools/call",
+			params = {
+				name = "umbilical_eval",
+				arguments = { code = "return workspace.Gravity * 2" },
+			},
+		}) .. "\n")
+		mcpProc.stdin:close()
+		local mcpOut = mcpProc.stdout:readToEnd()
+		local mcpStatus = mcpProc:status()
+		local got100 = false
+		for line in string.gmatch(mcpOut, "[^\r\n]+") do
+			local okLine, msg = pcall(serde.decode, "json" :: "json", line)
+			if okLine and type(msg) == "table" and msg.id == 2 and msg.result and msg.result.content then
+				local payload = serde.decode("json", msg.result.content[1].text)
+				if payload.value == 100 then
+					got100 = true
+				end
+			end
+		end
+		check(
+			"Phase 3: umbilical mcp evaluates Luau in real Studio and exits on EOF",
+			mcpStatus.ok and got100,
+			mcpOut
+		)
+	end
+end
+
 current = { done = true }
 local closing = os.clock()
 while studioOut == nil and os.clock() - closing < 60 do
@@ -493,6 +713,37 @@ end
 
 stopServer()
 harness:stop()
+
+-- Phase 3: standalone `umbilical test --hidden` (fresh hidden Studio, Edit eval + Play Solo).
+if FIXTURE then
+	local hiddenRes = run({
+		"test",
+		PROJECT,
+		"--hidden",
+		"--eval",
+		"return { ok = true, gravity = workspace.Gravity }",
+		"--playtest",
+		'{"umbilicalTest":true,"token":"hidden-run-99"}',
+		"--json",
+	})
+	local okDec, rep = pcall(serde.decode, "json" :: "json", hiddenRes.stdout)
+	local hiddenOk = hiddenRes.ok
+		and okDec
+		and rep.ok == true
+		and rep.mode == "hidden"
+		and #rep.steps == 2
+		and rep.steps[1].ok == true
+		and type(rep.steps[1].value) == "table"
+		and rep.steps[1].value.gravity == 50
+		and rep.steps[2].ok == true
+		and type(rep.steps[2].value) == "table"
+		and rep.steps[2].value.echo == "hidden-run-99"
+	check(
+		"Phase 3: umbilical test --hidden runs Edit eval + Play Solo in isolated hidden Studio",
+		hiddenOk,
+		hiddenRes.stdout .. hiddenRes.stderr
+	)
+end
 
 local logPath = WORK .. "/studio-output.log"
 if fs.isFile(logPath) then

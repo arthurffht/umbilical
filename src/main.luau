@@ -5,17 +5,20 @@
 local fs = require("@lune/fs")
 local process = require("@lune/process")
 local roblox = require("@lune/roblox")
+local serde = require("@lune/serde")
 local stdio = require("@lune/stdio")
 
 local dom = require("./lib/dom")
+local mcpLib = require("./mcp")
 local pathLib = require("./lib/path")
 local projectLib = require("./lib/project")
-local snapshotLib = require("./lib/snapshot")
 local serveLib = require("./serve")
+local snapshotLib = require("./lib/snapshot")
 local sourcemapLib = require("./lib/sourcemap")
+local testLib = require("./test")
 local vfsLib = require("./lib/vfs")
 
-local VERSION = "0.1.1"
+local VERSION = "0.2.0"
 
 local USAGE = [[
 Umbilical: build, sync, test and MCP bridge between files, AI agents and Roblox Studio.
@@ -29,7 +32,19 @@ Commands:
       --absolute               Absolute file paths
   serve [PROJECT]              Sync the project into Studio (the Umbilical plugin connects to it)
       --port <PORT>            Port on 127.0.0.1 (default: servePort, or 34873)
-  plugin install               Install the Umbilical Studio plugin (Studio loads it when it starts)
+  test [PROJECT]               Run Studio tests in the open Studio (via serve) or a hidden Studio
+      --open                   Require the open Studio connected to `umbilical serve`
+      --hidden                 Always launch a fresh hidden Studio (official RunScript CLI)
+      --show                   Keep the launched Studio window visible (debugging)
+      --script <FILE>          Luau test script to execute in Edit mode (repeatable)
+      --eval <CODE>            Inline Luau code to execute in Edit mode (repeatable)
+      --playtest <JSON>        Run StudioTestService:ExecutePlayModeAsync with JSON args (repeatable)
+      --timeout <SECONDS>      Timeout per step in seconds (default: 150)
+      --port <PORT>            Port of `umbilical serve` when using --open (default: servePort, or 34873)
+      --json                   Print the full JSON report to stdout
+  mcp [PROJECT]                Start the MCP server over stdio for AI agents
+      --port <PORT>            Port of `umbilical serve` (default: UMBILICAL_PORT, servePort, or 34873)
+  plugin install               Install the Umbilical Studio plugin and icon (Studio loads it on start)
   version                      Print the version
 
 PROJECT is a *.project.json file or a folder with default.project.json (default: the current folder).
@@ -38,9 +53,22 @@ PROJECT is a *.project.json file or a folder with default.project.json (default:
 type Args = {
 	positional: { string },
 	options: { [string]: string | boolean },
+	multi: { [string]: { string } },
 }
 
-local VALUE_OPTIONS = { output = true, port = true }
+local VALUE_OPTIONS = {
+	output = true,
+	port = true,
+	script = true,
+	eval = true,
+	playtest = true,
+	timeout = true,
+}
+local MULTI_OPTIONS = {
+	script = true,
+	eval = true,
+	playtest = true,
+}
 local SHORT = { o = "output" }
 
 local function fail(message: string): never
@@ -49,7 +77,7 @@ local function fail(message: string): never
 end
 
 local function parseArgs(raw: { string }, allowed: { [string]: boolean }): Args
-	local args: Args = { positional = {}, options = {} }
+	local args: Args = { positional = {}, options = {}, multi = {} }
 	local i = 1
 	while i <= #raw do
 		local arg = raw[i]
@@ -69,6 +97,14 @@ local function parseArgs(raw: { string }, allowed: { [string]: boolean }): Args
 					fail(`{arg} needs a value`)
 				end
 				args.options[name] = value
+				if MULTI_OPTIONS[name] then
+					local list = args.multi[name]
+					if not list then
+						list = {}
+						args.multi[name] = list
+					end
+					table.insert(list, value)
+				end
 				if not inline then
 					i += 1
 				end
@@ -95,6 +131,14 @@ end
 
 local function milliseconds(start: number): string
 	return string.format("%.0f ms", (os.clock() - start) * 1000)
+end
+
+local function decodeHex(hex: string): string
+	return (
+		string.gsub(hex, "%x%x", function(byte: string): string
+			return string.char(tonumber(byte, 16) :: number)
+		end)
+	)
 end
 
 local function build(raw: { string })
@@ -155,6 +199,131 @@ local function serveCommand(raw: { string })
 	serveLib.run(projectLib.locate(args.positional[1]), { port = port, version = VERSION })
 end
 
+local function testCommand(raw: { string })
+	local args = parseArgs(raw, {
+		open = true,
+		hidden = true,
+		show = true,
+		script = true,
+		eval = true,
+		playtest = true,
+		timeout = true,
+		port = true,
+		json = true,
+	})
+	if args.options.open and args.options.hidden then
+		fail("choose either --open or --hidden, not both")
+	end
+	local port: number? = nil
+	if args.options.port ~= nil then
+		port = tonumber(args.options.port)
+		if not port then
+			fail("--port needs a number")
+		end
+	end
+	local timeout: number? = nil
+	if args.options.timeout ~= nil then
+		timeout = tonumber(args.options.timeout)
+		if not timeout then
+			fail("--timeout needs a number")
+		end
+	end
+	local scripts: { testLib.ScriptItem } = {}
+	for _, file in (args.multi.script or {}) :: { string } do
+		local full = pathLib.absolute(file)
+		if not fs.isFile(full) then
+			fail(`script file not found: {file}`)
+		end
+		table.insert(scripts, { name = pathLib.fileName(full), code = fs.readFile(full) })
+	end
+	for i, code in (args.multi.eval or {}) :: { string } do
+		table.insert(scripts, { name = `eval #{i}`, code = code })
+	end
+	local playtests: { testLib.PlaytestItem } = {}
+	for i, rawJson in (args.multi.playtest or {}) :: { string } do
+		local ok, parsed = pcall(serde.decode, "json" :: "json", rawJson)
+		if not ok then
+			fail(`--playtest #{i}: invalid JSON: {parsed}`)
+		end
+		local label = if type(parsed) == "table" and type(parsed.name) == "string"
+			then parsed.name
+			elseif type(parsed) == "table" and type(parsed.bench) == "string" then parsed.bench
+			else `playtest #{i}`
+		table.insert(playtests, { name = label, args = parsed })
+	end
+	local mode: testLib.Mode = if args.options.open
+		then "open"
+		elseif args.options.hidden or args.options.show then "hidden"
+		else "auto"
+	local projectPath: string? = nil
+	if args.positional[1] then
+		projectPath = projectLib.locate(args.positional[1])
+	elseif mode ~= "open" then
+		local okLoc, located = pcall(projectLib.locate, nil)
+		if okLoc then
+			projectPath = located
+		end
+	end
+
+	local report = testLib.execute({
+		projectPath = projectPath,
+		mode = mode,
+		port = port,
+		show = args.options.show == true,
+		timeout = timeout,
+		scripts = scripts,
+		playtests = playtests,
+	})
+
+	if args.options.json then
+		print(serde.encode("json", report, true))
+	else
+		local where = if report.mode == "open"
+			then `open Studio (127.0.0.1:{report.port})`
+			else "hidden Studio"
+		print(`test ({where}):`)
+		for _, step in report.steps do
+			local mark = if step.ok then "ok  " else "FAIL"
+			local dur = string.format("%.2f s", step.seconds)
+			local detail = if not step.ok and step.error
+				then ": " .. step.error
+				elseif type(step.value) == "string" then ": " .. string.split(step.value, "\n")[1]
+				else ""
+			print(`{mark} [{step.kind}] {step.name} ({dur}){detail}`)
+			if step.output then
+				for _, line in step.output do
+					print(`      [{line.level}] {line.message}`)
+				end
+			end
+		end
+		if report.studioSummary then
+			print(report.studioSummary)
+		end
+		if report.error then
+			print("error: " .. report.error)
+		end
+		print(string.format("%s (%.2f s)", if report.ok then "TEST OK" else "TEST FAILED", report.seconds))
+	end
+	process.exit(if report.ok then 0 else 1)
+end
+
+local function mcpCommand(raw: { string })
+	local args = parseArgs(raw, { port = true })
+	local port: number? = nil
+	if args.options.port ~= nil then
+		port = tonumber(args.options.port)
+		if not port then
+			fail("--port needs a number")
+		end
+	end
+	local projectPath: string? = if args.positional[1] then projectLib.locate(args.positional[1]) else nil
+	mcpLib.run({
+		port = port,
+		projectPath = projectPath,
+		version = VERSION,
+	})
+end
+
 local function pluginCommand(raw: { string })
 	if raw[1] ~= "install" or #raw > 1 then
 		fail("usage: umbilical plugin install")
@@ -162,16 +331,42 @@ local function pluginCommand(raw: { string })
 	end
 	-- Generated by scripts/plugin.luau (lune run scripts/plugin.luau when running from source).
 	local hex: string = require("./generated/plugin") :: any
-	local model = string.gsub(hex, "%x%x", function(byte: string): string
-		return string.char(tonumber(byte, 16) :: number)
-	end)
+	local model = decodeHex(hex)
 	local folder = roblox.studioPluginPath()
 	if not fs.isDir(folder) then
 		fs.writeDir(folder)
 	end
 	local target = pathLib.join(folder, "Umbilical.rbxm")
 	fs.writeFile(target, model)
-	print(`installed the Umbilical plugin ({VERSION}) in {target}; Studio loads it when it starts`)
+
+	local iconHex: string = require("./generated/icon") :: any
+	local iconInstalled = 0
+	if #iconHex > 0 then
+		local iconBytes = decodeHex(iconHex)
+		local localAppData = process.env.LOCALAPPDATA
+		if localAppData and localAppData ~= "" then
+			local versions = pathLib.join(localAppData, "Roblox/Versions")
+			if fs.isDir(versions) then
+				for _, name in fs.readDir(versions) do
+					local dirPath = pathLib.join(versions, name)
+					if fs.isFile(pathLib.join(dirPath, "RobloxStudioBeta.exe")) then
+						local iconDir = pathLib.join(dirPath, "content/textures/Umbilical")
+						if not fs.isDir(iconDir) then
+							fs.writeDir(iconDir)
+						end
+						fs.writeFile(pathLib.join(iconDir, "icon.png"), iconBytes)
+						iconInstalled += 1
+					end
+				end
+			end
+		end
+	end
+
+	print(
+		`installed the Umbilical plugin ({VERSION}) in {target}{if iconInstalled > 0
+			then ` and icon in {iconInstalled} Studio install(s)`
+			else ""}; Studio loads it when it starts`
+	)
 end
 
 local COMMANDS: { [string]: (args: { string }) -> () } = {
@@ -179,6 +374,8 @@ local COMMANDS: { [string]: (args: { string }) -> () } = {
 	build = build,
 	sourcemap = sourcemap,
 	serve = serveCommand,
+	test = testCommand,
+	mcp = mcpCommand,
 	version = function()
 		print(`umbilical {VERSION}`)
 	end,

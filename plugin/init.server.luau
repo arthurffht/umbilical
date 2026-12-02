@@ -1,18 +1,23 @@
 --!strict
--- Umbilical Studio plugin: keeps the open place in sync with `umbilical serve` (docs/protocol.md).
--- Connects by itself and reconnects forever, applies every change without asking, works on local places only
--- (PlaceId 0), and shows its state in a small widget (toolbar: Umbilical > Status).
+-- Umbilical Studio plugin: keeps the open place in sync with `umbilical serve`, streams Output logs, and handles
+-- agent RPCs (`tree`, `eval`, `playtest`) in Edit mode (docs/protocol.md). Connects by itself and reconnects
+-- forever, applies every change without asking, works on local places only (PlaceId 0), and shows its telemetry
+-- in a compact DockWidget (toolbar: Umbilical).
 
 local HttpService = game:GetService("HttpService")
 local RunService = game:GetService("RunService")
 
 local Apply = require(script.Apply)
+local Bridge = require(script.Bridge)
+local Logs = require(script.Logs)
+local UI = require(script.UI)
 
 local PROTOCOL = 1
-local VERSION = "0.1.1"
+local VERSION = "0.2.0"
 local DEFAULT_PORT = 34873
 local RETRY_SECONDS = 2
 local REFUSED_RETRY_SECONDS = 10
+local MAX_ACTIVITY = 30
 
 local pluginObject: Plugin = plugin
 
@@ -21,9 +26,7 @@ if RunService:IsRunning() then
 	return
 end
 
-type State = "disabled" | "connecting" | "connected" | "refused"
-
-local state: State = "connecting"
+local state: UI.State = "connecting"
 local detail = ""
 local project = ""
 local revision = 0
@@ -31,12 +34,18 @@ local lastErrors: { string } = {}
 local serverError: string? = nil
 local active = true
 local socket: any = nil
+local activity: { { time: string, level: string, text: string } } = {}
 
 -- A place can pin its server with a Workspace attribute (set by the project in $attributes), so a test place and
 -- your own place never sync from the same server. Otherwise the port from the widget, or the default.
-local function port(): number
+local function pinnedPort(): number?
 	local pinned = workspace:GetAttribute("UmbilicalPort")
-	if type(pinned) == "number" then
+	return if type(pinned) == "number" then pinned else nil
+end
+
+local function currentPort(): number
+	local pinned = pinnedPort()
+	if pinned then
 		return pinned
 	end
 	local saved = pluginObject:GetSetting("Port")
@@ -47,108 +56,128 @@ local function log(message: string)
 	print("[Umbilical] " .. message)
 end
 
--- Widget ----------------------------------------------------------------------------------------------------------
-
-local toolbar = pluginObject:CreateToolbar("Umbilical")
-local button = toolbar:CreateButton("Status", "Umbilical sync status", "")
-button.ClickableWhenViewportHidden = true
-
-local widget = pluginObject:CreateDockWidgetPluginGuiAsync(
-	"UmbilicalStatus",
-	DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Float, false, false, 320, 140, 260, 110)
-)
-widget.Title = "Umbilical"
-widget.Name = "Umbilical"
-
-local background = Instance.new("Frame")
-background.Size = UDim2.fromScale(1, 1)
-background.BorderSizePixel = 0
-background.Parent = widget
-
-local text = Instance.new("TextLabel")
-text.Size = UDim2.new(1, -16, 1, -44)
-text.Position = UDim2.fromOffset(8, 8)
-text.BackgroundTransparency = 1
-text.TextXAlignment = Enum.TextXAlignment.Left
-text.TextYAlignment = Enum.TextYAlignment.Top
-text.TextWrapped = true
-text.Font = Enum.Font.SourceSans
-text.TextSize = 15
-text.Parent = background
-
-local portBox = Instance.new("TextBox")
-portBox.Size = UDim2.new(0, 90, 0, 24)
-portBox.Position = UDim2.new(0, 8, 1, -32)
-portBox.ClearTextOnFocus = false
-portBox.Font = Enum.Font.SourceSans
-portBox.TextSize = 15
-portBox.PlaceholderText = "port"
-portBox.Parent = background
-
-local function themeColors()
-	local theme = settings().Studio.Theme :: any
-	background.BackgroundColor3 = theme:GetColor(Enum.StudioStyleGuideColor.MainBackground)
-	text.TextColor3 = theme:GetColor(Enum.StudioStyleGuideColor.MainText)
-	portBox.BackgroundColor3 = theme:GetColor(Enum.StudioStyleGuideColor.InputFieldBackground)
-	portBox.TextColor3 = theme:GetColor(Enum.StudioStyleGuideColor.MainText)
-end
-themeColors()
-settings().Studio.ThemeChanged:Connect(themeColors)
+local ui: UI.Handle
 
 local function render()
-	local lines: { string } = {}
-	if state == "disabled" then
-		table.insert(lines, "Off: " .. detail)
-	elseif state == "connecting" then
-		table.insert(lines, `Waiting for umbilical serve on 127.0.0.1:{port()}`)
-		if detail ~= "" then
-			table.insert(lines, detail)
-		end
-	elseif state == "refused" then
-		table.insert(lines, "Refused by the server: " .. detail)
-	else
-		table.insert(lines, `In sync with {project}, revision {revision} ({Apply.count()} instances)`)
-	end
-	if serverError then
-		table.insert(lines, "Project error: " .. serverError)
-	end
-	if #lastErrors > 0 then
-		table.insert(lines, `{#lastErrors} change(s) could not be applied: {lastErrors[1]}`)
-	end
-	text.Text = table.concat(lines, "\n")
-	portBox.Text = tostring(port())
-	button:SetActive(widget.Enabled)
+	ui.render({
+		version = VERSION,
+		state = state,
+		detail = detail,
+		project = project,
+		revision = revision,
+		instances = Apply.count(),
+		logsCount = Logs.count(),
+		port = currentPort(),
+		portPinned = pinnedPort() ~= nil,
+		placeId = game.PlaceId,
+		serverError = serverError,
+		lastErrors = lastErrors,
+		activity = activity,
+	})
 end
 
-local function setState(newState: State, newDetail: string?)
+local function record(level: string, text: string)
+	table.insert(activity, {
+		time = os.date("%H:%M:%S") :: string,
+		level = level,
+		text = text,
+	})
+	if #activity > MAX_ACTIVITY then
+		table.remove(activity, 1)
+	end
+	render()
+end
+
+local function setState(newState: UI.State, newDetail: string?)
 	state = newState
 	detail = newDetail or ""
 	render()
 end
 
-button.Click:Connect(function()
-	widget.Enabled = not widget.Enabled
-	render()
+local function forceReconnect()
+	if socket then
+		pcall(socket.Close, socket)
+	end
+end
+
+ui = UI.create(pluginObject, {
+	onPortChanged = function(newPort: number)
+		pluginObject:SetSetting("Port", newPort)
+		record("info", `Port set to {newPort}`)
+		forceReconnect()
+	end,
+	onReconnect = function()
+		record("info", "Reconnecting...")
+		forceReconnect()
+	end,
+})
+
+if workspace:GetAttribute("UmbilicalOpenWidget") == true then
+	ui.setOpen(true)
+end
+
+workspace:GetAttributeChangedSignal("UmbilicalOpenWidget"):Connect(function()
+	local open = workspace:GetAttribute("UmbilicalOpenWidget")
+	if type(open) == "boolean" then
+		ui.setOpen(open)
+	end
 end)
 
 -- Connection ------------------------------------------------------------------------------------------------------
 
-local function send(message: { [string]: any })
-	if socket then
-		pcall(function()
-			socket:Send(HttpService:JSONEncode(message))
-		end)
+local function send(message: { [string]: any }): boolean
+	if not socket then
+		return false
 	end
+	local ok = pcall(function()
+		socket:Send(HttpService:JSONEncode(message))
+	end)
+	return ok
 end
 
-local function applied(newRevision: number, errors: { string })
+local function applied(newRevision: number, errors: { string }, kind: string)
 	revision = newRevision
 	lastErrors = errors
 	for _, err in errors do
 		log(err)
 	end
 	send({ type = "ack", revision = newRevision, errors = errors })
-	render()
+	if #errors > 0 then
+		record("error", `{kind} r{newRevision}: {#errors} error(s)`)
+	else
+		record("ok", `{kind} r{newRevision} ({Apply.count()} inst)`)
+	end
+end
+
+local function handleRequest(message: { [string]: any })
+	local id = message.id
+	local action = message.action
+	if type(id) ~= "string" or type(action) ~= "string" then
+		return
+	end
+	local params = if type(message.params) == "table" then message.params else {}
+	-- Run each RPC in its own thread so slow actions (playtest/eval) never block sync patches or log flushing.
+	task.spawn(function()
+		local prevState: UI.State = state
+		local prevDetail = detail
+		if action == "eval" or action == "playtest" then
+			setState("busy", `Running {action}...`)
+			record("info", `RPC {action}`)
+		end
+		local ok, result, err = Bridge.handle(action, params)
+		if state == "busy" then
+			setState(prevState, prevDetail)
+		end
+		if ok then
+			send({ type = "response", id = id, ok = true, result = result })
+			if action == "eval" or action == "playtest" then
+				record("ok", `RPC {action} finished`)
+			end
+		else
+			send({ type = "response", id = id, ok = false, error = err or "request failed" })
+			record("error", `RPC {action}: {tostring(err)}`)
+		end
+	end)
 end
 
 local function onMessage(raw: string)
@@ -160,27 +189,32 @@ local function onMessage(raw: string)
 		project = message.project or "?"
 		serverError = nil
 		log(`connected to {message.server or "umbilical"} serving {project}`)
+		record("ok", `Connected to {project}`)
 	elseif message.type == "refused" then
 		setState("refused", message.reason)
 		log("refused: " .. tostring(message.reason))
+		record("error", "Refused: " .. tostring(message.reason))
 	elseif message.type == "sync" then
-		applied(message.revision, Apply.sync(message.root))
-		setState("connected")
+		applied(message.revision, Apply.sync(message.root), "Synced")
+		setState("connected", `ws://127.0.0.1:{currentPort()}`)
 	elseif message.type == "patch" then
 		serverError = nil
-		applied(message.revision, Apply.patch(message))
+		applied(message.revision, Apply.patch(message), "Patched")
 	elseif message.type == "error" then
 		serverError = message.message
 		log("project error: " .. tostring(message.message))
-		render()
+		record("error", "Project error")
+	elseif message.type == "request" then
+		handleRequest(message)
 	end
 end
 
 -- One connection: returns when it closes.
 local function connectOnce()
+	local targetPort = currentPort()
 	local ok, client = pcall(function()
 		return HttpService:CreateWebStreamClient(Enum.WebStreamClientType.WebSocket, {
-			Url = `ws://127.0.0.1:{port()}`,
+			Url = `ws://127.0.0.1:{targetPort}`,
 		})
 	end)
 	if not ok then
@@ -200,6 +234,7 @@ local function connectOnce()
 				client = "umbilical-plugin " .. VERSION,
 				placeId = game.PlaceId,
 				placeName = game.Name,
+				capabilities = { "logs", "rpc" },
 			})
 		end),
 		client.MessageReceived:Connect(onMessage),
@@ -224,47 +259,49 @@ local function connectOnce()
 	end
 	socket = nil
 	pcall(client.Close, client)
-	if state == "connected" then
+	if state == "connected" or state == "busy" then
 		log("disconnected; reconnecting")
-		setState("connecting")
+		record("warn", "Disconnected; reconnecting")
+		setState("connecting", `ws://127.0.0.1:{currentPort()}`)
 	end
 end
 
-portBox.FocusLost:Connect(function()
-	local value = tonumber(portBox.Text)
-	if value and value ~= port() then
-		pluginObject:SetSetting("Port", value)
-		if socket then
-			pcall(socket.Close, socket)
-		end
-	end
-	render()
-end)
-
 workspace:GetAttributeChangedSignal("UmbilicalPort"):Connect(function()
-	if socket then
-		pcall(socket.Close, socket)
-	end
+	record("info", `Port changed to {currentPort()}`)
+	forceReconnect()
 	render()
 end)
 
 pluginObject.Unloading:Connect(function()
 	active = false
-	if socket then
-		pcall(socket.Close, socket)
-	end
+	Logs.stop()
+	ui.destroy()
+	forceReconnect()
 end)
 
 if game.PlaceId ~= 0 then
 	-- Syncing files into a published place could overwrite work there: local place files only.
-	setState(
-		"disabled",
-		`this is a published place (PlaceId {game.PlaceId}); Umbilical syncs local places only`
-	)
+	setState("disabled", `Published place (PlaceId {game.PlaceId}); Umbilical syncs local places only`)
 	return
 end
 
-setState("connecting")
+if workspace:GetAttribute("UmbilicalDisableSync") == true then
+	setState("disabled", "Disabled by Workspace.UmbilicalDisableSync")
+	return
+end
+
+Logs.start(function(entries)
+	if not socket or state == "refused" or state == "disabled" then
+		return false
+	end
+	local ok = send({ type = "logs", entries = entries })
+	if ok then
+		render()
+	end
+	return ok
+end)
+
+setState("connecting", `ws://127.0.0.1:{currentPort()}`)
 task.spawn(function()
 	while active do
 		connectOnce()
