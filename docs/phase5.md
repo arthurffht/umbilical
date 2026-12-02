@@ -32,7 +32,7 @@ and the Studio plugin. This file is the working plan and the log of results.
 | 2 | Platform layer and macOS: paths, Studio, plugin folder, settings, cache; CI and release matrix (windows-latest, macos-14) | E | after 1 |
 | 3 | Speed (phase 6): `tests/bench.luau`, profiling, incremental snapshot in serve | E | |
 | 4 | Plugin: port bug, bug audit, interface and design, new features, Studio tests | E | |
-| 5 | Bug hunt over the whole code base (read only), then fixes | Claude Sonnet review, E fixes | |
+| 5 | Bug hunt over the whole code base (read only), then fixes (`docs/phase5-review.md`) | Claude Sonnet review, E fixes | review done (25 findings); fixes in batches A and B |
 | 6 | Review, mutations, docs, release v0.4.0 | P | |
 
 ## Gates
@@ -42,4 +42,5 @@ and the Studio plugin. This file is the working plan and the log of results.
   47 ms documented if it keeps a small project slower); change-to-patch p95 under 100 ms on a generated 5,000-file
   project.
 - Plugin: every new feature and fixed bug has a step in `tests/studio.luau` (real hidden Studio).
-- Not verifiable here: Studio on a Mac (no Mac with Studio available yet).
+- Not verifiable here: Studio on a Mac. Decided (2026-12-02): GitHub-hosted macOS runners (Apple M1, free for public
+  repositories) run every non-Studio test on each push; the Studio tests run on a rented cloud Mac once per release.
