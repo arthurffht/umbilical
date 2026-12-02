@@ -48,6 +48,13 @@ local function pathOf(instance: Instance): string
 	return instance:GetFullName()
 end
 
+local function errorPath(instance: Instance, pathHint: string?): string
+	if instance.Parent ~= nil or instance == game then
+		return pathOf(instance)
+	end
+	return pathHint or pathOf(instance)
+end
+
 local function isAlive(instance: Instance): boolean
 	return instance == game or instance:IsDescendantOf(game)
 end
@@ -152,7 +159,13 @@ local function setTags(instance: Instance, tags: { string })
 	end
 end
 
-local function setProperty(instance: Instance, name: string, value: any, errors: { string })
+local function setProperty(
+	instance: Instance,
+	name: string,
+	value: any,
+	errors: { string },
+	pathHint: string?
+)
 	local ok, err = pcall(function()
 		if name == "Attributes" then
 			setAttributes(instance, value)
@@ -167,7 +180,7 @@ local function setProperty(instance: Instance, name: string, value: any, errors:
 		end
 	end)
 	if not ok then
-		table.insert(errors, `{pathOf(instance)}: cannot set {name}: {err}`)
+		table.insert(errors, `{errorPath(instance, pathHint)}: cannot set {name}: {err}`)
 	end
 end
 
@@ -175,29 +188,30 @@ local function setProperties(
 	instance: Instance,
 	properties: { [string]: any },
 	errors: { string },
-	pendingRefs: { PendingRef }
+	pendingRefs: { PendingRef },
+	pathHint: string?
 )
 	for name, encoded in properties do
 		if type(encoded) == "table" then
 			local kind, v = next(encoded)
 			if kind == nil then
 				-- e.g. { "Ref": null } decoded from JSON as an empty table.
-				setProperty(instance, name, nil, errors)
+				setProperty(instance, name, nil, errors, pathHint)
 				continue
 			elseif kind == "Ref" then
 				if type(v) == "string" then
 					table.insert(pendingRefs, { instance = instance, name = name, targetId = v })
 				else
-					setProperty(instance, name, nil, errors)
+					setProperty(instance, name, nil, errors, pathHint)
 				end
 				continue
 			end
 		end
 		local ok, value = pcall(Wire.decode, encoded)
 		if ok then
-			setProperty(instance, name, value, errors)
+			setProperty(instance, name, value, errors, pathHint)
 		else
-			table.insert(errors, `{pathOf(instance)}: cannot decode {name}: {value}`)
+			table.insert(errors, `{errorPath(instance, pathHint)}: cannot decode {name}: {value}`)
 		end
 	end
 end
@@ -298,9 +312,14 @@ local function create(
 	parent: Instance,
 	errors: { string },
 	pendingRefs: { PendingRef },
-	budget: ApplyBudget
+	budget: ApplyBudget,
+	parentPath: string?
 ): Instance?
 	maybeYield(budget)
+	local intendedPath = if parent == game
+		then node.name
+		elseif parentPath then `{parentPath}.{node.name}`
+		else `{pathOf(parent)}.{node.name}`
 	if parent == game and isService(node.className) then
 		local service = game:GetService(node.className :: any)
 		hydrate(node, service, errors, pendingRefs, budget)
@@ -317,23 +336,20 @@ local function create(
 			hydrate(node, existing, errors, pendingRefs, budget)
 			return existing
 		end
-		table.insert(
-			errors,
-			`{pathOf(parent)}.{node.name}: cannot create a {node.className} (singleton not found)`
-		)
+		table.insert(errors, `{intendedPath}: cannot create a {node.className} (singleton not found)`)
 		return nil
 	end
 	local ok, result = pcall(Instance.new, node.className :: any)
 	if not ok then
-		table.insert(errors, `{pathOf(parent)}.{node.name}: cannot create a {node.className}: {result}`)
+		table.insert(errors, `{intendedPath}: cannot create a {node.className}: {result}`)
 		return nil
 	end
 	local instance: Instance = result
 	instance.Name = node.name
 	instances[node.id] = instance
-	setProperties(instance, node.properties, errors, pendingRefs)
+	setProperties(instance, node.properties, errors, pendingRefs, intendedPath)
 	for _, child in node.children do
-		create(child, instance, errors, pendingRefs, budget)
+		create(child, instance, errors, pendingRefs, budget, intendedPath)
 	end
 	if instance.Parent ~= parent then
 		local okParent, err = pcall(function()
@@ -342,7 +358,7 @@ local function create(
 		if not okParent then
 			forget(instance)
 			pcall(instance.Destroy, instance)
-			table.insert(errors, `{pathOf(parent)}.{node.name}: cannot parent: {err}`)
+			table.insert(errors, `{intendedPath}: cannot parent: {err}`)
 			return nil
 		end
 	end

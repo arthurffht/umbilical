@@ -6,6 +6,7 @@
 
 local HttpService = game:GetService("HttpService")
 local RunService = game:GetService("RunService")
+local Selection = game:GetService("Selection")
 
 local Apply = require(script.Apply)
 local Bridge = require(script.Bridge)
@@ -20,6 +21,8 @@ local INITIAL_RETRY_SECONDS = 1
 local MAX_RETRY_SECONDS = 10
 local REFUSED_RETRY_SECONDS = 10
 local MAX_ACTIVITY = 30
+local MAX_HISTORY = 20
+local MAX_HISTORY_PATHS = 40
 
 local pluginObject: Plugin = plugin
 
@@ -36,8 +39,11 @@ local revision = 0
 local lastSyncTime: string? = nil
 local lastSyncLatencyMs: number? = nil
 local lastErrors: { string } = {}
+local rebuildNeeded: { string } = {}
 local serverError: string? = nil
 local active = true
+local paused = false
+local pendingRevisions = 0
 local syncDisabled = game.PlaceId ~= 0 or workspace:GetAttribute("UmbilicalDisableSync") == true
 local sessionReady = false
 local socket: any = nil
@@ -48,6 +54,7 @@ local lastConnectError: string? = nil
 local busyCount = 0
 local busyDetail = ""
 local sessionPort: number? = nil
+local history: { UI.HistoryEntry } = {}
 local activity: { { time: string, level: string, text: string } } = {}
 local topConnections: { RBXScriptConnection } = {}
 
@@ -116,11 +123,93 @@ local function log(message: string)
 	print("[Umbilical] " .. message)
 end
 
+local function resolveInstancePath(pathText: string): Instance?
+	local segments: { string } = {}
+	for part in string.gmatch(pathText, "[^.]+") do
+		table.insert(segments, part)
+	end
+	if #segments > 0 and (segments[1] == "game" or segments[1] == "DataModel") then
+		table.remove(segments, 1)
+	end
+	local function walk(count: number): Instance?
+		if count <= 0 then
+			return nil
+		end
+		local current: Instance = game
+		for i = 1, count do
+			local seg = segments[i]
+			local nextInst: Instance? = current:FindFirstChild(seg)
+			if not nextInst and i == 1 then
+				local okSvc, svc = pcall(function()
+					return game:FindService(seg)
+				end)
+				if okSvc and svc then
+					nextInst = svc
+				end
+			end
+			if not nextInst then
+				return nil
+			end
+			current = nextInst
+		end
+		return current
+	end
+	local exact = walk(#segments)
+	if exact and exact ~= game then
+		return exact
+	end
+	if #segments > 1 then
+		-- Rebuild-needed paths end in `.PropertyName`; try the parent instance path.
+		return walk(#segments - 1)
+	end
+	return nil
+end
+
+local function buildErrorItems(): { UI.ErrorItem }
+	local items: { UI.ErrorItem } = {}
+	if serverError then
+		table.insert(items, {
+			kind = "server",
+			path = nil,
+			message = "Project error: " .. serverError,
+		})
+	end
+	for _, err in lastErrors do
+		local path = string.match(err, "^(.-):%s")
+		table.insert(items, {
+			kind = "apply",
+			path = if path and path ~= "" then path else nil,
+			message = err,
+		})
+	end
+	for _, propPath in rebuildNeeded do
+		table.insert(items, {
+			kind = "rebuild",
+			path = propPath,
+			message = `{propPath} (NotScriptable — rebuild place to apply)`,
+		})
+	end
+	return items
+end
+
 local ui: UI.Handle
 
 local function render()
-	local displayState: UI.State = if busyCount > 0 and state == "connected" then "busy" else state
-	local displayDetail = if busyCount > 0 and state == "connected" then busyDetail else detail
+	local displayState: UI.State
+	local displayDetail: string
+	if syncDisabled then
+		displayState = "disabled"
+		displayDetail = detail
+	elseif paused then
+		displayState = "paused"
+		displayDetail = if pendingRevisions > 0 then `{pendingRevisions} pending` else "Paused"
+	elseif busyCount > 0 and state == "connected" then
+		displayState = "busy"
+		displayDetail = busyDetail
+	else
+		displayState = state
+		displayDetail = detail
+	end
 	ui.render({
 		version = VERSION,
 		state = displayState,
@@ -134,8 +223,12 @@ local function render()
 		port = currentPort(),
 		portPinned = pinnedPort() ~= nil,
 		placeId = game.PlaceId,
+		paused = paused,
+		pendingRevisions = pendingRevisions,
 		serverError = serverError,
 		lastErrors = lastErrors,
+		errorItems = buildErrorItems(),
+		history = history,
 		activity = activity,
 	})
 end
@@ -207,6 +300,40 @@ ui = UI.create(pluginObject, {
 			forceReconnect()
 		end
 	end,
+	onTogglePause = function()
+		if syncDisabled then
+			return
+		end
+		if not paused then
+			paused = true
+			pendingRevisions = 0
+			record("info", "Sync paused for this session")
+		else
+			local hadPending = pendingRevisions > 0
+			paused = false
+			pendingRevisions = 0
+			record("info", if hadPending then "Resuming — requesting full sync..." else "Sync resumed")
+			if hadPending or not sessionReady then
+				setState("connecting", `ws://127.0.0.1:{currentPort()}`)
+				forceReconnect()
+			else
+				setState("connecting", `ws://127.0.0.1:{currentPort()}`)
+				forceReconnect()
+			end
+		end
+	end,
+	onSetSyncDisabled = function(disabled: boolean)
+		workspace:SetAttribute("UmbilicalDisableSync", if disabled then true else nil)
+	end,
+	onSelectInstance = function(path: string)
+		local target = resolveInstancePath(path)
+		if target then
+			Selection:Set({ target })
+			record("info", `Selected {target:GetFullName()}`)
+		else
+			record("warn", `Cannot select {path} (not found in DataModel)`)
+		end
+	end,
 	onClearActivity = function()
 		table.clear(activity)
 		render()
@@ -250,6 +377,101 @@ local function send(message: { [string]: any }): (boolean, string?)
 	return true, nil
 end
 
+local function appendPath(out: { string }, seen: { [string]: boolean }, path: string)
+	if #out >= MAX_HISTORY_PATHS or seen[path] then
+		return
+	end
+	seen[path] = true
+	table.insert(out, path)
+end
+
+local function collectNodePaths(node: any, parentPath: string, out: { string }, seen: { [string]: boolean })
+	if #out >= MAX_HISTORY_PATHS or type(node) ~= "table" or type(node.name) ~= "string" then
+		return
+	end
+	local path = if parentPath == "" then node.name else `{parentPath}.{node.name}`
+	appendPath(out, seen, path)
+	if type(node.children) == "table" then
+		for _, child in node.children do
+			collectNodePaths(child, path, out, seen)
+			if #out >= MAX_HISTORY_PATHS then
+				break
+			end
+		end
+	end
+end
+
+local function collectPatchPaths(msg: any): { string }
+	local out: { string } = {}
+	local seen: { [string]: boolean } = {}
+	if type(msg.removed) == "table" then
+		for _, id in msg.removed do
+			appendPath(out, seen, Apply.pathForId(tostring(id)) or `#{tostring(id)}`)
+		end
+	end
+	if type(msg.added) == "table" then
+		for _, addition in msg.added do
+			if type(addition) == "table" then
+				local parentPath = Apply.pathForId(tostring(addition.parentId))
+					or `#{tostring(addition.parentId)}`
+				collectNodePaths(addition.node, parentPath, out, seen)
+			end
+		end
+	end
+	if type(msg.updated) == "table" then
+		for _, update in msg.updated do
+			if type(update) == "table" then
+				appendPath(out, seen, Apply.pathForId(tostring(update.id)) or `#{tostring(update.id)}`)
+			end
+		end
+	end
+	return out
+end
+
+local function collectSyncPaths(root: any, syncMount: Apply.Mount): { string }
+	local out: { string } = {}
+	local seen: { [string]: boolean } = {}
+	if type(root) ~= "table" then
+		return out
+	end
+	if syncMount == "ServerStorage" then
+		collectNodePaths(root, "ServerStorage", out, seen)
+	elseif type(root.children) == "table" then
+		for _, child in root.children do
+			if type(child) == "table" and type(child.name) == "string" then
+				appendPath(out, seen, `game.{child.name}`)
+			end
+		end
+	end
+	return out
+end
+
+local function recordHistory(
+	newRevision: number,
+	kind: string,
+	addedCount: number,
+	updatedCount: number,
+	removedCount: number,
+	latencyMs: number,
+	errCount: number,
+	paths: { string }
+)
+	table.insert(history, {
+		revision = newRevision,
+		kind = kind,
+		time = lastSyncTime or (os.date("%H:%M:%S") :: string),
+		added = addedCount,
+		updated = updatedCount,
+		removed = removedCount,
+		latencyMs = latencyMs,
+		errors = errCount,
+		paths = paths,
+	})
+	if #history > MAX_HISTORY then
+		table.remove(history, 1)
+	end
+end
+
 local function applied(newRevision: number, errors: { string }, kind: string, latencyMs: number)
 	revision = newRevision
 	lastSyncTime = os.date("%H:%M:%S") :: string
@@ -275,7 +497,7 @@ local function drainApplyQueue()
 	task.spawn(function()
 		while #applyQueue > 0 do
 			local item = table.remove(applyQueue, 1) :: QueuedApply
-			if not active or syncDisabled or item.gen ~= connectGen then
+			if not active or syncDisabled or paused or item.gen ~= connectGen then
 				continue
 			end
 			local msg = item.message
@@ -286,30 +508,41 @@ local function drainApplyQueue()
 					then "ServerStorage"
 					elseif type(msg.root) == "table" and msg.root.className == "DataModel" then "game"
 					else mount
+				local paths = collectSyncPaths(msg.root, syncMount)
 				local t0 = os.clock()
 				local okApply, result = pcall(Apply.sync, msg.root, syncMount)
 				local latencyMs = (os.clock() - t0) * 1000
-				if not active or syncDisabled or item.gen ~= connectGen then
+				if not active or syncDisabled or paused or item.gen ~= connectGen then
 					continue
 				end
 				local errors: { string } = if okApply and type(result) == "table"
 					then result
 					else { `sync failed: {tostring(result)}` }
+				local rev = tonumber(msg.revision) or revision
+				lastSyncTime = os.date("%H:%M:%S") :: string
+				recordHistory(rev, "Sync", Apply.count(), 0, 0, latencyMs, #errors, paths)
 				state = "connected"
 				detail = `ws://127.0.0.1:{currentPort()}`
-				applied(tonumber(msg.revision) or revision, errors, "Synced", latencyMs)
+				applied(rev, errors, "Synced", latencyMs)
 			elseif msg.type == "patch" then
 				serverError = nil
+				local paths = collectPatchPaths(msg)
+				local addedCount = if type(msg.added) == "table" then #msg.added else 0
+				local updatedCount = if type(msg.updated) == "table" then #msg.updated else 0
+				local removedCount = if type(msg.removed) == "table" then #msg.removed else 0
 				local t0 = os.clock()
 				local okApply, result = pcall(Apply.patch, msg)
 				local latencyMs = (os.clock() - t0) * 1000
-				if not active or syncDisabled or item.gen ~= connectGen then
+				if not active or syncDisabled or paused or item.gen ~= connectGen then
 					continue
 				end
 				local errors: { string } = if okApply and type(result) == "table"
 					then result
 					else { `patch failed: {tostring(result)}` }
-				applied(tonumber(msg.revision) or revision, errors, "Patched", latencyMs)
+				local rev = tonumber(msg.revision) or revision
+				lastSyncTime = os.date("%H:%M:%S") :: string
+				recordHistory(rev, "Patch", addedCount, updatedCount, removedCount, latencyMs, #errors, paths)
+				applied(rev, errors, "Patched", latencyMs)
 			end
 		end
 		applyRunning = false
@@ -371,6 +604,9 @@ local function onMessage(raw: string, msgGen: number)
 		project = message.project or "?"
 		mount = if message.mount == "ServerStorage" then "ServerStorage" else "game"
 		serverError = nil
+		rebuildNeeded = if type(message.rebuildNeeded) == "table"
+			then table.clone(message.rebuildNeeded)
+			else {}
 		log(`connected to {message.server or "umbilical"} serving {project}`)
 		record("ok", `Connected to {project}`)
 	elseif message.type == "refused" then
@@ -378,7 +614,17 @@ local function onMessage(raw: string, msgGen: number)
 		setState("refused", message.reason)
 		log("refused: " .. tostring(message.reason))
 		record("error", "Refused: " .. tostring(message.reason))
+	elseif message.type == "rebuildNeeded" then
+		if type(message.properties) == "table" then
+			rebuildNeeded = table.clone(message.properties)
+			render()
+		end
 	elseif message.type == "sync" or message.type == "patch" then
+		if paused then
+			pendingRevisions += 1
+			record("info", `Paused: deferred {message.type} r{tostring(message.revision or "?")}`)
+			return
+		end
 		table.insert(applyQueue, { gen = msgGen, message = message })
 		drainApplyQueue()
 	elseif message.type == "error" then

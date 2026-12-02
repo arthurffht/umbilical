@@ -1271,6 +1271,124 @@ end
 				and string.find(tostring(clearedBannerRep.lastSyncText or ""), "ms)", 1, true) ~= nil,
 			if clearedBannerRep then serde.encode("json", clearedBannerRep) else "no report"
 		)
+
+		-- 6b. Feature 4a: Pause / Resume sync for this session.
+		harness.setCurrent({
+			ready = true,
+			step = 94,
+			action = "pauseSync",
+		})
+		local pauseRep = waitAuditReport(94, 15)
+		check(
+			"Feature 4a: Pause button pauses sync and shows Paused state",
+			pauseRep ~= nil
+				and pauseRep.pauseBtnText == "Resume"
+				and string.find(tostring(pauseRep.statusText or ""), "Paused", 1, true) ~= nil,
+			if pauseRep then serde.encode("json", pauseRep) else "no report"
+		)
+
+		local stPausedBefore = serverStatus()
+		local revBeforePauseEdit = if stPausedBefore then stPausedBefore.revision else 0
+		write("src/shared/Util.luau", "return 'while-paused-update'\n")
+		local waitRev = os.clock()
+		while os.clock() - waitRev < 10 do
+			local stNow2 = serverStatus()
+			if stNow2 and stNow2.revision > revBeforePauseEdit then
+				break
+			end
+			task.wait(0.05)
+		end
+		task.wait(0.35)
+		local stAfterPauseEdit = serverStatus()
+		local targetResumeRev = if stAfterPauseEdit then stAfterPauseEdit.revision else revBeforePauseEdit + 1
+		local clientAckedWhilePaused = if stAfterPauseEdit and #stAfterPauseEdit.clients >= 1
+			then (stAfterPauseEdit.clients[1].ackedRevision or 0)
+			else 0
+		harness.setCurrent({
+			ready = true,
+			step = 93,
+			action = "checkPausedAndResume",
+			expectedRevision = targetResumeRev,
+		})
+		local resumeRep = waitAuditReport(93, 20)
+		check(
+			"Feature 4a: Paused defers patches (pending count) and Resume requests full sync",
+			resumeRep ~= nil
+				and clientAckedWhilePaused < targetResumeRev
+				and string.find(tostring(resumeRep.sourceWhilePaused or ""), "while-paused-update", 1, true) == nil
+				and string.find(tostring(resumeRep.statusWhilePaused or ""), "pending", 1, true) ~= nil
+				and resumeRep.resumedAcked == true
+				and string.find(tostring(resumeRep.sourceAfterResume or ""), "while-paused-update", 1, true) ~= nil
+				and resumeRep.pauseBtnText == "Pause"
+				and string.find(tostring(resumeRep.statusAfterResume or ""), "In Sync", 1, true) ~= nil,
+			if resumeRep then serde.encode("json", resumeRep) else "no report"
+		)
+
+		-- 6c. Feature 4b: Sync history (last 20 revisions, expandable touched paths).
+		write("src/shared/HistoryTarget.luau", "return 'hist'\n")
+		postJson(baseUrl .. "/sync/wait", { timeout = 15 })
+		harness.setCurrent({
+			ready = true,
+			step = 92,
+			action = "testHistory",
+		})
+		local histRep = waitAuditReport(92, 15)
+		check(
+			"Feature 4b: History tab lists recent revisions and expands to show touched instance paths",
+			histRep ~= nil
+				and histRep.histListVisible == true
+				and (histRep.rowCount or 0) >= 1
+				and (histRep.rowCount or 99) <= 20
+				and histRep.pathsVisibleBefore == false
+				and histRep.pathsVisibleAfter == true
+				and string.find(tostring(histRep.pathsText or ""), "HistoryTarget", 1, true) ~= nil,
+			if histRep then serde.encode("json", histRep) else "no report"
+		)
+
+		-- 6d. Feature 4c: Error details + click selects instance in Explorer (Selection:Set).
+		write("src/shared/TooLong.luau", string.rep("--x\n", 50000))
+		postJson(baseUrl .. "/sync/wait", { timeout = 15 })
+		harness.setCurrent({
+			ready = true,
+			step = 91,
+			action = "testErrorDetails",
+		})
+		local errDetRep = waitAuditReport(91, 15)
+		check(
+			"Feature 4c: Errors tab lists apply errors and clicking selects the instance in Explorer",
+			errDetRep ~= nil
+				and errDetRep.errListVisible == true
+				and (errDetRep.errRowCount or 0) >= 1
+				and string.find(tostring(errDetRep.errMsgText or ""), "TooLong", 1, true) ~= nil
+				and string.find(tostring(errDetRep.selectedPath or ""), "TooLong", 1, true) ~= nil,
+			if errDetRep then serde.encode("json", errDetRep) else "no report"
+		)
+		fs.removeFile(ROOT .. "/src/shared/TooLong.luau")
+		postJson(baseUrl .. "/sync/wait", { timeout = 15 })
+
+		-- 6e. Feature 4e: Disable sync toggle with confirmation, and re-enable.
+		local stBeforeDisable = serverStatus()
+		local revBeforeDisable = if stBeforeDisable then stBeforeDisable.revision else 1
+		harness.setCurrent({
+			ready = true,
+			step = 90,
+			action = "testDisableToggle",
+			expectedRevision = revBeforeDisable,
+		})
+		local disTogRep = waitAuditReport(90, 20)
+		check(
+			"Feature 4e: Disable Sync requires confirmation, sets UmbilicalDisableSync, and re-enables cleanly",
+			disTogRep ~= nil
+				and disTogRep.confirmVisible == true
+				and disTogRep.attrBeforeConfirm == nil
+				and disTogRep.attrAfterConfirm == true
+				and disTogRep.disabledClientCount == 0
+				and disTogRep.btnTextWhileDisabled == "Enable Sync"
+				and disTogRep.reconnected == true
+				and disTogRep.attrAfterEnable == nil
+				and disTogRep.btnTextAfterEnable == "Disable Sync",
+			if disTogRep then serde.encode("json", disTogRep) else "no report"
+		)
 	end
 
 	-- 7. Port bug checks: pinned lock, connected switch A -> B (assert A loses client, B gets it), then pending switch B -> A.
