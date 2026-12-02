@@ -4,7 +4,9 @@ In motorsport, the umbilical is the cable that links a car in the garage to the 
 goes in, telemetry comes out, and checks run before the car goes on track. Umbilical does that between your files,
 your AI agents and Roblox Studio.
 
-Status: **phase 1, technical spike** (results in [docs/spike.md](docs/spike.md)). Not usable yet.
+Status: **phase 2, parity with Rojo** ([docs/phase2.md](docs/phase2.md)). `umbilical build` and `umbilical sourcemap`
+work (the same bytes as Rojo 7.7.1 for Subframe); `serve`, the Studio plugin and releases come next. Phase 1
+results: [docs/spike.md](docs/spike.md).
 
 ## Goal
 One small tool, written in Luau and shipped as a single Windows executable, that replaces Rojo for projects like

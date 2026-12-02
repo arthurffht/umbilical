@@ -1,0 +1,32 @@
+{
+	"name": "FixtureModel",
+	"tree": {
+		"$className": "Folder",
+		"Shared": { "$path": "src/shared" },
+		"Server": { "$path": "src/server" },
+		"Nested": { "$path": "nested" },
+		"Settings": {
+			"$className": "Configuration",
+			"$attributes": {
+				"Max": 3,
+				"Big": 1099511627776,
+				"Negative": -2.5,
+				"Text": "héllo",
+				"On": false,
+				"Tint": { "Color3": [0.25, 0.5, 1] },
+				"Offset": { "Vector2": [1, 2] },
+				"Up": { "Vector3": [0, 1, 0] },
+				"Pad": { "UDim": [0.5, 8] },
+				"Box": { "UDim2": [[0.5, 8], [1, -4]] },
+				"Turned": { "CFrame": { "position": [1, 2, 3], "orientation": [[0, -1, 0], [1, 0, 0], [0, 0, 1]] } },
+				"Tilted": { "CFrame": { "position": [0, 0, 0], "orientation": [[0.6, 0.8, 0], [-0.8, 0.6, 0], [0, 0, 1]] } },
+				"Range": { "NumberRange": [1, 5] },
+				"Area": { "Rect": [[0, 0], [10, 20]] },
+				"Brick": { "BrickColor": 194 },
+				"Curve": { "NumberSequence": { "keypoints": [{ "time": 0, "value": 1, "envelope": 0 }, { "time": 1, "value": 0, "envelope": 0.5 }] } },
+				"Fade": { "ColorSequence": { "keypoints": [{ "time": 0, "color": [1, 0, 0] }, { "time": 1, "color": [0, 0, 1] }] } },
+				"Type": { "Font": { "family": "rbxasset://fonts/families/GothamSSm.json", "weight": "Bold", "style": "Italic" } },
+			},
+		},
+	},
+}

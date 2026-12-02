@@ -1,0 +1,102 @@
+# Phase 2: parity, so Subframe drops Rojo
+
+Plan and order in [AGENTS.md](../AGENTS.md); phase 1 results in [spike.md](spike.md).
+
+## Step 1: `umbilical build` and `umbilical sourcemap` (2026-12-01, done)
+
+**Gate passed: the same bytes as Rojo 7.7.1** for Subframe's place and model and for all three sourcemap modes,
+from source (`lune run src/main.luau`) and from the compiled `umbilical.exe`.
+
+```
+lune run scripts/check.luau --exe     # format, types, unit tests, parity (source and exe)
+lune run tests/parity.luau            # the parity gate alone
+```
+
+### What it does
+Command line compatible with Rojo's, so Subframe's scripts only change the program name:
+
+```
+umbilical build [PROJECT] -o <FILE>    # .rbxl, .rbxlx, .rbxm, .rbxmx
+umbilical sourcemap [PROJECT] [-o <FILE>] [--include-non-scripts] [--absolute]
+```
+
+The rules are Rojo's (read from its source in `../rojo`, `src/snapshot_middleware`, `src/resolution.rs`):
+- Project files: `name`, `tree`, `$className`, `$path` (string or `{ "optional": ... }`), `$properties`,
+  `$attributes`, `$ignoreUnknownInstances`, `globIgnorePaths` (globset semantics, `!` negation),
+  `emitLegacyScripts`, nested `*.project.json` and folders with `default.project.json`, JSONC (comments, trailing
+  commas), unknown fields refused. Class inference for services, `StarterPlayerScripts`, `StarterCharacterScripts`,
+  `Terrain`.
+- Files: `.luau`/`.lua` scripts (`.server`, `.client`, `.plugin`, modules), `init.*` scripts in folders, `.txt`
+  (StringValue), `*.meta.json(c)` and `init.meta.json(c)` (properties, attributes, `className` for folders,
+  `ignoreUnknownInstances`). Script sources are read as UTF-8 with CRLF turned into LF, like Rojo.
+- Values: Rojo's ambiguous forms (`[x, y, z]`, `"Asphalt"`, 12-number CFrame, ...) resolved from the reflection
+  database, and the explicit forms `{ "<Type>": ... }` for Bool, String, numbers, Vector2/3 (and int16),
+  Color3, Color3uint8, CFrame (`position` + `orientation`), UDim, UDim2, Enum, BrickColor, NumberRange, Rect,
+  NumberSequence, ColorSequence, Font, PhysicalProperties, Tags, Attributes, Content, ContentId.
+- Rojo's `NeedsPivotMigration = false` on Model and its subclasses: with it the Subframe place is byte-identical
+  (in the spike it was 47 bytes short).
+- Not supported yet, reported as an error instead of skipped: `.json` modules, `.model.json`, `.rbxm`/`.rbxmx`
+  files, `.csv`, `.toml`, `.yaml`, `syncRules`, Rojo references (`Rojo_Target_*`), and the rarer value types
+  (Faces, Axes, Ray, Region3, OptionalCFrame, SharedString, ...). Other unknown files are ignored, as in Rojo.
+
+Code: `src/main.luau` (CLI), `src/lib/`: `project` (project files), `snapshot` (files and project nodes to a
+plain instance tree with relevant paths: the same tree `serve` will diff), `values` (value resolution),
+`attributes` (binary attribute format), `dom` (snapshot to Lune instances and files), `sourcemap`, `vfs`
+(cached folder listings), `glob`, `jsonc`, `path`.
+
+### Parity results
+`lune run tests/parity.luau --exe build/umbilical.exe`: 18 checks, all passing.
+
+| Case | Result |
+|---|---|
+| Subframe place (`default.project.json`, explicit CFrame) | same bytes, 214,886 bytes, 112 instances |
+| Subframe model (`model.project.json`) | same bytes, 142,572 bytes, 63 instances |
+| Subframe sourcemap: scripts only / `--include-non-scripts` / `--absolute` | same bytes (9,248 / 9,399 / 12,882) |
+| Model sourcemap, three modes | same bytes (5,225 / 5,225 / 7,289) |
+| Fixture place `tests/fixtures/full` (.rbxl; .rbxlx compared by instance tree) | same bytes, 3,948 bytes, 35 instances |
+| Fixture model (.rbxm; .rbxmx by instance tree), 18 attribute types | same bytes, 1,708 bytes |
+| Fixture sourcemaps, three modes each | same bytes |
+
+The fixture covers what Subframe does not use: init scripts of each kind, `.lua`, `.txt`, adjacent and folder
+meta files, a nested project with `emitLegacyScripts: false` (RunContext scripts), `globIgnorePaths`, an optional
+missing `$path`, JSONC, a CRLF script, explicit and ambiguous values of every supported type, attributes and tags.
+
+Mutation checks: turning off the CRLF normalization fails the fixture place and model (the Source difference is
+shown); swapping the CFrame rotation id in attributes fails the model (attribute shown). XML files are compared by
+instance tree because their referents are random; a byte difference with an identical tree is reported per binary
+chunk (`tests/lib/chunks.luau`).
+
+`tests/unit.luau`: 34 checks (glob, paths, JSONC, and the messages for ten user errors).
+
+### Measurements (i7-3770, Windows 10; median of 10 runs after a warm-up, process start included)
+
+| Subframe place | Rojo 7.7.1 | umbilical.exe |
+|---|---:|---:|
+| `build default.project.json -o place.rbxl` | 97 ms | 105 ms |
+| `sourcemap --include-non-scripts -o sourcemap.json` | 99 ms | 94 ms |
+
+- `umbilical.exe` alone (`version`) starts in about 47 ms: that is Lune's start-up, the floor of every command.
+- Before the folder-listing cache (`src/lib/vfs.luau`) the build took 126 ms and the sourcemap 139 ms: a Lune
+  `fs.isFile` costs about 0.05 ms and a Rojo project asks for about ten missing files per instance (init scripts,
+  meta files). Now each folder is listed once.
+- `umbilical.exe`: 14.7 MB; darklua bundle 80 KB; `lune run scripts/exe.luau` takes about 0.2 s.
+
+### Findings
+- **`lune build` does not follow `require`**: a multi-file program fails at start with "require is not supported
+  in this context". `scripts/exe.luau` bundles `src/` with darklua 0.19 (`bundle.require_mode = "path"`, `@lune/*`
+  excluded) and compiles the bundle.
+- **Lune's `Instance:SetAttribute` stores whole numbers as Int32**: `SetAttribute("a", 2^40)` reads back as 0, and
+  `3` is written as a different type than Rojo's Float64. Umbilical writes `AttributesSerialize` itself in Roblox's
+  binary attribute format (`src/lib/attributes.luau`), sorted by name, as rbx_types does. A basic CFrame rotation
+  id comes from the right and up vectors (matrix columns).
+- Rojo stores attributes sorted (BTreeMap), sorts folder entries by bytes, and keeps project children sorted by
+  name; Umbilical does the same, so instance order and bytes match.
+- Rojo refuses an explicit value whose type does not match the property (`Color3uint8` for `BackgroundColor3`);
+  Umbilical converts it (Lune accepts the Color3). Not a parity risk for valid projects.
+- Lune's `serde` decompresses LZ4 frames only; Roblox files hold raw LZ4 blocks (the test decoder has its own).
+- Types: `luau-lsp analyze --platform=standard` with `.luaurc` aliasing `@lune` to the 0.11.1 typedefs reports no
+  errors.
+
+### Not verified
+- Opening the built place in Studio: the bytes equal Rojo's, which Subframe opens daily, so this was not repeated.
+- Projects outside Subframe and the fixture; non-ASCII file names; symlinks.

@@ -1,0 +1,9 @@
+{
+	"name": "NestedName",
+	"emitLegacyScripts": false,
+	"tree": {
+		"$className": "Folder",
+		"Run": { "$path": "Run.server.luau" },
+		"Local": { "$path": "Local.client.luau" }
+	}
+}

@@ -1,0 +1,8 @@
+{
+	"languageMode": "strict",
+	"lint": { "*": true },
+	"typeErrors": true,
+	"aliases": {
+		"lune": "~/.lune/.typedefs/0.11.1/"
+	}
+}

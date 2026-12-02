@@ -1,0 +1,73 @@
+{
+	// JSONC: comments and trailing commas, as Rojo accepts.
+	"name": "Fixture",
+	"globIgnorePaths": ["**/*.ignored.luau", "src/skip/**"],
+	"tree": {
+		"$className": "DataModel",
+		"Workspace": {
+			"$properties": { "Gravity": 100, "StreamingEnabled": true },
+			"Rotated": {
+				"$className": "Part",
+				"$properties": {
+					"Anchored": true,
+					"CFrame": [1, 2, 3, 0, -1, 0, 1, 0, 0, 0, 0, 1],
+					"Color": [1, 0.5, 0],
+					"Material": "Neon",
+					"Size": { "Vector3": [4, 1, 2] },
+					"Transparency": 0.25,
+				},
+				"$attributes": { "Speed": 12, "Label": "fast", "On": true, "Up": { "Vector3": [0, 1, 0] } },
+			},
+			"Explicit": {
+				"$className": "Part",
+				"$properties": {
+					"CFrame": { "CFrame": { "position": [5, 6, 7], "orientation": [[0, 0, 1], [0, 1, 0], [-1, 0, 0]] } },
+					"Shape": { "Enum": 0 },
+				},
+			},
+			"Box": { "$className": "Model" },
+		},
+		"ReplicatedStorage": {
+			"Shared": { "$path": "src/shared" },
+			"Data": { "$path": "src/data.txt" },
+			"Nested": { "$path": "nested" },
+			"Maybe": { "$path": { "optional": "src/does-not-exist" } },
+		},
+		"ServerScriptService": {
+			"Server": { "$path": "src/server" },
+		},
+		"StarterPlayer": {
+			"$properties": { "CameraMaxZoomDistance": 64 },
+			"StarterPlayerScripts": {
+				"Client": { "$path": "src/client" },
+			},
+		},
+		"StarterGui": {
+			"Hud": {
+				"$className": "ScreenGui",
+				"$properties": { "ResetOnSpawn": false },
+				"Frame": {
+					"$className": "Frame",
+					"$properties": {
+						"Size": { "UDim2": [[0.5, 0], [0, 40]] },
+						"BackgroundColor3": { "Color3": [1, 0.5, 0] },
+					},
+				},
+				"Title": {
+					"$className": "TextLabel",
+					"$properties": {
+						"FontFace": { "family": "rbxasset://fonts/families/GothamSSm.json", "weight": "Bold", "style": "Italic" },
+						"Text": "Hi",
+						"Tags": ["ui", "title"],
+					},
+				},
+			},
+		},
+		"Lighting": {
+			"$properties": { "ClockTime": 14, "Ambient": [0.2, 0.2, 0.2] },
+		},
+		"SoundService": {
+			"Ding": { "$className": "Sound", "$properties": { "SoundId": "rbxassetid://123", "PlaybackSpeed": 1.5 } },
+		},
+	},
+}

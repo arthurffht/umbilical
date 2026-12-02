@@ -7,12 +7,12 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
 - Phase 1 (technical spike) is done: results, decided architecture and the phase 2 plan are in `docs/spike.md`.
   Read it first. The spike code in `spike/` is reference only.
 - **Phase 2 (now): parity, so Subframe drops Rojo.** Steps, in order (each one tested before the next):
-  1. `umbilical build` + `umbilical sourcemap` (from `spike/build`, plus Rojo's explicit `CFrame` form).
-     Gate: IDENTICAL against `rojo build` / `rojo sourcemap` for Subframe (`spike/build/compare*.luau`).
+  1. Done (2026-12-01, `docs/phase2.md`): `umbilical build` + `umbilical sourcemap`, same bytes as Rojo 7.7.1
+     for Subframe and `tests/fixtures/full`. Gate: `lune run tests/parity.luau` (keep it green in every step).
   2. `umbilical serve`: native watcher events -> tree diff -> patch protocol over a WebSocket on 127.0.0.1; full
      resync on connect; branch switches and deleted folders are ordinary diffs.
   3. Studio plugin v0: connect, reconnect forever, apply patches, minimal status widget, refuse non-local places.
-  4. Windows release workflow (GitHub Actions, windows-latest): one zip with `umbilical.exe` (`lune build`),
+  4. Windows release workflow (GitHub Actions, windows-latest): one zip with `umbilical.exe` (`scripts/exe.luau`),
      `umbilical-watch.exe` (`csc.exe` from `spike/watch/Watch.cs`) and the plugin; installable by Rokit.
   5. Subframe switches to Umbilical (`rokit.toml`, `.lune/studio.luau`), its `lune run check` and `lune run test`
      pass; then the Rojo fork is retired.
@@ -33,15 +33,19 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
 - One agent per checkout.
 
 ## Code
-- Luau with `--!strict`, tabs, StyLua. Target layout: `src/` (the tool), `plugin/` (Studio plugin), `watch/`
-  (C# watcher). Lune 0.11 type definitions: `~/.lune/.typedefs/0.11.1/`.
-- Run from the repository root: `lune run <script>`; Rokit provides `lune`, `stylua` and (for comparisons) `rojo`.
+- Luau with `--!strict`, tabs, StyLua. Layout: `src/` (the tool; `src/lib/snapshot.luau` is the instance tree that
+  build, sourcemap and serve share), `tests/` (unit, Rojo parity, fixtures), `scripts/` (`check`, `exe`); later
+  `plugin/` (Studio plugin) and `watch/` (C# watcher). Lune 0.11 type definitions: `~/.lune/.typedefs/0.11.1/`.
+- Before committing: `lune run scripts/check.luau` (StyLua, `luau-lsp analyze`, unit tests, parity with Rojo; add
+  `--exe` to also build and test `build/umbilical.exe`).
+- Run from the repository root: `lune run <script>`; Rokit provides `lune`, `stylua`, `darklua`, `luau-lsp` and
+  (for the parity gate) `rojo`. Rojo's source is at `../rojo`: read it to match its behaviour exactly.
 - Windows 10 and 11 only. Use `127.0.0.1`, never `localhost`. C# compiler: `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`.
 - Reference project: Subframe at `C:\Users\arthu\Documents\Projects\subframe`. Read it; change it only in step 5.
   Studio verification without a window: in Subframe, `lune run test [--bench DriveBench]` (hidden Studio through
   its official CLI).
 
-## Facts learned in phase 1 (do not rediscover)
+## Facts learned (do not rediscover)
 - Studio refuses a script `Source` of 200,000 characters or more.
 - `BasePart.Position` is not serialized (Rojo and Lune): use `CFrame`.
 - `HttpService:CreateWebStreamClient(Enum.WebStreamClientType.WebSocket, { Url = "ws://127.0.0.1:PORT" })` works in
@@ -50,3 +54,9 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
   no file watching API (hence the C# watcher); `lune build` makes a 14.6 MB standalone exe.
 - A hidden or unfocused Studio throttles itself unless `StudioDelayRenderThrottleOnFocusLoss` is set in
   `ClientSettings/ClientAppSettings.json` (Subframe's `.lune/test.luau` writes it).
+- `lune build` does not follow `require` ("require is not supported in this context"): bundle with darklua first
+  (`scripts/exe.luau`, `.darklua.json`).
+- Lune's `Instance:SetAttribute` stores whole numbers as Int32 (`2^40` reads back as 0): builds write
+  `AttributesSerialize` themselves (`src/lib/attributes.luau`).
+- A Lune `fs` call costs about 0.05 ms; list each folder once (`src/lib/vfs.luau`) instead of probing files.
+- Lune's `serde` decompresses LZ4 frames only; Roblox files use raw LZ4 blocks (`tests/lib/chunks.luau`).
