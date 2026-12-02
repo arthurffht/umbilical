@@ -46,6 +46,8 @@ type Client = {
 	client: string?,
 	capabilities: { [string]: boolean },
 	ackedRevision: number,
+	lastFullSyncRevision: number,
+	lastErrorRevision: number,
 	errors: { string },
 }
 
@@ -318,13 +320,19 @@ function serve.run(projectPath: string, options: Options)
 		end
 	end
 
-	local function broadcast(message: { [string]: any })
-		local encoded = serde.encode("json", message)
+	local function broadcast(message: { [string]: any }): boolean
+		local ok, encodedOrErr = pcall(serde.encode, "json" :: "json", message)
+		if not ok then
+			log(`error: failed to encode message ({tostring(message.type or "?")}): {encodedOrErr}`)
+			return false
+		end
+		local encoded = encodedOrErr :: string
 		for _, client in table.clone(clients) do
 			if client.ready then
 				send(client, encoded)
 			end
 		end
+		return true
 	end
 
 	local function syncMessage(): string
@@ -344,7 +352,7 @@ function serve.run(projectPath: string, options: Options)
 				placeId = client.placeId,
 				placeName = client.placeName,
 				ackedRevision = client.ackedRevision,
-				inSync = client.ackedRevision == revision and #client.errors == 0,
+				inSync = lastError == nil and client.ackedRevision == revision and #client.errors == 0,
 				errors = client.errors,
 			})
 		end
@@ -387,6 +395,8 @@ function serve.run(projectPath: string, options: Options)
 			ready = false,
 			capabilities = {},
 			ackedRevision = 0,
+			lastFullSyncRevision = 0,
+			lastErrorRevision = 0,
 			errors = {},
 		}
 		local first = socket:next()
@@ -434,6 +444,7 @@ function serve.run(projectPath: string, options: Options)
 				mount = mountTarget(served.root),
 			})
 			-- Encoded and marked ready before any yield, so no patch can fall between the sync and the next one.
+			client.lastFullSyncRevision = revision
 			local sync = syncMessage()
 			client.ready = true
 			if not send(client, welcome) or not send(client, sync) then
@@ -453,10 +464,33 @@ function serve.run(projectPath: string, options: Options)
 				local decoded, message = pcall(serde.decode, "json" :: "json", raw)
 				if decoded and type(message) == "table" then
 					if message.type == "ack" then
-						client.ackedRevision = tonumber(message.revision) or client.ackedRevision
-						client.errors = if type(message.errors) == "table" then message.errors else {}
-						for _, err in client.errors do
-							log(`client {client.id} could not apply revision {client.ackedRevision}: {err}`)
+						local ackRev = tonumber(message.revision) or client.ackedRevision
+						if ackRev > client.ackedRevision then
+							client.ackedRevision = ackRev
+						end
+						local incomingErrors: { string } = {}
+						if type(message.errors) == "table" then
+							for _, err in message.errors do
+								if type(err) == "string" then
+									table.insert(incomingErrors, err)
+								end
+							end
+						end
+						local coveredByFullSync = ackRev >= client.lastFullSyncRevision
+							and client.lastFullSyncRevision > client.lastErrorRevision
+						if coveredByFullSync then
+							client.errors = incomingErrors
+							if #incomingErrors > 0 then
+								client.lastErrorRevision = ackRev
+							end
+						elseif #incomingErrors > 0 then
+							client.lastErrorRevision = math.max(client.lastErrorRevision, ackRev)
+							for _, err in incomingErrors do
+								table.insert(client.errors, err)
+							end
+						end
+						for _, err in incomingErrors do
+							log(`client {client.id} could not apply revision {ackRev}: {err}`)
 						end
 					elseif message.type == "logs" and type(message.entries) == "table" then
 						appendLogs(client.id, message.entries)
@@ -505,7 +539,8 @@ function serve.run(projectPath: string, options: Options)
 			return
 		end
 		if
-			event.kind == "Overflow"
+			lastError ~= nil
+			or event.kind == "Overflow"
 			or relevant[lower]
 			or relevant[pathLib.parent(lower)]
 			or projectLib.isProjectFile(lower)
@@ -520,6 +555,13 @@ function serve.run(projectPath: string, options: Options)
 
 	local watchSession = {
 		start = function()
+			watchHandle = watcher.start(roots, onWatchEvent)
+		end,
+		restart = function()
+			if watchHandle then
+				watchHandle.stop()
+				watchHandle = nil
+			end
 			watchHandle = watcher.start(roots, onWatchEvent)
 		end,
 		stop = function()
@@ -543,6 +585,60 @@ function serve.run(projectPath: string, options: Options)
 		}
 	end
 
+	local function getHeader(headers: { [string]: any }?, target: string): string?
+		if type(headers) ~= "table" then
+			return nil
+		end
+		local direct = headers[target]
+		if type(direct) == "string" then
+			return direct
+		elseif type(direct) == "table" then
+			return if type(direct[1]) == "string" then direct[1] else nil
+		end
+		for k, v in headers do
+			if type(k) == "string" and string.lower(k) == target then
+				if type(v) == "string" then
+					return v
+				elseif type(v) == "table" and type(v[1]) == "string" then
+					return v[1]
+				end
+			end
+		end
+		return nil
+	end
+
+	local function validateRequest(request: net.ServeRequest): net.ServeResponse?
+		if getHeader(request.headers, "origin") ~= nil then
+			return jsonResponse(403, { ok = false, error = "Origin header is not allowed" })
+		end
+		local host = getHeader(request.headers, "host")
+		if not host or host == "" then
+			return jsonResponse(403, { ok = false, error = "missing Host header" })
+		end
+		local hostLower = string.lower((string.gsub(host, "^%s*(.-)%s*$", "%1")))
+		if
+			hostLower ~= `127.0.0.1:{port}`
+			and hostLower ~= `localhost:{port}`
+			and hostLower ~= "127.0.0.1"
+			and hostLower ~= "localhost"
+		then
+			return jsonResponse(403, { ok = false, error = "invalid Host header" })
+		end
+		if request.method == "POST" then
+			local ct = getHeader(request.headers, "content-type")
+			local mediaType = if ct
+				then string.lower((string.gsub(string.match(ct, "^([^;]*)") or "", "^%s*(.-)%s*$", "%1")))
+				else ""
+			if mediaType ~= "application/json" then
+				return jsonResponse(
+					415,
+					{ ok = false, error = "POST requires Content-Type: application/json" }
+				)
+			end
+		end
+		return nil
+	end
+
 	local function decodeBody(body: string): ({ [string]: any }?, string?)
 		if body == "" then
 			return {}, nil
@@ -558,6 +654,10 @@ function serve.run(projectPath: string, options: Options)
 	local okServe, handle = pcall(net.serve, port, {
 		address = "http://127.0.0.1",
 		handleRequest = function(request)
+			local rejected = validateRequest(request)
+			if rejected then
+				return rejected
+			end
 			if request.method == "GET" and (request.path == "/" or request.path == "/status") then
 				return jsonResponse(200, status())
 			elseif request.method == "POST" and request.path == "/stop" then
@@ -609,8 +709,22 @@ function serve.run(projectPath: string, options: Options)
 				local startedWait = os.clock()
 				while os.clock() - startedWait < timeout do
 					if not watchSession.isBusy() then
+						if lastError then
+							return jsonResponse(409, {
+								ok = false,
+								error = lastError,
+								status = status(),
+							})
+						end
 						local client = pickClient(targetClientId)
 						if client and client.ackedRevision >= revision then
+							if #client.errors > 0 then
+								return jsonResponse(409, {
+									ok = false,
+									error = `Studio reported {#client.errors} apply error(s): {client.errors[1]}`,
+									status = status(),
+								})
+							end
 							return jsonResponse(200, { ok = true, status = status() })
 						end
 					end
@@ -703,28 +817,101 @@ function serve.run(projectPath: string, options: Options)
 		)
 	)
 
+	local syncRequired = false
+
+	local function safeErrorText(message: string): string
+		if utf8.len(message) then
+			return message
+		end
+		return "project error contains invalid UTF-8"
+	end
+
+	local function reportError(rawMessage: string)
+		local message = safeErrorText(rawMessage)
+		if message ~= lastError then
+			log("error: " .. message)
+			broadcast({ type = "error", message = message })
+		end
+		lastError = message
+	end
+
+	local function rootsDiffer(a: { string }, b: { string }): boolean
+		if #a ~= #b then
+			return true
+		end
+		for i = 1, #a do
+			local left = if process.os == "windows" then string.lower(a[i]) else a[i]
+			local right = if process.os == "windows" then string.lower(b[i]) else b[i]
+			if left ~= right then
+				return true
+			end
+		end
+		return false
+	end
+
 	local function resnapshot(since: number, events: { watcher.Event })
 		local snapStart = os.clock()
-		local ok, changedOrErr, newRoot, newProject, snapFiles, didFull =
-			pcall(incremental.applyEvents, incState, events)
-		if not ok then
-			local message = tostring(changedOrErr)
-			if message ~= lastError then
-				log("error: " .. message)
-				broadcast({ type = "error", message = message })
-			end
-			lastError = message
+		local hadError = lastError ~= nil
+		local okSnap, changedOrErr, newRoot, newProject, snapFiles, didFull =
+			pcall(incremental.applyEvents, incState, events, hadError)
+		if not okSnap then
+			reportError(tostring(changedOrErr))
 			return
 		end
 		if not changedOrErr then
 			return
 		end
-		if lastError then
+
+		local activeProject = if type(newProject) == "table" then newProject else project
+		local okUpdate, updateResultOrErr = pcall(function(): any
+			local patch = tree.update(served, newRoot)
+			-- Always re-encode: unchanged subtrees come from the cache, and a file can move without any instance
+			-- being added or removed (`foo.luau` -> `foo/init.luau` changes only `filePaths`). Written only on change.
+			writeSourcemap(newRoot, activeProject, snapFiles, incState.smCache)
+			if patch == nil or syncRequired then
+				local nextRev = revision + 1
+				local encodedSync = serde.encode(
+					"json",
+					{ type = "sync", revision = nextRev, root = tree.encodeNode(served, served.root) }
+				)
+				return { kind = "sync", nextRev = nextRev, encoded = encodedSync, patch = patch }
+			elseif tree.isEmpty(patch) then
+				if hadError then
+					local nextRev = revision + 1
+					local encodedPatch = serde.encode("json", {
+						type = "patch",
+						revision = nextRev,
+						removed = {},
+						added = {},
+						updated = {},
+					})
+					return { kind = "recovery", nextRev = nextRev, encoded = encodedPatch, patch = patch }
+				end
+				return { kind = "empty", patch = patch }
+			else
+				local nextRev = revision + 1
+				local encodedPatch = serde.encode("json", {
+					type = "patch",
+					revision = nextRev,
+					removed = patch.removed,
+					added = patch.added,
+					updated = patch.updated,
+				})
+				return { kind = "patch", nextRev = nextRev, encoded = encodedPatch, patch = patch }
+			end
+		end)
+		if not okUpdate then
+			syncRequired = true
+			reportError(tostring(updateResultOrErr))
+			return
+		end
+
+		if hadError then
 			log("fixed: the project builds again")
 			lastError = nil
 		end
-		local activeProject = if type(newProject) == "table" then newProject else project
 		project = activeProject
+		relevant = incState.relevant
 		local newWarnings = incremental.warnings(incState)
 		for _, warning in newWarnings do
 			if not table.find(warnings, warning) then
@@ -732,12 +919,9 @@ function serve.run(projectPath: string, options: Options)
 			end
 		end
 		warnings = newWarnings
-		local patch = tree.update(served, newRoot)
-		relevant = incState.relevant
-		-- Always re-encode: unchanged subtrees come from the cache, and a file can move without any instance being
-		-- added or removed (`foo.luau` -> `foo/init.luau` changes only `filePaths`). The file is written only when
-		-- its bytes change.
-		writeSourcemap(newRoot, activeProject, snapFiles, incState.smCache)
+
+		local result = updateResultOrErr
+		local patch: tree.Patch? = result.patch
 		local unsyncable: { string } = if patch then patch.unsyncable else {}
 		for _, property in unsyncable do
 			if not table.find(rebuildNeeded, property) then
@@ -747,37 +931,52 @@ function serve.run(projectPath: string, options: Options)
 				)
 			end
 		end
-		if patch and tree.isEmpty(patch) then
-			return
-		end
-		revision += 1
-		if patch then
-			broadcast({
-				type = "patch",
-				revision = revision,
-				removed = patch.removed,
-				added = patch.added,
-				updated = patch.updated,
-			})
+
+		if result.kind == "sync" then
+			syncRequired = false
+			revision = result.nextRev
+			for _, client in table.clone(clients) do
+				if client.ready then
+					client.lastFullSyncRevision = revision
+					send(client, result.encoded)
+				end
+			end
+			log(`revision {revision}: the root changed, full sync sent`)
+		elseif result.kind == "patch" then
+			revision = result.nextRev
+			for _, client in table.clone(clients) do
+				if client.ready then
+					send(client, result.encoded)
+				end
+			end
+			local p = patch :: tree.Patch
 			log(
 				string.format(
 					"revision %d: %d updated, %d added, %d removed (snapshot %.0f ms, %.0f ms after the first change)",
 					revision,
-					#patch.updated,
-					#patch.added,
-					#patch.removed,
+					#p.updated,
+					#p.added,
+					#p.removed,
 					(os.clock() - snapStart) * 1000,
 					(os.clock() - since) * 1000
 				)
 			)
-		else
-			local sync = syncMessage()
+		elseif result.kind == "recovery" then
+			revision = result.nextRev
 			for _, client in table.clone(clients) do
 				if client.ready then
-					send(client, sync)
+					send(client, result.encoded)
 				end
 			end
-			log(`revision {revision}: the root changed, full sync sent`)
+			log(`revision {revision}: recovered (0 updated, 0 added, 0 removed)`)
+		end
+
+		if didFull then
+			local newRoots = watcher.watchRoots(relevant, activeProject.folder)
+			if rootsDiffer(roots, newRoots) then
+				roots = newRoots
+				watchSession.restart()
+			end
 		end
 	end
 

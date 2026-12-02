@@ -68,11 +68,35 @@ function wire.canEncode(value: any, name: string?): boolean
 	end
 	local kind = typeof(value)
 	if kind == "number" then
-		return value == value
+		return true
 	elseif name ~= "Attributes" and name ~= "Tags" and isRefValue(value) then
 		return true
 	end
 	return ENCODABLE_KINDS[kind] == true
+end
+
+local function encodeNumber(n: number): number | string
+	if n ~= n then
+		return "nan"
+	elseif n == math.huge then
+		return "inf"
+	elseif n == -math.huge then
+		return "-inf"
+	end
+	return n
+end
+
+local function decodeNumber(v: any): number
+	if type(v) == "number" then
+		return v
+	elseif v == "inf" then
+		return math.huge
+	elseif v == "-inf" then
+		return -math.huge
+	elseif v == "nan" then
+		return 0 / 0
+	end
+	error(`invalid wire number {tostring(v)}`, 0)
 end
 
 local function enumParts(item: any): (string, string)
@@ -99,38 +123,66 @@ function wire.encode(value: any, name: string?): { [string]: any }
 	elseif kind == "boolean" then
 		return { Bool = value }
 	elseif kind == "number" then
-		return { Number = value }
+		return { Number = encodeNumber(value) }
 	elseif kind == "EnumItem" then
 		local enumName, itemName = enumParts(value)
 		return { Enum = { enumName, itemName } }
-	elseif kind == "Vector2" or kind == "Vector2int16" then
-		return { [kind] = { value.X, value.Y } }
-	elseif kind == "Vector3" or kind == "Vector3int16" then
-		return { [kind] = { value.X, value.Y, value.Z } }
+	elseif kind == "Vector2" then
+		return { Vector2 = { encodeNumber(value.X), encodeNumber(value.Y) } }
+	elseif kind == "Vector2int16" then
+		return { Vector2int16 = { value.X, value.Y } }
+	elseif kind == "Vector3" then
+		return { Vector3 = { encodeNumber(value.X), encodeNumber(value.Y), encodeNumber(value.Z) } }
+	elseif kind == "Vector3int16" then
+		return { Vector3int16 = { value.X, value.Y, value.Z } }
 	elseif kind == "Color3" then
-		return { Color3 = { value.R, value.G, value.B } }
+		return { Color3 = { encodeNumber(value.R), encodeNumber(value.G), encodeNumber(value.B) } }
 	elseif kind == "CFrame" then
-		return { CFrame = { value:GetComponents() } }
+		local c = { value:GetComponents() }
+		local encoded = table.create(#c)
+		for i, comp in c do
+			encoded[i] = encodeNumber(comp)
+		end
+		return { CFrame = encoded }
 	elseif kind == "UDim" then
-		return { UDim = { value.Scale, value.Offset } }
+		return { UDim = { encodeNumber(value.Scale), encodeNumber(value.Offset) } }
 	elseif kind == "UDim2" then
-		return { UDim2 = { value.X.Scale, value.X.Offset, value.Y.Scale, value.Y.Offset } }
+		return {
+			UDim2 = {
+				encodeNumber(value.X.Scale),
+				encodeNumber(value.X.Offset),
+				encodeNumber(value.Y.Scale),
+				encodeNumber(value.Y.Offset),
+			},
+		}
 	elseif kind == "NumberRange" then
-		return { NumberRange = { value.Min, value.Max } }
+		return { NumberRange = { encodeNumber(value.Min), encodeNumber(value.Max) } }
 	elseif kind == "Rect" then
-		return { Rect = { value.Min.X, value.Min.Y, value.Max.X, value.Max.Y } }
+		return {
+			Rect = {
+				encodeNumber(value.Min.X),
+				encodeNumber(value.Min.Y),
+				encodeNumber(value.Max.X),
+				encodeNumber(value.Max.Y),
+			},
+		}
 	elseif kind == "BrickColor" then
 		return { BrickColor = value.Number }
 	elseif kind == "NumberSequence" then
 		local out = {}
 		for _, k in value.Keypoints do
-			table.insert(out, { k.Time, k.Value, k.Envelope })
+			table.insert(out, { encodeNumber(k.Time), encodeNumber(k.Value), encodeNumber(k.Envelope) })
 		end
 		return { NumberSequence = out }
 	elseif kind == "ColorSequence" then
 		local out = {}
 		for _, k in value.Keypoints do
-			table.insert(out, { k.Time, k.Value.R, k.Value.G, k.Value.B })
+			table.insert(out, {
+				encodeNumber(k.Time),
+				encodeNumber(k.Value.R),
+				encodeNumber(k.Value.G),
+				encodeNumber(k.Value.B),
+			})
 		end
 		return { ColorSequence = out }
 	elseif kind == "Font" then
@@ -140,11 +192,11 @@ function wire.encode(value: any, name: string?): { [string]: any }
 	elseif kind == "PhysicalProperties" then
 		return {
 			PhysicalProperties = {
-				value.Density,
-				value.Friction,
-				value.Elasticity,
-				value.FrictionWeight,
-				value.ElasticityWeight,
+				encodeNumber(value.Density),
+				encodeNumber(value.Friction),
+				encodeNumber(value.Elasticity),
+				encodeNumber(value.FrictionWeight),
+				encodeNumber(value.ElasticityWeight),
 			},
 		}
 	elseif kind == "Content" then
@@ -168,12 +220,12 @@ function wire.encode(value: any, name: string?): { [string]: any }
 	elseif kind == "Ray" then
 		return {
 			Ray = {
-				value.Origin.X,
-				value.Origin.Y,
-				value.Origin.Z,
-				value.Direction.X,
-				value.Direction.Y,
-				value.Direction.Z,
+				encodeNumber(value.Origin.X),
+				encodeNumber(value.Origin.Y),
+				encodeNumber(value.Origin.Z),
+				encodeNumber(value.Direction.X),
+				encodeNumber(value.Direction.Y),
+				encodeNumber(value.Direction.Z),
 			},
 		}
 	end
@@ -184,50 +236,80 @@ function wire.decode(encoded: { [string]: any }): any
 	local kind, v = next(encoded)
 	if kind == nil then
 		return nil
-	elseif kind == "String" or kind == "Bool" or kind == "Number" then
+	elseif kind == "String" or kind == "Bool" then
 		return v
+	elseif kind == "Number" then
+		return decodeNumber(v)
 	elseif kind == "Ref" then
 		return if type(v) == "string" then { Ref = v } else nil
 	elseif kind == "Enum" then
 		return R.Enum[v[1]][v[2]]
 	elseif kind == "Vector2" then
-		return R.Vector2.new(v[1], v[2])
+		return R.Vector2.new(decodeNumber(v[1]), decodeNumber(v[2]))
 	elseif kind == "Vector2int16" then
 		return R.Vector2int16.new(v[1], v[2])
 	elseif kind == "Vector3" then
-		return R.Vector3.new(v[1], v[2], v[3])
+		return R.Vector3.new(decodeNumber(v[1]), decodeNumber(v[2]), decodeNumber(v[3]))
 	elseif kind == "Vector3int16" then
 		return R.Vector3int16.new(v[1], v[2], v[3])
 	elseif kind == "Color3" then
-		return R.Color3.new(v[1], v[2], v[3])
+		return R.Color3.new(decodeNumber(v[1]), decodeNumber(v[2]), decodeNumber(v[3]))
 	elseif kind == "CFrame" then
-		return R.CFrame.new(table.unpack(v))
+		return R.CFrame.new(
+			decodeNumber(v[1]),
+			decodeNumber(v[2]),
+			decodeNumber(v[3]),
+			decodeNumber(v[4]),
+			decodeNumber(v[5]),
+			decodeNumber(v[6]),
+			decodeNumber(v[7]),
+			decodeNumber(v[8]),
+			decodeNumber(v[9]),
+			decodeNumber(v[10]),
+			decodeNumber(v[11]),
+			decodeNumber(v[12])
+		)
 	elseif kind == "UDim" then
-		return R.UDim.new(v[1], v[2])
+		return R.UDim.new(decodeNumber(v[1]), decodeNumber(v[2]))
 	elseif kind == "UDim2" then
-		return R.UDim2.new(v[1], v[2], v[3], v[4])
+		return R.UDim2.new(decodeNumber(v[1]), decodeNumber(v[2]), decodeNumber(v[3]), decodeNumber(v[4]))
 	elseif kind == "NumberRange" then
-		return R.NumberRange.new(v[1], v[2])
+		return R.NumberRange.new(decodeNumber(v[1]), decodeNumber(v[2]))
 	elseif kind == "Rect" then
-		return R.Rect.new(v[1], v[2], v[3], v[4])
+		return R.Rect.new(decodeNumber(v[1]), decodeNumber(v[2]), decodeNumber(v[3]), decodeNumber(v[4]))
 	elseif kind == "BrickColor" then
 		return R.BrickColor.new(v)
 	elseif kind == "NumberSequence" then
 		local keypoints = {}
 		for _, k in v do
-			table.insert(keypoints, R.NumberSequenceKeypoint.new(k[1], k[2], k[3]))
+			table.insert(
+				keypoints,
+				R.NumberSequenceKeypoint.new(decodeNumber(k[1]), decodeNumber(k[2]), decodeNumber(k[3]))
+			)
 		end
 		return R.NumberSequence.new(keypoints)
 	elseif kind == "ColorSequence" then
 		local keypoints = {}
 		for _, k in v do
-			table.insert(keypoints, R.ColorSequenceKeypoint.new(k[1], R.Color3.new(k[2], k[3], k[4])))
+			table.insert(
+				keypoints,
+				R.ColorSequenceKeypoint.new(
+					decodeNumber(k[1]),
+					R.Color3.new(decodeNumber(k[2]), decodeNumber(k[3]), decodeNumber(k[4]))
+				)
+			)
 		end
 		return R.ColorSequence.new(keypoints)
 	elseif kind == "Font" then
 		return R.Font.new(v[1], R.Enum.FontWeight[v[2]], R.Enum.FontStyle[v[3]])
 	elseif kind == "PhysicalProperties" then
-		return R.PhysicalProperties.new(v[1], v[2], v[3], v[4], v[5])
+		return R.PhysicalProperties.new(
+			decodeNumber(v[1]),
+			decodeNumber(v[2]),
+			decodeNumber(v[3]),
+			decodeNumber(v[4]),
+			decodeNumber(v[5])
+		)
 	elseif kind == "Content" then
 		return if v == "" then R.Content.none else R.Content.fromUri(v)
 	elseif kind == "Axes" then
@@ -243,7 +325,10 @@ function wire.decode(encoded: { [string]: any }): any
 		end
 		return R.Faces.new(table.unpack(faces))
 	elseif kind == "Ray" then
-		return R.Ray.new(R.Vector3.new(v[1], v[2], v[3]), R.Vector3.new(v[4], v[5], v[6]))
+		return R.Ray.new(
+			R.Vector3.new(decodeNumber(v[1]), decodeNumber(v[2]), decodeNumber(v[3])),
+			R.Vector3.new(decodeNumber(v[4]), decodeNumber(v[5]), decodeNumber(v[6]))
+		)
 	elseif kind == "Attributes" then
 		local out: { [string]: any } = {}
 		for attribute, attributeValue in v do
@@ -256,9 +341,26 @@ function wire.decode(encoded: { [string]: any }): any
 	error(`unknown wire value type {tostring(kind)}`, 0)
 end
 
+local FLOAT_DATATYPES: { [string]: boolean } = {
+	Vector2 = true,
+	Vector3 = true,
+	Color3 = true,
+	CFrame = true,
+	UDim = true,
+	UDim2 = true,
+	NumberRange = true,
+	Rect = true,
+	NumberSequence = true,
+	ColorSequence = true,
+	PhysicalProperties = true,
+	Ray = true,
+}
+
 -- Whether two resolved values are the same: by value for datatypes, deeply for attribute maps and tag lists.
 function wire.equal(a: any, b: any): boolean
-	if type(a) == "table" and type(b) == "table" then
+	if a == b then
+		return true
+	elseif type(a) == "table" and type(b) == "table" then
 		for key, value in a do
 			if not wire.equal(value, b[key]) then
 				return false
@@ -272,10 +374,13 @@ function wire.equal(a: any, b: any): boolean
 		return true
 	elseif typeof(a) ~= typeof(b) then
 		return false
-	elseif type(a) == "number" and a ~= a and b ~= b then
-		return true
+	elseif type(a) == "number" then
+		return a ~= a and b ~= b
+	elseif FLOAT_DATATYPES[typeof(a)] then
+		-- Datatypes containing NaN compare unequal via `==`; compare their encoded forms (where NaN is "nan").
+		return wire.equal(wire.encode(a), wire.encode(b))
 	end
-	return a == b
+	return false
 end
 
 return wire

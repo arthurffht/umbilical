@@ -105,6 +105,7 @@ export type SessionOptions = {
 	relevant: { [string]: boolean },
 	ignorePaths: { [string]: boolean }?,
 	initialDirty: boolean?,
+	initialError: boolean?,
 	onStopped: (() -> ())?,
 	onBatch: (since: number) -> { [string]: boolean }?,
 }
@@ -145,23 +146,55 @@ function watcher.relevantSet(root: Snapshot?, project: projectLib.Project?): { [
 	return set
 end
 
--- Folders to watch: the project folder, plus the folders of relevant paths outside it.
+local function existingAncestor(folder: string): string?
+	local cur = folder
+	while cur ~= "" and cur ~= "." do
+		if fs.isDir(cur) then
+			return cur
+		end
+		local parent = pathLib.parent(cur)
+		if parent == cur then
+			break
+		end
+		cur = parent
+	end
+	return nil
+end
+
+-- Folders to watch: the project folder, plus the folders (or nearest existing ancestors) of relevant paths outside it.
 function watcher.watchRoots(set: { [string]: boolean }, projectFolder: string): { string }
-	local roots = { projectFolder }
+	local roots: { string } = {}
+	local projRoot = existingAncestor(projectFolder)
+	if projRoot then
+		table.insert(roots, projRoot)
+	end
 	local folderLower = string.lower(projectFolder)
+	local external: { string } = {}
 	for filePath in set do
 		if pathLib.stripPrefix(filePath, folderLower) == nil then
-			local folder = pathLib.parent(filePath)
-			local covered = false
-			for _, root in roots do
-				if pathLib.stripPrefix(folder, string.lower(root)) ~= nil then
-					covered = true
-					break
+			local folder = existingAncestor(pathLib.parent(filePath))
+			if folder and folder ~= "." then
+				table.insert(external, folder)
+			end
+		end
+	end
+	table.sort(external)
+	for _, folder in external do
+		local folderLow = string.lower(folder)
+		local covered = false
+		for _, root in roots do
+			if pathLib.stripPrefix(folderLow, string.lower(root)) ~= nil then
+				covered = true
+				break
+			end
+		end
+		if not covered then
+			for i = #roots, 1, -1 do
+				if pathLib.stripPrefix(string.lower(roots[i]), folderLow) ~= nil then
+					table.remove(roots, i)
 				end
 			end
-			if not covered and folder ~= "." then
-				table.insert(roots, folder)
-			end
+			table.insert(roots, folder)
 		end
 	end
 	return roots
@@ -172,6 +205,7 @@ end
 function watcher.createSession(options: SessionOptions): Session
 	local relevant = options.relevant
 	local ignore = options.ignorePaths
+	local inError = options.initialError == true
 	local dirtySince: number? = nil
 	local lastEvent = 0
 	local busy = false
@@ -195,7 +229,8 @@ function watcher.createSession(options: SessionOptions): Session
 			return
 		end
 		if
-			event.kind == "Overflow"
+			inError
+			or event.kind == "Overflow"
 			or relevant[lower]
 			or relevant[pathLib.parent(lower)]
 			or projectLib.isProjectFile(lower)
@@ -244,6 +279,9 @@ function watcher.createSession(options: SessionOptions): Session
 						local updated = options.onBatch(since)
 						if updated then
 							relevant = updated
+							inError = false
+						else
+							inError = true
 						end
 						busy = false
 					end

@@ -15,11 +15,24 @@ port typed in its widget, or, first of all, the port a place pins with the Works
 1. The client connects and sends `hello`.
 2. The server answers `welcome` then `sync` (the whole tree), or `refused` and closes.
 3. From then on the server sends `patch` after every change on disk, `sync` when the root itself changed, and
-   `error` when the project cannot be read (the tree stays as it was; the next good change is an ordinary patch).
+   `error` when the project cannot be read (the tree stays as it was; the next good change is an ordinary patch,
+   or an empty `patch` with a new `revision` when a broken edit is reverted with no tree changes so clients clear
+   their error state).
 4. The client answers every `sync` and `patch` with `ack`, streams Studio output via `logs`, and answers server
    `request` RPCs (`tree`, `eval`, `playtest`) with `response`.
 
 A client that loses the connection reconnects and gets a fresh `sync`.
+
+### Security
+- HTTP endpoints reject any request carrying an `Origin` header (`403`), any `Host` other than `127.0.0.1:<port>`,
+  `localhost:<port>`, `127.0.0.1`, or `localhost` (`403`, mitigating DNS rebinding; Lune's `net.request` omits
+  the port in `Host`), and any `POST` without `Content-Type: application/json` (`415`).
+- WebSocket handshake limitation (Lune 0.11.1): `net.serve`'s `handleWebSocket` callback receives only a
+  `WebSocket` (`closeCode`, `close`, `send`, `next`) with no access to the HTTP upgrade request headers
+  (`Origin`, `Host`). Consequently, `umbilical serve` cannot enforce the same `Origin`/`Host` check on WebSocket
+  upgrades under Lune 0.11.1. Proposed fix: expose upgrade request headers (or a `handleUpgrade` hook) in Lune's
+  `net.serve`, or handle the HTTP/WebSocket upgrade in Luau/`umbilical-native` and reject upgrades with an
+  `Origin` header or non-loopback `Host` (without requiring local file tokens, which the Studio plugin cannot read).
 
 ## Client to server
 
@@ -32,7 +45,9 @@ A client that loses the connection reconnects and gets a fresh `sync`.
 { "type": "ack", "revision": 7, "errors": ["game.Workspace.Part: cannot set Size: ..."] }
 ```
 `errors` lists what could not be applied (empty when all went well). The server shows it in its log and in
-`GET /status`, so an agent can tell whether Studio matches the files.
+`GET /status`, so an agent can tell whether Studio matches the files. Apply errors stay recorded on the client
+(`inSync: false`) across subsequent clean `patch` acks until a full `sync` sent after the error is acknowledged
+cleanly.
 
 ```json
 {
@@ -126,14 +141,21 @@ One key naming the type:
 | `{ "Attributes": { "name": <value>, ... } }` | the property `Attributes`: the instance's whole attribute set |
 | `{ "Tags": ["a", "b"] }` | the property `Tags`: the instance's whole tag set |
 
+Non-finite numbers (`inf`, `-inf`, `nan`) in any value type (`Number`, vectors, `Color3`, `CFrame`, `UDim`, `UDim2`,
+`NumberRange`, `Rect`, `NumberSequence`, `ColorSequence`, `PhysicalProperties`, `Ray`, and `Attributes`) are
+encoded as the sentinel strings `"inf"`, `"-inf"`, and `"nan"` (because JSON has no infinity or NaN literals and
+`serde` encodes them as `null`).
+
 ## HTTP API for agents and CLI
-All endpoints listen on `http://127.0.0.1:<port>`:
+All endpoints listen on `http://127.0.0.1:<port>` (and require no `Origin` header, a loopback `Host`, and
+`Content-Type: application/json` on `POST`):
 
 - `GET /status` (or `GET /`): JSON with project, revision, instance count, watched folders, last project error,
   warnings (e.g. a `Source` >= 200,000 characters), `rebuildNeeded`, `logsCount`, `lastLogSeq`, and each client with
   its acknowledged revision, apply errors and `inSync`.
 - `POST /sync/wait`: body `{ "timeout": 15, "clientId": null }`. Waits until no snapshot is pending and a connected
-  client has acknowledged the latest revision; returns `{ "ok": true, "status": ... }` (or 504 on timeout).
+  client has acknowledged the latest revision; returns `{ "ok": true, "status": ... }`, `409` if `lastError` is set
+  or the client has apply errors, or `504` on timeout.
 - `GET /logs`: query params `since` (seq), `level` (comma-separated: `output,info,warning,error`), `contains`
   (case-insensitive substring), `limit` (default 200, max 2000), `clientId`. Returns `{ "seq", "total", "entries" }`.
 - `POST /logs/clear`: clears buffered logs.

@@ -189,6 +189,42 @@ do
 		recoveredOk = src == 'return "watch-build-v3"\n'
 	end
 	check("build --watch recovers after project error is fixed", built3 and recoveredOk)
+
+	-- #7: Fix inside a new nested folder while in error state is picked up.
+	local linesBeforeNewFixErr = #proc.lines
+	fs.writeFile(
+		projFile,
+		(
+			string.gsub(
+				goodProj,
+				'"Shared":',
+				'"NewFix": { "$className": "Folder", "Sub": { "$path": "src/newfix/sub" } }, "Shared":'
+			)
+		)
+	)
+	local sawNewFixErr = waitUntil(10, function()
+		for i = linesBeforeNewFixErr + 1, #proc.lines do
+			if string.find(proc.lines[i], "error:", 1, true) then
+				return true
+			end
+		end
+		return false
+	end)
+	check("build --watch enters error state on missing new folder", sawNewFixErr)
+	local bytesBeforeNewFix = fs.readFile(outFile)
+	fs.writeDir(projDir .. "/src/newfix/sub")
+	fs.writeFile(projDir .. "/src/newfix/sub/Fixed.luau", 'return "fixed-in-new-folder"\n')
+	local builtNewFix = waitUntil(10, function()
+		return fs.readFile(outFile) ~= bytesBeforeNewFix
+	end)
+	local newFixOk = false
+	if builtNewFix then
+		local place = roblox.deserializePlace(fs.readFile(outFile))
+		local src = findScriptSource(place, { "ReplicatedStorage", "NewFix", "Sub", "Fixed" })
+		newFixOk = src == 'return "fixed-in-new-folder"\n'
+	end
+	check("build --watch detects fix inside a new folder while in error state", builtNewFix and newFixOk)
+
 	check("build --watch exits cleanly when stop file is removed", proc.stop())
 end
 
@@ -275,7 +311,87 @@ do
 		"sourcemap --watch rewrites file when structure changes",
 		updated and okDec2 and string.find(sm2, '"WatchAdded"', 1, true) ~= nil
 	)
+
+	-- #7: Fix inside a new nested folder while sourcemap --watch is in error state.
+	local linesBeforeSmErr = #proc.lines
+	local goodSmProj = fs.readFile(projFile)
+	fs.writeFile(
+		projFile,
+		(
+			string.gsub(
+				goodSmProj,
+				'"Shared":',
+				'"NewSmFix": { "$className": "Folder", "Sub": { "$path": "src/newsmfix/sub" } }, "Shared":'
+			)
+		)
+	)
+	local sawSmErr = waitUntil(10, function()
+		for i = linesBeforeSmErr + 1, #proc.lines do
+			if string.find(proc.lines[i], "error:", 1, true) then
+				return true
+			end
+		end
+		return false
+	end)
+	check("sourcemap --watch enters error state on missing folder", sawSmErr)
+	fs.writeDir(projDir .. "/src/newsmfix/sub")
+	fs.writeFile(projDir .. "/src/newsmfix/sub/FixedSm.luau", "return true\n")
+	local updatedSmFix = waitUntil(10, function()
+		return fs.readFile(outFile) ~= sm2 and string.find(fs.readFile(outFile), '"FixedSm"', 1, true) ~= nil
+	end)
+	check("sourcemap --watch detects fix inside a new folder while in error state", updatedSmFix)
+
 	check("sourcemap --watch exits cleanly", proc.stop())
+end
+
+-- 4. #9: Optional external $path whose parent folder does not exist does not stop build --watch.
+do
+	local projDir = WORK .. "/opt-ext-watch-proj"
+	local projFile = projDir .. "/default.project.json"
+	local outFile = WORK .. "/out/OptExt.rbxl"
+	fs.writeDir(projDir .. "/src")
+	fs.writeFile(projDir .. "/src/Main.luau", "return 1\n")
+	fs.writeFile(
+		projFile,
+		[[{
+	"name": "OptExtWatch",
+	"tree": {
+		"$className": "DataModel",
+		"ReplicatedStorage": {
+			"$className": "ReplicatedStorage",
+			"Main": { "$path": "src/Main.luau" },
+			"Opt": { "$path": { "optional": "../missing-ext-watch/sub/Opt.luau" } }
+		}
+	}
+}]]
+	)
+	local proc = spawnWatched({ "build", projFile, "-o", outFile, "--watch" }, "stop-opt-ext")
+	local ready = waitUntil(10, function()
+		return fs.isFile(outFile) and isWatching(proc.lines)
+	end)
+	task.wait(0.2)
+	local initialBytes = if ready then fs.readFile(outFile) else ""
+	local watcherDied = false
+	for _, line in proc.lines do
+		if string.find(line, "watcher stopped", 1, true) then
+			watcherDied = true
+		end
+	end
+	check("build --watch stays alive with missing optional external $path parent", ready and not watcherDied)
+
+	fs.writeDir(WORK .. "/missing-ext-watch/sub")
+	fs.writeFile(WORK .. "/missing-ext-watch/sub/Opt.luau", 'return "opt-appeared"\n')
+	local rebuilt = waitUntil(10, function()
+		return fs.isFile(outFile) and fs.readFile(outFile) ~= initialBytes
+	end)
+	local optOk = false
+	if rebuilt then
+		local place = roblox.deserializePlace(fs.readFile(outFile))
+		local src = findScriptSource(place, { "ReplicatedStorage", "Opt" })
+		optOk = src == 'return "opt-appeared"\n'
+	end
+	check("build --watch picks up optional external $path when missing parent appears", rebuilt and optOk)
+	check("build --watch optional external $path exits cleanly", proc.stop())
 end
 
 -- 4. CLI validation checks for new flags

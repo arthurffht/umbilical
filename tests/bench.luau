@@ -343,7 +343,12 @@ local function benchServe(synth: SynthInfo): ServeBenchResult
 	drain(server.stderr)
 
 	local function stopServer()
-		local req: net.FetchParams = { url = `http://127.0.0.1:{port}/stop`, method = "POST" }
+		local req: net.FetchParams = {
+			url = `http://127.0.0.1:{port}/stop`,
+			method = "POST",
+			headers = { ["content-type"] = "application/json" } :: net.HttpHeaderMap,
+			body = "{}",
+		}
 		pcall(net.request, req)
 		local s = os.clock()
 		while os.clock() - s < 3 do

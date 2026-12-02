@@ -21,6 +21,7 @@ local sourcemap = require("../src/lib/sourcemap")
 local treeLib = require("../src/lib/tree")
 local values = require("../src/lib/values")
 local vfsLib = require("../src/lib/vfs")
+local watcher = require("../src/lib/watcher")
 local wire = require("../src/lib/wire")
 
 local passed = 0
@@ -1129,6 +1130,132 @@ do
 
 	fs.removeFile(newPath)
 	checkIncMatchesFull("script delete", { { kind = "Deleted", path = newPath } })
+end
+
+-- #3: Non-finite numbers round-trip through JSON via sentinel strings across wire types.
+do
+	local Rw = roblox :: any
+	local cases: { { name: string, val: any } } = {
+		{ name = "Number inf", val = math.huge },
+		{ name = "Number -inf", val = -math.huge },
+		{ name = "Number nan", val = 0 / 0 },
+		{ name = "Vector2 non-finite", val = Rw.Vector2.new(math.huge, -math.huge) },
+		{ name = "Vector3 non-finite", val = Rw.Vector3.new(math.huge, -math.huge, 0 / 0) },
+		{ name = "Color3 non-finite", val = Rw.Color3.new(math.huge, 0, -math.huge) },
+		{ name = "CFrame non-finite", val = Rw.CFrame.new(math.huge, 0, -math.huge) },
+		{ name = "UDim non-finite", val = Rw.UDim.new(math.huge, -math.huge) },
+		{ name = "UDim2 non-finite", val = Rw.UDim2.new(math.huge, 1, -math.huge, 2) },
+		{ name = "NumberRange non-finite", val = Rw.NumberRange.new(-math.huge, math.huge) },
+		{ name = "Rect non-finite", val = Rw.Rect.new(-math.huge, 0, math.huge, 1) },
+		{
+			name = "NumberSequence non-finite",
+			val = Rw.NumberSequence.new({
+				Rw.NumberSequenceKeypoint.new(0, math.huge, 0),
+				Rw.NumberSequenceKeypoint.new(1, -math.huge, 0),
+			}),
+		},
+		{
+			name = "ColorSequence non-finite",
+			val = Rw.ColorSequence.new({
+				Rw.ColorSequenceKeypoint.new(0, Rw.Color3.new(math.huge, 0, 0)),
+				Rw.ColorSequenceKeypoint.new(1, Rw.Color3.new(0, -math.huge, 1)),
+			}),
+		},
+		{
+			name = "PhysicalProperties non-finite",
+			val = Rw.PhysicalProperties.new(math.huge, 0.5, 0.5, 1, 1),
+		},
+		{
+			name = "Ray non-finite",
+			val = Rw.Ray.new(Rw.Vector3.new(math.huge, 0, 0), Rw.Vector3.new(0, -math.huge, 0)),
+		},
+	}
+	check("wire.canEncode nan", wire.canEncode(0 / 0, "Value"))
+	for _, c in cases do
+		local encoded = wire.encode(c.val)
+		local jsonText = serde.encode("json", encoded)
+		check(`{c.name} JSON has no null`, string.find(jsonText, "null", 1, true) == nil, jsonText)
+		local wireVal = wire.decode(serde.decode("json", jsonText))
+		check(`{c.name} JSON round-trip`, wire.equal(wireVal, c.val), jsonText)
+	end
+	local attrMap =
+		{ Inf = math.huge, NegInf = -math.huge, Nan = 0 / 0, Vec = Rw.Vector3.new(math.huge, 1, 2) }
+	local attrJson = serde.encode("json", wire.encode(attrMap, "Attributes"))
+	local attrDec = wire.decode(serde.decode("json", attrJson))
+	check("Attributes non-finite round-trip", wire.equal(attrDec, attrMap), attrJson)
+end
+
+-- #4: Non-UTF-8 files fail with a clear UTF-8 error (no traceback) across text middlewares and build.
+do
+	local mainScript = pathLib.absolute("src/main.luau")
+	local badBytes = "\255\254bad"
+	for _, ext in { "txt", "luau", "json", "model.json", "csv", "toml", "yaml" } do
+		local dir = pathLib.join(ROOT, `bad-utf8-{ext}`)
+		if fs.isDir(dir) then
+			fs.removeDir(dir)
+		end
+		fs.writeDir(dir .. "/src")
+		local projPath = dir .. "/default.project.json"
+		fs.writeFile(projPath, '{ "name": "BadUtf8", "tree": { "$path": "src" } }\n')
+		fs.writeFile(`{dir}/src/Bad.{ext}`, badBytes)
+
+		local okSnap, snapErr = pcall(function(): any
+			return (snapshot.fromProject(projPath))
+		end)
+		check(
+			`snapshot invalid UTF-8 .{ext} fails cleanly`,
+			not okSnap and string.find(tostring(snapErr), "UTF-8", 1, true) ~= nil,
+			tostring(snapErr)
+		)
+
+		local buildRes =
+			process.exec("lune", { "run", mainScript, "build", projPath, "-o", `{dir}/out.rbxm` })
+		check(
+			`build invalid UTF-8 .{ext} reports clear error without traceback`,
+			not buildRes.ok
+				and string.find(buildRes.stderr, "UTF-8", 1, true) ~= nil
+				and string.find(buildRes.stderr, "stack traceback", 1, true) == nil,
+			buildRes.stderr
+		)
+	end
+end
+
+-- #9: watcher.watchRoots falls back to nearest existing ancestor for missing external parents and sorts deterministically.
+do
+	local projDir = pathLib.join(ROOT, "watch-roots-proj")
+	fs.writeDir(projDir)
+	local missingLeaf = string.lower(pathLib.join(ROOT, "missing-ext-root/nested/Opt.luau"))
+	local extA = pathLib.join(ROOT, "ext-a")
+	local extB = pathLib.join(ROOT, "ext-b")
+	fs.writeDir(extA)
+	fs.writeDir(extB)
+	local set: { [string]: boolean } = {
+		[missingLeaf] = true,
+		[string.lower(pathLib.join(extB, "B.luau"))] = true,
+		[string.lower(pathLib.join(extA, "A.luau"))] = true,
+	}
+	local roots = watcher.watchRoots(set, projDir)
+	local expectedAncestor = string.lower(ROOT)
+	check(
+		"watchRoots resolves missing external parent to nearest existing ancestor without failing",
+		#roots == 1 and string.lower(roots[1]) == expectedAncestor,
+		table.concat(roots, ", ")
+	)
+
+	-- With only existing external folders, watchRoots returns projectDir followed by sorted external folders.
+	local set2: { [string]: boolean } = {
+		[string.lower(pathLib.join(extB, "B.luau"))] = true,
+		[string.lower(pathLib.join(extA, "A.luau"))] = true,
+	}
+	local roots2 = watcher.watchRoots(set2, projDir)
+	check(
+		"watchRoots returns deterministic sorted external roots",
+		#roots2 == 3
+			and string.lower(roots2[1]) == string.lower(projDir)
+			and string.lower(roots2[2]) == string.lower(extA)
+			and string.lower(roots2[3]) == string.lower(extB),
+		table.concat(roots2, ", ")
+	)
 end
 
 print(`{passed} passed, {failed} failed`)

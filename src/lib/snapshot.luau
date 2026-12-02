@@ -462,7 +462,11 @@ snapshotFile = function(
 	elseif kind == "Text" then
 		local textSnap = new(name, "StringValue", { filePath })
 		if not context.sourcemapOnly then
-			textSnap.properties.Value = fs.readFile(filePath)
+			local contents = fs.readFile(filePath)
+			if not utf8.len(contents) then
+				fail(`{pathLib.display(filePath)}: not valid UTF-8`)
+			end
+			textSnap.properties.Value = contents
 		end
 		applyAdjacentMeta(context, textSnap, filePath, name, folder, listing)
 		result = textSnap
