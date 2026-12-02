@@ -1,5 +1,5 @@
 --!strict
--- Every check, in order: formatting (StyLua), types (luau-lsp), unit tests, parity with Rojo.
+-- Every check, in order: formatting (StyLua), types (luau-lsp), unit tests, parity with Rojo, serve end to end.
 --
 --   lune run scripts/check.luau [--fix] [--exe]
 --
@@ -10,7 +10,7 @@ local process = require("@lune/process")
 
 local FIX = table.find(process.args, "--fix") ~= nil
 local EXE = table.find(process.args, "--exe") ~= nil
-local CODE = { "src", "scripts", "tests/unit.luau", "tests/parity.luau", "tests/lib" }
+local CODE = { "src", "scripts", "tests/unit.luau", "tests/parity.luau", "tests/serve.luau", "tests/lib" }
 
 local failed: { string } = {}
 
@@ -39,12 +39,18 @@ step("types", "luau-lsp", analyzeArgs)
 
 step("unit tests", "lune", { "run", "tests/unit.luau" })
 step("parity with rojo (lune run)", "lune", { "run", "tests/parity.luau" })
+step("serve end to end (lune run)", "lune", { "run", "tests/serve.luau" })
 if EXE then
 	step("build umbilical.exe", "lune", { "run", "scripts/exe.luau" })
 	step(
 		"parity with rojo (umbilical.exe)",
 		"lune",
 		{ "run", "tests/parity.luau", "--exe", "build/umbilical.exe" }
+	)
+	step(
+		"serve end to end (umbilical.exe)",
+		"lune",
+		{ "run", "tests/serve.luau", "--exe", "build/umbilical.exe" }
 	)
 end
 

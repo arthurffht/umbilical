@@ -1,0 +1,166 @@
+--!strict
+-- Property values on the wire (docs/protocol.md): a JSON object with one key naming the type, e.g.
+-- { "Vector3": [1, 2, 3] }. `encode` turns a resolved value (Lune datatypes, see values.luau) into that form;
+-- `decode` turns it back into Lune values, as the Studio plugin does with Roblox's own datatypes.
+
+local roblox = require("@lune/roblox")
+
+local R = roblox :: any
+
+local wire = {}
+
+local function enumParts(item: any): (string, string)
+	local enumName, itemName = string.match(tostring(item), "Enum%.([%w_]+)%.([%w_]+)")
+	return enumName :: string, itemName :: string
+end
+
+-- `name` is the property name: "Attributes" and "Tags" hold a map and an array.
+function wire.encode(value: any, name: string?): { [string]: any }
+	if name == "Attributes" then
+		local out: { [string]: any } = {}
+		for attribute, attributeValue in value do
+			out[attribute] = wire.encode(attributeValue)
+		end
+		return { Attributes = out }
+	elseif name == "Tags" then
+		return { Tags = table.clone(value) }
+	end
+	local kind = typeof(value)
+	if kind == "string" then
+		return { String = value }
+	elseif kind == "boolean" then
+		return { Bool = value }
+	elseif kind == "number" then
+		return { Number = value }
+	elseif kind == "EnumItem" then
+		local enumName, itemName = enumParts(value)
+		return { Enum = { enumName, itemName } }
+	elseif kind == "Vector2" or kind == "Vector2int16" then
+		return { [kind] = { value.X, value.Y } }
+	elseif kind == "Vector3" or kind == "Vector3int16" then
+		return { [kind] = { value.X, value.Y, value.Z } }
+	elseif kind == "Color3" then
+		return { Color3 = { value.R, value.G, value.B } }
+	elseif kind == "CFrame" then
+		return { CFrame = { value:GetComponents() } }
+	elseif kind == "UDim" then
+		return { UDim = { value.Scale, value.Offset } }
+	elseif kind == "UDim2" then
+		return { UDim2 = { value.X.Scale, value.X.Offset, value.Y.Scale, value.Y.Offset } }
+	elseif kind == "NumberRange" then
+		return { NumberRange = { value.Min, value.Max } }
+	elseif kind == "Rect" then
+		return { Rect = { value.Min.X, value.Min.Y, value.Max.X, value.Max.Y } }
+	elseif kind == "BrickColor" then
+		return { BrickColor = value.Number }
+	elseif kind == "NumberSequence" then
+		local out = {}
+		for _, k in value.Keypoints do
+			table.insert(out, { k.Time, k.Value, k.Envelope })
+		end
+		return { NumberSequence = out }
+	elseif kind == "ColorSequence" then
+		local out = {}
+		for _, k in value.Keypoints do
+			table.insert(out, { k.Time, k.Value.R, k.Value.G, k.Value.B })
+		end
+		return { ColorSequence = out }
+	elseif kind == "Font" then
+		local _, weight = enumParts(value.Weight)
+		local _, style = enumParts(value.Style)
+		return { Font = { value.Family, weight, style } }
+	elseif kind == "PhysicalProperties" then
+		return {
+			PhysicalProperties = {
+				value.Density,
+				value.Friction,
+				value.Elasticity,
+				value.FrictionWeight,
+				value.ElasticityWeight,
+			},
+		}
+	elseif kind == "Content" then
+		return { Content = value.Uri or "" }
+	end
+	error(`{kind} values cannot be sent to Studio yet`, 0)
+end
+
+function wire.decode(encoded: { [string]: any }): any
+	local kind, v = next(encoded)
+	if kind == "String" or kind == "Bool" or kind == "Number" then
+		return v
+	elseif kind == "Enum" then
+		return R.Enum[v[1]][v[2]]
+	elseif kind == "Vector2" then
+		return R.Vector2.new(v[1], v[2])
+	elseif kind == "Vector2int16" then
+		return R.Vector2int16.new(v[1], v[2])
+	elseif kind == "Vector3" then
+		return R.Vector3.new(v[1], v[2], v[3])
+	elseif kind == "Vector3int16" then
+		return R.Vector3int16.new(v[1], v[2], v[3])
+	elseif kind == "Color3" then
+		return R.Color3.new(v[1], v[2], v[3])
+	elseif kind == "CFrame" then
+		return R.CFrame.new(table.unpack(v))
+	elseif kind == "UDim" then
+		return R.UDim.new(v[1], v[2])
+	elseif kind == "UDim2" then
+		return R.UDim2.new(v[1], v[2], v[3], v[4])
+	elseif kind == "NumberRange" then
+		return R.NumberRange.new(v[1], v[2])
+	elseif kind == "Rect" then
+		return R.Rect.new(v[1], v[2], v[3], v[4])
+	elseif kind == "BrickColor" then
+		return R.BrickColor.new(v)
+	elseif kind == "NumberSequence" then
+		local keypoints = {}
+		for _, k in v do
+			table.insert(keypoints, R.NumberSequenceKeypoint.new(k[1], k[2], k[3]))
+		end
+		return R.NumberSequence.new(keypoints)
+	elseif kind == "ColorSequence" then
+		local keypoints = {}
+		for _, k in v do
+			table.insert(keypoints, R.ColorSequenceKeypoint.new(k[1], R.Color3.new(k[2], k[3], k[4])))
+		end
+		return R.ColorSequence.new(keypoints)
+	elseif kind == "Font" then
+		return R.Font.new(v[1], R.Enum.FontWeight[v[2]], R.Enum.FontStyle[v[3]])
+	elseif kind == "PhysicalProperties" then
+		return R.PhysicalProperties.new(v[1], v[2], v[3], v[4], v[5])
+	elseif kind == "Content" then
+		return if v == "" then R.Content.none else R.Content.fromUri(v)
+	elseif kind == "Attributes" then
+		local out: { [string]: any } = {}
+		for attribute, attributeValue in v do
+			out[attribute] = wire.decode(attributeValue)
+		end
+		return out
+	elseif kind == "Tags" then
+		return table.clone(v)
+	end
+	error(`unknown wire value type {tostring(kind)}`, 0)
+end
+
+-- Whether two resolved values are the same: by value for datatypes, deeply for attribute maps and tag lists.
+function wire.equal(a: any, b: any): boolean
+	if type(a) == "table" and type(b) == "table" then
+		for key, value in a do
+			if not wire.equal(value, b[key]) then
+				return false
+			end
+		end
+		for key in b do
+			if a[key] == nil then
+				return false
+			end
+		end
+		return true
+	elseif typeof(a) ~= typeof(b) then
+		return false
+	end
+	return a == b
+end
+
+return wire

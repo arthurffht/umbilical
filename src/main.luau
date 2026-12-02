@@ -1,6 +1,6 @@
 --!strict
 -- Umbilical command line. Bundled with darklua and compiled with `lune build` into umbilical.exe
--- (scripts/release.luau); `lune run src/main.luau -- <command>` runs it from source.
+-- (scripts/exe.luau); `lune run src/main.luau <command>` runs it from source.
 
 local fs = require("@lune/fs")
 local process = require("@lune/process")
@@ -10,8 +10,9 @@ local dom = require("./lib/dom")
 local pathLib = require("./lib/path")
 local projectLib = require("./lib/project")
 local snapshotLib = require("./lib/snapshot")
-local vfsLib = require("./lib/vfs")
+local serveLib = require("./serve")
 local sourcemapLib = require("./lib/sourcemap")
+local vfsLib = require("./lib/vfs")
 
 local VERSION = "0.1.0-dev"
 
@@ -25,6 +26,8 @@ Commands:
   sourcemap [PROJECT]          Write the sourcemap luau-lsp reads (stdout, or -o <FILE>)
       --include-non-scripts    Keep instances that are neither scripts nor contain scripts
       --absolute               Absolute file paths
+  serve [PROJECT]              Sync the project into Studio (the Umbilical plugin connects to it)
+      --port <PORT>            Port on 127.0.0.1 (default: servePort, or 34873)
   version                      Print the version
 
 PROJECT is a *.project.json file or a folder with default.project.json (default: the current folder).
@@ -35,7 +38,7 @@ type Args = {
 	options: { [string]: string | boolean },
 }
 
-local VALUE_OPTIONS = { output = true }
+local VALUE_OPTIONS = { output = true, port = true }
 local SHORT = { o = "output" }
 
 local function fail(message: string): never
@@ -138,9 +141,22 @@ local function sourcemap(raw: { string })
 	end
 end
 
+local function serveCommand(raw: { string })
+	local args = parseArgs(raw, { port = true })
+	local port: number? = nil
+	if args.options.port ~= nil then
+		port = tonumber(args.options.port)
+		if not port then
+			fail(`--port needs a number`)
+		end
+	end
+	serveLib.run(projectLib.locate(args.positional[1]), { port = port, version = VERSION })
+end
+
 local COMMANDS: { [string]: (args: { string }) -> () } = {
 	build = build,
 	sourcemap = sourcemap,
+	serve = serveCommand,
 	version = function()
 		print(`umbilical {VERSION}`)
 	end,

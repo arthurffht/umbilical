@@ -100,3 +100,53 @@ chunk (`tests/lib/chunks.luau`).
 ### Not verified
 - Opening the built place in Studio: the bytes equal Rojo's, which Subframe opens daily, so this was not repeated.
 - Projects outside Subframe and the fixture; non-ASCII file names; symlinks.
+
+## Step 2: `umbilical serve` (2026-12-01, done)
+
+`umbilical serve [PROJECT] [--port N]` (default port 34873, or `servePort`). Protocol: [protocol.md](protocol.md).
+
+- On every batch of relevant file events (30 ms of quiet, at most 300 ms), the whole project is snapshotted again
+  (Subframe: 38 ms median over 20 runs) and diffed against the served tree (`src/lib/tree.luau`): children matched
+  by name and class, so a renamed file, a class change, a deleted folder or a branch switch is a plain set of
+  removals, additions and property updates. A broken project or meta file sends an `error` and keeps the tree; the
+  fix is an ordinary patch.
+- Relevant events: a path in some instance's relevant paths (Rojo's list, including meta files that do not exist
+  yet), a direct child of such a folder, a `$path` target, or any project file. Others (`.git`, `build/`, ignored
+  globs) send nothing.
+- File watching: the C# watcher from the spike, now embedded in `src/lib/watcher.luau` and compiled on first use
+  with Windows' own `csc.exe` into `%LOCALAPPDATA%\Umbilical\umbilical-watch-<hash>.exe` (174 ms the first time,
+  then reused). The release is therefore one executable, not two. Full paths, UTF-8 names, several roots.
+- `GET /status` (JSON for agents: revision, clients, acknowledged revisions, apply errors, `inSync`, warnings such as
+  a Source of 200,000 characters or more) and `POST /stop`.
+- Each client gets `welcome` and a full `sync` on connect, then every `patch`, and acknowledges each one.
+
+### Tests
+`lune run tests/serve.luau [--exe build/umbilical.exe]`: starts the server on a copy of the fixture, connects a Lune
+client that keeps a mirror of the tree (applying sync and patches as the plugin will), and after each change checks
+the mirror against a fresh snapshot of the files. 23 checks, all passing from source and from the exe: edit, add,
+add a folder, delete a folder, rename, meta file edit, init script removed (ModuleScript becomes Folder), project
+property edit, broken then fixed project file, 41 files replaced at once (branch switch), ignored and unrelated
+files send nothing, a second client gets an identical tree, `/status` shows both clients in sync, `/stop` works.
+
+Mutation check: dropping removals from the diff fails 7 checks (the mirror keeps instances the files no longer have).
+
+### Measurements
+| | |
+|---|---:|
+| Patch after a file change (median over 10 changes, includes the 30 ms quiet wait) | 47 ms |
+| Branch switch (41 files at once) | 110 to 146 ms |
+| Subframe: ready after start (112 instances) | 88 ms |
+| Subframe: `umbilical.exe` working set / watcher working set | 18.6 MB / 12.9 MB |
+| Subframe: CPU while idle for 10 s | 0 ms measured |
+| Watcher: first compile with csc.exe, then start | 174 ms, then 30 to 70 ms |
+
+### Findings
+- **Killing a process started through a Rokit shim kills only the shim**: the real `lune.exe` keeps running and
+  holds the parent's pipes (a `process.exec` that captures output then never returns). The tests stop the server
+  with `POST /stop`.
+- A Lune script that errors while a spawned thread still waits on a child's stdout does not exit; fatal errors in
+  `serve` call `process.exit`.
+
+### Not verified
+- A real Studio client: that is step 3 (the plugin). The protocol was exercised only by the Lune test client.
+- A real `git checkout` between branches (simulated by deleting and writing 41 files at once).
