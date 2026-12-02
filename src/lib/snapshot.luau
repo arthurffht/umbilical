@@ -10,35 +10,19 @@ local fs = require("@lune/fs")
 local roblox = require("@lune/roblox")
 
 local glob = require("./glob")
-local jsonc = require("./jsonc")
 local pathLib = require("./path")
 local projectLib = require("./project")
 local values = require("./values")
 local vfsLib = require("./vfs")
 
+local common = require("./middleware/common")
+
 local R = roblox :: any
 
 local snapshot = {}
 
-export type Snapshot = {
-	name: string,
-	className: string,
-	-- Resolved values. "Attributes" holds a map of attribute values and "Tags" an array of tags.
-	properties: { [string]: any },
-	children: { Snapshot },
-	-- Absolute paths that define this instance, in Rojo's order; some may not exist (sourcemap keeps the files
-	-- that do).
-	relevantPaths: { string },
-	ignoreUnknownInstances: boolean,
-}
-
-type IgnoreRule = { glob: glob.Glob, base: string }
-
-type Context = {
-	ignoreRules: { IgnoreRule },
-	emitLegacyScripts: boolean,
-	vfs: vfsLib.Vfs,
-}
+export type Snapshot = common.Snapshot
+type Context = common.Context
 
 type ScriptType = "Server" | "Client" | "Module" | "Plugin"
 
@@ -85,20 +69,25 @@ local FILE_RULES: { FileRule } = {
 	{ suffix = ".luau", kind = "Module", trim = false },
 	{ suffix = ".project.json", kind = "Project", trim = true },
 	{ suffix = ".project.jsonc", kind = "Project", trim = true },
-	{ suffix = ".model.json", kind = "unsupported", trim = true },
-	{ suffix = ".model.jsonc", kind = "unsupported", trim = true },
+	{ suffix = ".model.json", kind = "JsonModel", trim = true },
+	{ suffix = ".model.jsonc", kind = "JsonModel", trim = true },
 	{ suffix = ".meta.json", kind = "ignore", trim = true },
 	{ suffix = ".meta.jsonc", kind = "ignore", trim = true },
-	{ suffix = ".json", kind = "unsupported", trim = true },
-	{ suffix = ".jsonc", kind = "unsupported", trim = true },
-	{ suffix = ".toml", kind = "unsupported", trim = false },
-	{ suffix = ".csv", kind = "unsupported", trim = false },
+	{ suffix = ".json", kind = "Json", trim = true },
+	{ suffix = ".jsonc", kind = "Json", trim = true },
+	{ suffix = ".toml", kind = "Toml", trim = false },
+	{ suffix = ".csv", kind = "Csv", trim = false },
 	{ suffix = ".txt", kind = "Text", trim = false },
-	{ suffix = ".rbxmx", kind = "unsupported", trim = false },
-	{ suffix = ".rbxm", kind = "unsupported", trim = false },
-	{ suffix = ".yml", kind = "unsupported", trim = false },
-	{ suffix = ".yaml", kind = "unsupported", trim = false },
+	{ suffix = ".rbxmx", kind = "Rbxmx", trim = false },
+	{ suffix = ".rbxm", kind = "Rbxm", trim = false },
+	{ suffix = ".yml", kind = "Yaml", trim = false },
+	{ suffix = ".yaml", kind = "Yaml", trim = false },
 }
+
+-- File middlewares by Rojo's middleware name (src/snapshot_middleware/mod.rs, enum Middleware), each in its own
+-- module under ./middleware. Scripts, projects and text files are handled here. A kind without an entry is reported
+-- as not supported yet.
+local MIDDLEWARE: { [string]: common.Middleware } = {}
 
 -- Rojo's NeedsPivotMigration workaround (src/snapshot/tree.rs): Model and its subclasses get
 -- NeedsPivotMigration = false so pivots build correctly.
@@ -113,23 +102,14 @@ local PIVOT_CLASSES: { [string]: boolean } = {
 	Status = true,
 }
 
-local function fail(message: string): never
-	error(message, 0)
-end
+local fail = common.fail
+local new = common.new
+local applyAdjacentMeta = common.applyAdjacentMeta
+local applyDirectoryMeta = common.applyDirectoryMeta
+local setAttributes = common.setAttributes
 
 local function endsWith(text: string, suffix: string): boolean
 	return #text >= #suffix and string.sub(text, -#suffix) == suffix
-end
-
-local function new(name: string, className: string, relevantPaths: { string }): Snapshot
-	return {
-		name = name,
-		className = className,
-		properties = {},
-		children = {},
-		relevantPaths = relevantPaths,
-		ignoreUnknownInstances = false,
-	}
 end
 
 local function isIgnored(context: Context, filePath: string): boolean
@@ -141,72 +121,6 @@ local function isIgnored(context: Context, filePath: string): boolean
 		end
 	end
 	return ignored
-end
-
-local function setProperty(target: Snapshot, propName: string, raw: any, origin: string)
-	local ok, value = pcall(values.resolve, target.className, propName, raw)
-	if not ok then
-		fail(`{origin}: {value}`)
-	end
-	target.properties[propName] = value
-end
-
-local function setAttributes(target: Snapshot, raw: any, origin: string)
-	local ok, value = pcall(values.resolve, "Instance", values.ATTRIBUTES, raw)
-	if not ok then
-		fail(`{origin}: {value}`)
-	end
-	target.properties[values.ATTRIBUTES] = value
-end
-
--- `<name>.meta.json` next to a file, or `init.meta.json` in a folder (meta_file.rs).
-local function applyMeta(context: Context, target: Snapshot, metaPath: string, isDirectory: boolean)
-	if vfsLib.isFile(context.vfs, metaPath) then
-		local origin = pathLib.display(metaPath)
-		local raw = jsonc.readFile(metaPath)
-		if type(raw) ~= "table" then
-			fail(`{origin}: a meta file must be a JSON object`)
-		end
-		if raw.ignoreUnknownInstances ~= nil then
-			target.ignoreUnknownInstances = raw.ignoreUnknownInstances == true
-		end
-		if isDirectory and type(raw.className) == "string" then
-			if target.className ~= "Folder" then
-				fail(
-					`{origin}: className in init.meta.json can only be specified if the affected directory would turn into a Folder instance`
-				)
-			end
-			target.className = raw.className
-		end
-		if type(raw.properties) == "table" then
-			for propName, value in raw.properties do
-				setProperty(target, propName, value, origin)
-			end
-		end
-		if type(raw.attributes) == "table" and next(raw.attributes) ~= nil then
-			setAttributes(target, raw.attributes, origin)
-		end
-	end
-	table.insert(target.relevantPaths, metaPath)
-end
-
-local function applyAdjacentMeta(context: Context, target: Snapshot, filePath: string, name: string)
-	local folder = pathLib.parent(filePath)
-	applyMeta(context, target, pathLib.join(folder, name .. ".meta.json"), false)
-	applyMeta(context, target, pathLib.join(folder, name .. ".meta.jsonc"), false)
-end
-
-local function applyDirectoryMeta(context: Context, target: Snapshot, folder: string)
-	applyMeta(context, target, pathLib.join(folder, "init.meta.json"), true)
-	applyMeta(context, target, pathLib.join(folder, "init.meta.jsonc"), true)
-end
-
-local function readSource(filePath: string): string
-	local contents = fs.readFile(filePath)
-	if not utf8.len(contents) then
-		fail(`{pathLib.display(filePath)}: not valid UTF-8`)
-	end
-	return (string.gsub(contents, "\r\n", "\n"))
 end
 
 local function snapshotScript(context: Context, filePath: string, name: string, kind: ScriptType): Snapshot
@@ -223,7 +137,7 @@ local function snapshotScript(context: Context, filePath: string, name: string, 
 		runContext = "Plugin"
 	end
 	local result = new(name, className, { filePath })
-	result.properties.Source = readSource(filePath)
+	result.properties.Source = common.readSource(filePath)
 	if runContext then
 		result.properties.RunContext = R.Enum.RunContext[runContext]
 	end
@@ -298,8 +212,6 @@ local function snapshotFile(context: Context, filePath: string): Snapshot?
 		local kind = rule.kind
 		if kind == "ignore" then
 			return nil
-		elseif kind == "unsupported" then
-			fail(`{pathLib.display(filePath)}: {rule.suffix} files are not supported by Umbilical yet`)
 		elseif kind == "Project" then
 			return (snapshotProjectFile(context, filePath, name))
 		elseif kind == "Text" then
@@ -307,8 +219,14 @@ local function snapshotFile(context: Context, filePath: string): Snapshot?
 			result.properties.Value = fs.readFile(filePath)
 			applyAdjacentMeta(context, result, filePath, name)
 			return result
+		elseif kind == "Server" or kind == "Client" or kind == "Module" or kind == "Plugin" then
+			return snapshotScript(context, filePath, name, kind :: ScriptType)
 		end
-		return snapshotScript(context, filePath, name, kind :: ScriptType)
+		local middleware = MIDDLEWARE[kind]
+		if not middleware then
+			fail(`{pathLib.display(filePath)}: {rule.suffix} files are not supported by Umbilical yet`)
+		end
+		return middleware(context, filePath, name)
 	end
 	return nil
 end

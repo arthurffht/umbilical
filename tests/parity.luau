@@ -2,14 +2,18 @@
 -- Parity gate against Rojo: builds every case with `rojo` and with Umbilical and requires the same bytes (binary
 -- places and models, sourcemaps) or the same instance tree (XML files, whose referents are random).
 --
---   lune run tests/parity.luau [--subframe <folder>] [--exe <umbilical.exe>]
+--   lune run tests/parity.luau [--subframe <folder>] [--exe <umbilical.exe>] [--only <text>] [--strict]
 --
 -- Subframe defaults to ../subframe and is skipped when absent. With --exe the compiled executable is tested
--- instead of `lune run src/main.luau`.
+-- instead of `lune run src/main.luau`. The cases also include every project of Rojo 7.7.1's own build tests
+-- (rojo-test/build-tests, cloned into build/rojo-src on first use); the ones Umbilical does not handle yet are in
+-- `PENDING` and are reported as "todo" without failing the gate, unless --strict. --only keeps the cases whose
+-- name contains the text.
 
 local fs = require("@lune/fs")
 local process = require("@lune/process")
 
+local jsonc = require("../src/lib/jsonc")
 local chunks = require("./lib/chunks")
 local compare = require("./lib/compare")
 
@@ -21,8 +25,33 @@ end
 local OUT = "build/parity"
 local subframe = option("--subframe") or "../subframe"
 local exe = option("--exe")
+local only = option("--only")
+local strict = table.find(process.args, "--strict") ~= nil
 
-type Case = { name: string, project: string, outputs: { string } }
+local ROJO_REV = "v7.7.1"
+local ROJO_SRC = "build/rojo-src"
+local BUILD_TESTS = `{ROJO_SRC}/rojo-test/build-tests`
+
+-- Rojo build tests that Umbilical does not pass yet (phase 4 empties this list).
+local PENDING: { [string]: boolean } = {
+	attributes = true,
+	csv_bug_145 = true,
+	csv_bug_147 = true,
+	csv_in_folder = true,
+	init_csv_with_children = true,
+	json_as_lua = true,
+	json_model_in_folder = true,
+	json_model_legacy_name = true,
+	rbxm_in_folder = true,
+	rbxmx_in_folder = true,
+	rbxmx_ref = true,
+	sync_rule_alone = true,
+	sync_rule_complex = true,
+	sync_rule_nested_projects = true,
+	weldconstraint = true,
+}
+
+type Case = { name: string, project: string, outputs: { string }, pending: boolean? }
 
 local cases: { Case } = {
 	{
@@ -49,6 +78,52 @@ else
 	print(`skipped Subframe: {subframe}/default.project.json not found`)
 end
 
+if not fs.isDir(BUILD_TESTS) then
+	local result = process.exec("git", {
+		"clone",
+		"--quiet",
+		"--depth",
+		"1",
+		"--branch",
+		ROJO_REV,
+		"https://github.com/rojo-rbx/rojo",
+		ROJO_SRC,
+	})
+	if not result.ok then
+		print(`cannot clone Rojo {ROJO_REV} into {ROJO_SRC}: {result.stderr}`)
+		process.exit(1)
+	end
+end
+local buildTests = fs.readDir(BUILD_TESTS)
+table.sort(buildTests)
+for _, testName in buildTests do
+	local project = `{BUILD_TESTS}/{testName}/default.project.json`
+	if not fs.isFile(project) then
+		continue
+	end
+	local ok, raw = pcall(jsonc.readFile, project)
+	local isPlace = ok
+		and type(raw) == "table"
+		and type(raw.tree) == "table"
+		and raw.tree["$className"] == "DataModel"
+	table.insert(cases, {
+		name = `rojo-{testName}`,
+		project = project,
+		outputs = if isPlace then { "rbxl" } else { "rbxm", "rbxmx" },
+		pending = PENDING[testName],
+	})
+end
+
+if only then
+	local kept: { Case } = {}
+	for _, case in cases do
+		if string.find(case.name, only, 1, true) then
+			table.insert(kept, case)
+		end
+	end
+	cases = kept
+end
+
 local SOURCEMAP_MODES = {
 	{ label = "scripts", flags = {} },
 	{ label = "all", flags = { "--include-non-scripts" } },
@@ -56,6 +131,10 @@ local SOURCEMAP_MODES = {
 }
 
 local failures = 0
+local pendingFailures = 0
+local passingPending: { string } = {}
+local currentPending = false
+local currentFailed = false
 
 local function run(program: string, args: { string }): (boolean, string, number)
 	local start = os.clock()
@@ -73,9 +152,16 @@ local function umbilical(args: { string }): (boolean, string, number)
 end
 
 local function report(ok: boolean, line: string, details: { string }?)
+	if not ok and currentPending and not strict then
+		print(`todo {line}`)
+		pendingFailures += 1
+		currentFailed = true
+		return
+	end
 	print(`{if ok then "ok  " else "FAIL"} {line}`)
 	if not ok then
 		failures += 1
+		currentFailed = true
 		local list: { string } = details or {}
 		for i, detail in list do
 			if i > 20 then
@@ -93,6 +179,8 @@ end
 fs.writeDir(OUT)
 
 for _, case in cases do
+	currentPending = case.pending == true
+	currentFailed = false
 	for _, extension in case.outputs do
 		local rojoFile = `{OUT}/{case.name}.rojo.{extension}`
 		local ownFile = `{OUT}/{case.name}.umbilical.{extension}`
@@ -153,8 +241,17 @@ for _, case in cases do
 		end
 		report(#details == 0, `{line}: same bytes, {#ownText} bytes`, details)
 	end
+	if currentPending and not currentFailed then
+		table.insert(passingPending, case.name)
+	end
 end
 
+if pendingFailures > 0 then
+	print(`todo: {pendingFailures} check(s) of pending Rojo build tests still differ`)
+end
+if #passingPending > 0 then
+	print(`pending cases that now pass (remove them from PENDING): {table.concat(passingPending, ", ")}`)
+end
 if failures > 0 then
 	print(`PARITY FAILED: {failures} check(s)`)
 	process.exit(1)
