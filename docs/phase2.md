@@ -193,7 +193,7 @@ Mutation check: a plugin that never removes unknown instances fails 8 checks (`S
 - The refusal of a published place (needs a published place open; the check is `game.PlaceId ~= 0`).
 - A Subframe-sized sync in Studio (step 5 does it).
 
-## Step 4: release workflow (2026-12-01, built and dry-run; first release not published yet)
+## Step 4: release workflow (2026-12-01, done: v0.1.0 published)
 
 - `.github/workflows/ci.yml` (push to main, pull requests; windows-latest): `scripts/check.luau --exe` (Lune
   typedefs, plugin build, format, types of the tool and of the plugin, unit tests, parity with Rojo on the fixture,
@@ -208,6 +208,11 @@ Mutation check: a plugin that never removes unknown instances fails 8 checks (`S
 The CI caught a real race in `serve` (the port opened before a cold watcher, compiling for 1.7 s, was running, so a
 change made then was lost): the watcher now starts first and one snapshot follows it.
 
-### Not verified yet
-- `rokit add arthurffht/umbilical`: needs a published release. The repository is private, so Rokit (and
-  Subframe's CI) can only download it with a GitHub token, or once the repository is public.
+### First release
+The repository was made public (so Rokit and Subframe.s CI download releases without a token) and v0.1.0 was
+published by the workflow: https://github.com/arthurffht/umbilical/releases/tag/v0.1.0 (zip 5,570,283 bytes,
+`Umbilical.rbxm`, `SHA256SUMS`). In a clean folder, `rokit trust arthurffht/umbilical` (once, as for any new tool)
+and `rokit install` installed it; that `umbilical` reports 0.1.0 and builds the Subframe place byte for byte like
+Rojo.
+
+To release: bump `VERSION` in `src/main.luau` (and in `plugin/init.server.luau`), commit, push a tag `vX.Y.Z`.
