@@ -1,6 +1,6 @@
 --!strict
 -- Builds `build/umbilical[.exe]`: darklua bundles src/ into one file (`lune build` does not follow `require`), then
--- `lune build` compiles it into a standalone executable (re-signed ad hoc on macOS).
+-- `lune build` compiles it into a standalone executable.
 --
 --   lune run scripts/exe.luau [--out <file>]
 
@@ -31,10 +31,9 @@ local start = os.clock()
 run("darklua", { "process", "src/main.luau", BUNDLE, "--config", ".darklua.json" })
 local bundled = os.clock()
 run("lune", { "build", BUNDLE, "-o", OUT })
-if platform.isMacOS() then
-	-- `lune build` appends bytecode to a signed lune binary, invalidating its signature on Apple Silicon.
-	run("codesign", { "--force", "--sign", "-", OUT })
-end
+-- `lune build` appends bytecode + `cr3sc3nt` magic after Mach-O `__LINKEDIT`, so `codesign` rejects strict
+-- validation (and rewriting the tail would break `cr3sc3nt`). Apple Silicon executes the linker-signed base
+-- binary directly; verify immediately that the produced binary launches cleanly.
 run(OUT, { "version" })
 print(
 	string.format(
