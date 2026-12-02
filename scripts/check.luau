@@ -26,6 +26,7 @@ local CODE = {
 	"src/lib",
 	"scripts",
 	"tests/unit.luau",
+	"tests/native.luau",
 	"tests/parity.luau",
 	"tests/serve.luau",
 	"tests/watch.luau",
@@ -109,6 +110,7 @@ if not fs.isDir(`{home}/.lune/.typedefs/{luneVersion}`) then
 end
 
 step("plugin build", "lune", { "run", "scripts/plugin.luau" })
+step("native helper", "lune", { "run", "scripts/native.luau" })
 step(
 	if FIX then "format" else "format check",
 	"stylua",
@@ -133,6 +135,7 @@ if defs() then
 	)
 end
 step("unit tests", "lune", { "run", "tests/unit.luau" })
+step("native helper tests (lune run)", "lune", { "run", "tests/native.luau" })
 local parityArgs = { "run", "tests/parity.luau" }
 if CORPUS then
 	table.insert(parityArgs, "--corpus")
@@ -143,6 +146,11 @@ step("watch commands (lune run)", "lune", { "run", "tests/watch.luau" })
 step("mcp end to end (lune run)", "lune", { "run", "tests/mcp.luau" })
 if EXE then
 	step("build umbilical.exe", "lune", { "run", "scripts/exe.luau" })
+	step(
+		"native helper tests (umbilical.exe)",
+		"lune",
+		{ "run", "tests/native.luau", "--exe", "build/umbilical.exe" }
+	)
 	local exeParityArgs = { "run", "tests/parity.luau", "--exe", "build/umbilical.exe" }
 	if CORPUS then
 		table.insert(exeParityArgs, "--corpus")

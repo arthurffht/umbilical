@@ -14,13 +14,13 @@ local serde = require("@lune/serde")
 local stdio = require("@lune/stdio")
 local task = require("@lune/task")
 
+local native = require("./lib/native")
 local pathLib = require("./lib/path")
 local projectLib = require("./lib/project")
 
 local cli = {}
 
 local DEFAULT_PORT = 34873
-local CSC_PATH = "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe"
 
 function cli.studioPluginsFolder(): string?
 	local okPluginDir, pluginDir = pcall(roblox.studioPluginPath)
@@ -457,12 +457,16 @@ function cli.doctor(options: {
 		)
 	end
 
-	-- 5. Windows C# compiler for zero-idle-CPU watcher
+	-- 5. Native helper (`umbilical-native`) for file watching, hidden Studio, and editor open
+	local okNative, nativeExeOrErr = pcall(native.executable)
+	local nativeExists = okNative and type(nativeExeOrErr) == "string" and fs.isFile(nativeExeOrErr)
 	add(
-		"File watcher (csc.exe)",
-		fs.isFile(CSC_PATH),
-		if fs.isFile(CSC_PATH) then "available" else `missing at {CSC_PATH}`,
-		if not fs.isFile(CSC_PATH) then "Enable .NET Framework 4.x on Windows" else nil
+		"Native helper",
+		nativeExists,
+		if nativeExists
+			then `{native.target()} ({pathLib.display(nativeExeOrErr)})`
+			else tostring(nativeExeOrErr),
+		if not nativeExists then "Run `lune run scripts/native.luau` when running from source" else nil
 	)
 
 	-- 6. Project file in current folder (or positional arg)

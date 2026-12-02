@@ -28,7 +28,7 @@ and the Studio plugin. This file is the working plan and the log of results.
 ## Work items
 | # | Item | Who | Status |
 |---|---|---|---|
-| 1 | Native helpers: Zig (Windows) and Swift (macOS) sources, `scripts/native.luau`, embedding, Windows switch | E | |
+| 1 | Native helpers: Zig (Windows) and Swift (macOS) sources, `scripts/native.luau`, embedding, Windows switch | E | done (Windows); Swift unverified on macOS |
 | 2 | Platform layer and macOS: paths, Studio, plugin folder, settings, cache; CI and release matrix (windows-latest, macos-14) | E | after 1 |
 | 3 | Speed (phase 6): `tests/bench.luau`, profiling, incremental snapshot in serve | E | |
 | 4 | Plugin: port bug, bug audit, interface and design, new features, Studio tests | E | |
@@ -44,3 +44,12 @@ and the Studio plugin. This file is the working plan and the log of results.
 - Plugin: every new feature and fixed bug has a step in `tests/studio.luau` (real hidden Studio).
 - Not verifiable here: Studio on a Mac. Decided (2026-12-02): GitHub-hosted macOS runners (Apple M1, free for public
   repositories) run every non-Studio test on each push; the Studio tests run on a rented cloud Mac once per release.
+
+## Results (2026-12-02)
+- **Item 1, native helper.** Windows: `native/windows/main.zig`, Zig 0.17.1 (downloaded and sha256-checked by
+  `scripts/native.luau`), `-O ReleaseSmall`: a 67 KB `umbilical-native.exe`, embedded in `src/generated/native.luau`
+  and extracted to `%LOCALAPPDATA%\Umbilical\umbilical-native-<hash>.exe`. Measured by `tests/native.luau`: 0.73 ms
+  median event latency, no idle CPU over 5 s, 5.05 MB of RAM (the C# watcher used 13 MB), 2,000 of 2,000 events in
+  a burst without overflow, non-ASCII paths, file and folder renames, exit on stdin close, `studio` and `open`.
+  `check.luau --exe` and `tests/studio.luau` (source and exe) green. macOS (`native/macos/main.swift`): not compiled
+  yet, item 2 builds and tests it on the macOS runner.
