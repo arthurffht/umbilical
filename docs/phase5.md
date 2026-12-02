@@ -33,13 +33,18 @@ and the Studio plugin. This file is the working plan and the log of results.
 ## Icons and the status indicator (items 7 and 8, asked 2026-12-02)
 **Item 7: every executable has its own icon, never a generic one.**
 - Sources: `assets/icon.svg` is a light glyph on a transparent background, invisible on light surfaces. Add
-  `assets/app-icon.svg` (the glyph on a dark rounded tile, padded to the macOS grid) for files and windows, and
-  `assets/tray.svg` (a simplified glyph that stays readable at 16 px) for the status icon.
+  `assets/app-icon.svg` (the glyph on a dark rounded tile, on the macOS grid) for files and windows,
+  `assets/app-icon-small.svg` (the same with solid plug halves, because the outlines blur at 16 to 24 px) and
+  `assets/tray.svg` (the solid glyph in one colour) for the status icon.
 - `scripts/icons.luau` rasterizes them with resvg (pinned release, sha256-checked, shared in the tools cache like
-  Zig) and writes committed outputs, so normal builds need no extra tool:
-  - `assets/generated/umbilical.ico` (16, 20, 24, 32, 40, 48, 64, 256 px, PNG entries), written by Luau;
-  - `assets/generated/umbilical.icns` (16 to 1024 px including @2x, PNG entries), written by Luau;
-  - tray PNGs at 16/20/24/32 px (Windows light and dark taskbar, one per state) and the macOS template image.
+  Zig) and writes committed outputs, so normal builds need no extra tool (`--check`, part of `scripts/check.luau`,
+  fails when they are stale; it also writes the review preview `build/icons-preview.{html,png}` without it):
+  - `assets/generated/umbilical.ico` (16, 20, 24, 32, 40, 48, 64, 256 px, PNG entries), written by Luau; the macOS
+    grid margin is mostly cropped;
+  - `assets/generated/umbilical.icns` (`icp4`, `icp5`, `icp6`, `ic07` to `ic14`: 16 to 1024 px, PNG entries),
+    written by Luau;
+  - tray PNGs at 16/20/24/32 px for a light and a dark taskbar, and the macOS template image (18 px and @2x). The
+    state marks come with item 8.
 - Windows:
   - `umbilical.exe` gets the icon and a VERSIONINFO (product name "Umbilical", version, description), so Explorer,
     the taskbar and Task Manager show "Umbilical" with its icon instead of Lune's.
@@ -50,11 +55,13 @@ and the Studio plugin. This file is the working plan and the log of results.
 - macOS:
   - A bare command-line binary has no icon in Finder or in the Dock; that is normal for a CLI and cannot survive
     Rokit's download anyway. Its visible identity is the helper.
-  - The helper is extracted as a minimal app bundle, `~/Library/Caches/Umbilical/Umbilical.app` (Info.plist with
-    `LSUIElement`, `Umbilical.icns`, ad hoc signed), so the menu bar item, notifications and Activity Monitor show
-    "Umbilical" with its icon.
-- Check: a unit step reads the built `umbilical.exe` resources (icon group and version strings) and the bundle's
-  Info.plist and icns; the planner shows the rendered icons at every size for review before they are committed.
+  - The helper is extracted as a minimal app bundle, `~/Library/Caches/Umbilical/Umbilical-<hash>.app` (Info.plist
+    with `LSUIElement`, `Umbilical.icns`, ad hoc signed), so the menu bar item, notifications and Activity Monitor
+    show "Umbilical" with its icon. Everything stays embedded in the single `umbilical` binary.
+- Check (`tests/lib/identity.luau`): the unit tests read the helper's resources (or its bundle), and
+  `tests/native.luau --exe` reads the built `umbilical.exe` and the helper it extracts: the icon group holds the
+  images of `umbilical.ico` and the version strings name Umbilical and the version; on macOS, `plutil`, the icns and
+  `codesign --verify`. The planner shows the rendered icons at every size for review before they are accepted.
 
 **Item 8: a status icon while Umbilical runs.**
 - `umbilical serve` (and `build --watch`, `sourcemap --watch`) start `umbilical-native tray` and send it every
@@ -110,7 +117,7 @@ with no explanation and generated notes listing commits. From v0.4.0 every relea
 | 3 | Speed (phase 6): `tests/bench.luau`, profiling, incremental snapshot in serve | E | done (build within Lune start-up of Rojo on small projects; Adonis build still slower) |
 | 4 | Plugin: port bug, bug audit, interface and design, new features, Studio tests | E | done: port fix, 7 review bugs, UI polish, pause/resume, history, errors tab, disable sync; open-in-editor left for later |
 | 5 | Bug hunt over the whole code base (read only), then fixes (`docs/phase5-review.md`) | Claude Sonnet review, E fixes | review done (25 findings); fixes in batches A and B |
-| 7 | Icons: app icon, `.ico` and `.icns`, resources in `umbilical.exe` and the helper, macOS helper bundle | E (Claude Sonnet once Gemini's quota ends) | planned |
+| 7 | Icons: app icon, `.ico` and `.icns`, resources in `umbilical.exe` and the helper, macOS helper bundle | E (Claude Sonnet once Gemini's quota ends) | done, artwork waiting for review |
 | 8 | Status icon: notification area (Windows) and menu bar (macOS) while serve or a watch runs | E (same) | planned, after 7 |
 | 9 | Release layout: clear asset names, release notes from `CHANGELOG.md`, platform table (macOS experimental), checksums and provenance | E (Claude Sonnet) | planned |
 | 6 | Review, mutations, docs, release v0.4.0 (after 7 and 8) | P | |
@@ -142,6 +149,14 @@ with no explanation and generated notes listing commits. From v0.4.0 every relea
     - **Sourcemap:** faster than Rojo 7.7.1 on every project (0.37x–0.72x; e.g. NevermoreEngine 1420 -> 724 ms, Adonis 750 -> 283 ms, Subframe 106 -> 70 ms, synth-5000 1886 -> 698 ms).
     - **Build:** faster than Rojo on NevermoreEngine (1334 -> 1045 ms), vmf-importer-plugin (103 -> 96 ms), rbx-bufferize (115 -> 96 ms), synth-5000 (1591 -> 1363 ms). Tiny/small projects (subframe 104 vs 109 ms, vesteria 237 vs 245 ms, rbx-util 123 vs 141 ms, iris 95 vs 108 ms, roblox-gear 81 vs 91 ms) sit within 5–18 ms of Rojo due to Lune's ~51 ms process startup. Adonis build improved from 1623 ms to 992 ms (vs Rojo 773 ms); the remaining gap is Lune's single-threaded `roblox.deserializeModel` (~650–785 ms across 76 `.rbxmx` files totaling 7.87 MB) plus `roblox.serializePlace` (~80 ms) compared to Rojo's `rayon` multi-threaded XML parsing.
     - **Serve (5,000-file synthetic project, 50 edits):** first sync 5280 -> 2708 ms (server ready 2352 ms); change-to-patch latency **min 33 ms, p50 48 ms, p95 66 ms, max 69 ms** (down from p50 4307 ms / p95 8417 ms; includes the 30 ms watcher quiet window), well under the 100 ms p95 gate.
+- **Item 7, icons.** Windows: `umbilical.exe` and `umbilical-native.exe` hold `RT_ICON` 1 to 8, `RT_GROUP_ICON` 1
+  and `RT_VERSION` 1 (language 1033): name and description "Umbilical", version from `src/main.luau`. Generated:
+  `umbilical.ico` 20,394 bytes, `umbilical.icns` 98,422 bytes, ten tray PNGs of 324 to 721 bytes;
+  `umbilical-native.exe` 94,720 bytes, `umbilical.exe` 15,323,624 bytes. `check.luau --exe` and `tests/studio.luau`
+  green; CI run 46998395549 green on windows-latest and macos-15, where `icons.luau --check` reproduces the
+  Windows-generated files byte for byte. Mutation: skipping the resource step of `scripts/exe.luau` fails
+  `tests/native.luau --exe` ("missing PE resource directory"). Not seen by a person: Explorer and Task Manager (the
+  icon and strings were read back through Windows' own APIs), and anything on a real Mac.
 - **Item 2, platform layer and macOS.** `src/lib/platform.luau` centralizes OS detection, cache/temp/tools dirs,
   executable suffix, Studio installs (Windows `Versions/*/RobloxStudioBeta.exe` and macOS
   `/Applications/RobloxStudio.app` then `~/Applications/RobloxStudio.app`), `ClientAppSettings.json`, content icons
