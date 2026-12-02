@@ -1,9 +1,9 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/icon-dark.svg" width="80" />
-  <source media="(prefers-color-scheme: light)" srcset="assets/icon-light.svg" width="80" />
-  <img alt="Umbilical" src="assets/icon-dark.svg" width="80" />
+  <source media="(prefers-color-scheme: dark)" srcset="assets/icon-dark.svg" width="84" />
+  <source media="(prefers-color-scheme: light)" srcset="assets/icon-light.svg" width="84" />
+  <img alt="Umbilical" src="assets/icon-dark.svg" width="84" />
 </picture>
 
 # Umbilical
@@ -12,6 +12,7 @@
 
 [![Release](https://img.shields.io/github/v/release/arthurffht/umbilical?style=flat-square&logo=github&label=release&color=f97316)](https://github.com/arthurffht/umbilical/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/arthurffht/umbilical/ci.yml?branch=main&style=flat-square&logo=githubactions&label=CI)](https://github.com/arthurffht/umbilical/actions/workflows/ci.yml)
+[![Downloads](https://img.shields.io/github/downloads/arthurffht/umbilical/total?style=flat-square&color=10b981)](https://github.com/arthurffht/umbilical/releases)
 [![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-3b82f6?style=flat-square)](LICENSE)
 [![Windows 10/11](https://img.shields.io/badge/Windows-10%20%2F%2011-0ea5e9?style=flat-square)](https://github.com/arthurffht/umbilical/releases)
 
@@ -23,16 +24,30 @@
 
 In motorsport, the umbilical is the cable plugged into a car in the garage: firmware goes in, telemetry comes out, and checks run before the car leaves the pit lane.
 
-Umbilical is a single Windows executable written in Luau on [Lune](https://lune-org.github.io/docs) that replaces Rojo for local Roblox Studio development. It reads your existing `default.project.json`, keeps Studio synced across git branch switches, streams Studio Output to your terminal, runs Studio specs and Play Solo tests from the CLI, and exposes the whole thing over [MCP](https://modelcontextprotocol.io) so AI coding agents can actually see and verify their changes.
+Umbilical is a single Windows executable written in Luau on [Lune](https://lune-org.github.io/docs) that replaces Rojo for local Roblox Studio development. It reads your existing `default.project.json`, keeps Studio synced across git branch switches, streams Studio Output to your terminal, runs Studio specs and Play Solo tests from the CLI, and exposes the whole thing over [MCP](https://modelcontextprotocol.io) so AI coding agents can see and verify their changes directly in Studio.
 
 ## Why it exists
 
-If you develop Roblox games from an external editor with Git and coding agents, four things get in the way every day:
+If you build Roblox games from an external editor with Git and coding agents, four things slow you down every day:
 
-1. **Sync breaks on big tree changes.** Switching git branches, deleting folders, or turning a folder into an `init.luau` module leaves stale instances or broken watchers. Umbilical re-snapshots the project (~38 ms) and diffs the whole tree on every batch of saves, so branch switches are ordinary patches.
+1. **Sync breaks on big tree changes.** Switching git branches, deleting folders, or turning a folder into an `init.luau` module leaves stale instances or broken watchers. Umbilical re-snapshots the project (~38 ms) and diffs the full tree on every batch of saves, so branch switches are ordinary patches.
 2. **You have to Alt-Tab to Studio to read Output or run a snippet.** `umbilical logs -f` tails `LogService.MessageOut` straight into your terminal with level and substring filters, and `umbilical eval` runs Luau in Edit mode without touching the Command Bar.
 3. **Automated Studio testing is painful.** `umbilical test` runs Edit-mode specs and real `StudioTestService:ExecutePlayModeAsync` playtests either inside the Studio you already have open (`--open`) or in a fresh hidden Studio that never steals window focus (`--hidden`).
-4. **AI agents fly blind.** With `umbilical mcp`, Claude Code, Cursor, or VS Code can wait for sync, inspect the live `DataModel`, read filtered Studio errors, run Luau in Edit mode, and execute real Play Solo checks instead of guessing.
+4. **AI agents fly blind.** With `umbilical mcp`, Claude Code, Cursor, Codex, or VS Code can wait for sync, inspect the live `DataModel`, read filtered Studio errors, run Luau in Edit mode, and execute real Play Solo checks instead of guessing.
+
+### How it compares to Rojo
+
+| Capability | Umbilical `v0.2.0` | Rojo `7.7.1` |
+|---|---|---|
+| `default.project.json`, `*.meta.json`, JSONC, `globIgnorePaths` | Byte-identical `build` & `sourcemap` | Reference implementation |
+| Live file sync to Roblox Studio (`serve`) | Full-tree diff on every save batch | Incremental middleware watcher |
+| Live `LogService.MessageOut` streaming to CLI | `umbilical logs [-f]` | — |
+| Edit-mode Luau evaluation from CLI | `umbilical eval` (no `LoadStringEnabled`) | — |
+| Automated open & hidden Studio test runner | `umbilical test --open` / `--hidden` | — |
+| Built-in MCP server for AI coding agents | `umbilical mcp` (6 tools) | — |
+| Environment health check | `umbilical doctor` | — |
+| Platforms | Windows 10/11 only | Windows, macOS, Linux |
+| Two-way sync (Studio → disk) | Not planned (one-way: disk → Studio) | Experimental / third-party |
 
 ## Install
 
@@ -44,14 +59,14 @@ umbilical plugin install
 umbilical doctor
 ```
 
-Or download `umbilical-<version>-windows-x86_64.zip` from [Releases](https://github.com/arthurffht/umbilical/releases/latest), drop `umbilical.exe` on your `PATH`, and run `umbilical plugin install`. Restart Roblox Studio once so it loads `Umbilical.rbxm` and the Dark/Light Ribbon icons.
+Or download `umbilical-0.2.0-windows-x86_64.zip` from [Releases](https://github.com/arthurffht/umbilical/releases/latest), drop `umbilical.exe` on your `PATH`, and run `umbilical plugin install`. Restart Roblox Studio once so it loads `Umbilical.rbxm` and the Dark/Light Ribbon icons.
 
 `umbilical doctor` verifies your entire setup in under a second:
 
 ```text
 umbilical doctor (v0.2.0)
   ok   Roblox Studio: 1 install(s) found (version-7f4fdf0456f844a4)
-  ok   Studio plugin: up to date (0.2.0, 26699 bytes)
+  ok   Studio plugin: up to date (0.2.0, 27130 bytes)
   ok   Plugin icons: Dark and Light icons installed
   ok   Hidden test flags: StudioDelayRenderThrottleOnFocusLoss configured
   ok   File watcher (csc.exe): available
@@ -61,7 +76,7 @@ umbilical doctor (v0.2.0)
 
 ### Migrating from Rojo
 
-Umbilical uses the same `default.project.json` format (including JSONC comments, `*.meta.json`, `globIgnorePaths`, `emitLegacyScripts`, attributes, tags, and explicit `CFrame`). Both `build` and `sourcemap` are byte-for-byte identical to Rojo 7.7.1:
+Umbilical reads the same `default.project.json` format (including JSONC comments, `*.meta.json`, `globIgnorePaths`, `emitLegacyScripts`, attributes, tags, and explicit `CFrame`). Both `build` and `sourcemap` produce byte-for-byte identical output to Rojo 7.7.1:
 
 ```bash
 umbilical build default.project.json -o build/Dev.rbxl
@@ -70,11 +85,11 @@ umbilical serve default.project.json
 ```
 
 > [!NOTE]
-> `umbilical serve` listens on `127.0.0.1:34873` by default (override with `--port` or `servePort` in your project file) so it never collides with an existing Rojo port if you compare them side by side.
+> `umbilical serve` listens on `127.0.0.1:34873` by default (override with `--port` or `servePort` in your project file) so it never collides with an existing Rojo port if you run them side by side.
 
 ## Daily workflow
 
-Keep `umbilical serve` running in one terminal (the Studio plugin connects by itself with no prompts, and only touches local places where `game.PlaceId == 0`):
+Keep `umbilical serve` running in one terminal. The Studio plugin connects automatically with no permission prompts and only syncs local places (`game.PlaceId == 0`):
 
 ```bash
 # Check what Studio has synced right now (or block until the latest edit lands)
@@ -101,19 +116,23 @@ umbilical stop
 ## Studio plugin
 
 <div align="center">
-  <img src="assets/preview-plugin.png" alt="Umbilical Studio plugin UI in floating, error, narrow sidebar, and wide bottom dock layouts" width="100%" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/preview-plugin-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/preview-plugin-light.png" />
+    <img src="assets/preview-plugin-dark.png" alt="Umbilical Studio plugin UI in floating, diagnostics error banner, narrow sidebar, and wide bottom dock layouts" width="100%" />
+  </picture>
 </div>
 
-The plugin is built to stay out of your way and look like a native Roblox Studio panel:
+The plugin is designed to stay out of your way and feel like a native Roblox Studio panel:
 
-- Flat Studio Foundation styling (`BuilderSans` + hairline dividers) with automatic Dark and Light theme switching, including separate Dark and Light Bayonet icons on the Ribbon.
-- Adapts cleanly wherever you dock it: stacked vertical layout when floating or docked in a narrow 210 px sidebar, and an automatic side-by-side split (`CONNECTION` + `ACTIVITY`) when docked horizontally at the bottom next to Output.
-- Refuses published places (`game.PlaceId ~= 0`) and Play Solo DataModels (`RunService:IsRunning()`), so you never accidentally overwrite a published game.
-- Pin a test place to its own port with the `Workspace` attribute `UmbilicalPort` (or disable sync on disposable places with `UmbilicalDisableSync = true`).
+- **Native Studio Foundation look & automatic Dark/Light themes:** `BuilderSans` typography, flat 1 px hairline dividers, Properties-style `CONNECTION` rows, scrollable `ACTIVITY` log with a one-click `Clear` button, and live Dark/Light Bayonet icon switching on `Studio.ThemeChanged`.
+- **Responsive across every dock shape:** vertical stack when floating or docked in a narrow 210 px sidebar (with compact `↻` reconnect), and an automatic side-by-side split (`CONNECTION` | `ACTIVITY`) when docked horizontally at the bottom next to Output.
+- **Safe by default:** refuses published places (`game.PlaceId ~= 0`) and Play Solo DataModels (`RunService:IsRunning()`), so you never overwrite a published experience by mistake.
+- **Per-place port isolation:** pin a test place to its own port with the `Workspace` attribute `UmbilicalPort`, or disable sync completely on disposable places with `UmbilicalDisableSync = true`.
 
 ## AI agents (MCP)
 
-Point any MCP-compatible client (Claude Code, Cursor, VS Code, etc.) at `umbilical mcp`:
+Point any MCP client at `umbilical mcp`:
 
 ```json
 {
@@ -126,7 +145,40 @@ Point any MCP-compatible client (Claude Code, Cursor, VS Code, etc.) at `umbilic
 }
 ```
 
-Pass `"args": ["mcp", "--port", "34873"]` or set `UMBILICAL_PORT` if your server runs on a custom port.
+Pass `"args": ["mcp", "--port", "34873"]` or set `UMBILICAL_PORT` if your server uses a custom port.
+
+<details>
+<summary><strong>Client setup snippets (Claude Code, Cursor, VS Code)</strong></summary>
+
+- **Claude Code:**
+  ```bash
+  claude mcp add umbilical -- umbilical mcp
+  ```
+- **Cursor** (`.cursor/mcp.json`):
+  ```json
+  {
+    "mcpServers": {
+      "umbilical": {
+        "command": "umbilical",
+        "args": ["mcp"]
+      }
+    }
+  }
+  ```
+- **VS Code** (`.vscode/mcp.json`):
+  ```json
+  {
+    "servers": {
+      "umbilical": {
+        "type": "stdio",
+        "command": "umbilical",
+        "args": ["mcp"]
+      }
+    }
+  }
+  ```
+
+</details>
 
 | Tool | Purpose |
 |---|---|
@@ -155,7 +207,7 @@ flowchart LR
   CLI -. "--hidden RunScript CLI" .-> Studio
 ```
 
-- **One binary, zero runtime dependencies.** `umbilical.exe` bundles the Luau code, the Studio plugin (`Umbilical.rbxm`), both Dark/Light icons, the hidden-Studio runner, and the C# `FileSystemWatcher` source (compiled once on first run with Windows' built-in `csc.exe` into `%LOCALAPPDATA%\Umbilical\`).
+- **One binary, zero runtime dependencies.** `umbilical.exe` bundles the Luau runtime, the Studio plugin (`Umbilical.rbxm`), both Dark/Light Bayonet icons, the hidden-Studio runner, and the C# `FileSystemWatcher` source (compiled once on first run with Windows' built-in `csc.exe` into `%LOCALAPPDATA%\Umbilical\`).
 - **Full Luau `eval` without `LoadStringEnabled`.** Snippets compile inside a temporary unparented `ModuleScript` that is immediately destroyed, giving full Luau syntax and type support in Edit mode.
 - **Unthrottled hidden playtests.** `--hidden` ensures `StudioDelayRenderThrottleOnFocusLoss` is enabled in Studio's `ClientAppSettings.json`, hides every Studio window, and returns keyboard focus to whatever you were using.
 
@@ -182,6 +234,16 @@ HTTP endpoints on `http://127.0.0.1:<port>` (full spec in [docs/protocol.md](doc
 
 </details>
 
+<details>
+<summary><strong>Troubleshooting &amp; FAQ</strong></summary>
+
+- **Plugin shows `Refused` in Studio:** Umbilical refuses to sync into published experiences (`game.PlaceId ~= 0`) so it can never overwrite live games. Build a local `.rbxl` (`umbilical build -o build/Dev.rbxl`) and open that file in Studio.
+- **Running two projects at the same time:** Give each project a different `servePort` in `default.project.json` (or `--port <N>`) and set the `Workspace` attribute `UmbilicalPort = <N>` on the local place file so each Studio window stays pinned to its own server.
+- **Plugin upgraded but UI still looks old:** Run `umbilical plugin install`, check `umbilical doctor`, and restart Roblox Studio — Studio only reloads `.rbxm` plugins on startup.
+- **Using `umbilical` on CI (no Roblox Studio installed):** `build`, `sourcemap`, `serve`, `mcp`, and `doctor` all work without Studio installed; `umbilical doctor` cleanly reports Studio as missing rather than crashing.
+
+</details>
+
 ## Benchmarks
 
 Measured on Windows 10 (i7-3770, 16 GB RAM) against [Subframe](https://github.com/arthurffht/subframe) (112 instances, 214 KB place):
@@ -191,7 +253,7 @@ Measured on Windows 10 (i7-3770, 16 GB RAM) against [Subframe](https://github.co
 | `umbilical build` (cold exe, byte-identical to Rojo 7.7.1) | 105 ms (Rojo: 97 ms) |
 | `umbilical sourcemap --include-non-scripts` | 94 ms (Rojo: 99 ms) |
 | File save → live patch delivered (includes 30 ms debounce) | 47 ms median |
-| Branch switch (41 files replaced at once) | 110–146 ms |
+| Branch switch (41 files replaced at once) | 80–146 ms |
 | Idle footprint (`umbilical serve` + C# watcher) | 0% CPU, 31 MB RAM |
 | Release archive (`umbilical-0.2.0-windows-x86_64.zip`) | 5.6 MB |
 
