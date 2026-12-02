@@ -104,6 +104,10 @@ local function encode(value: any, name: string): any
 		}
 	elseif kind == "Content" then
 		return { Content = value.Uri or "" }
+	elseif kind == "Instance" then
+		return { Ref = (value :: Instance):GetFullName() }
+	elseif kind == "nil" then
+		return { Nil = true }
 	end
 	return { Unknown = kind }
 end
@@ -187,11 +191,26 @@ while os.clock() - started < 600 do
 			task.wait(0.1)
 		end
 		local ok = acked(step.revision)
+		local targetRoot: Instance? = game
+		if step.mount == "ServerStorage" then
+			local serverStorage = game:GetService("ServerStorage")
+			local found: Instance? = nil
+			for _, child in serverStorage:GetChildren() do
+				if child.Name == step.expected.name and child.ClassName == step.expected.className then
+					found = child
+					break
+				end
+			end
+			targetRoot = found
+		end
+		local treeReport = if targetRoot
+			then report(targetRoot, step.expected)
+			else { name = step.expected.name, className = step.expected.className, missing = true }
 		post(HARNESS .. "/report", {
 			step = step.step,
 			acked = ok,
 			seconds = os.clock() - waited,
-			tree = report(game, step.expected),
+			tree = treeReport,
 		})
 	end
 	task.wait(0.1)

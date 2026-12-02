@@ -25,7 +25,20 @@
 					"Shape": { "Enum": 0 },
 				},
 			},
-			"Box": { "$className": "Model" },
+			"Box": {
+				"$className": "Model",
+				"$attributes": {
+					"Rojo_Target_PrimaryPart": "box-primary"
+				},
+				"Body": {
+					"$className": "Part",
+					"$id": "box-primary"
+				},
+				"Alt": {
+					"$className": "Part",
+					"$id": "box-alt"
+				}
+			},
 		},
 		"ReplicatedStorage": {
 			"Shared": { "$path": "src/shared" },
