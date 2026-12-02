@@ -5,6 +5,7 @@
 -- (encoded as on the wire) and unexpected children. The harness compares that with the files.
 
 local HttpService = game:GetService("HttpService")
+local Selection = game:GetService("Selection")
 
 local HARNESS = "http://127.0.0.1:__HARNESS_PORT__"
 local SERVER = "http://127.0.0.1:__SERVER_PORT__"
@@ -104,6 +105,33 @@ local function encode(value: any, name: string): any
 		}
 	elseif kind == "Content" then
 		return { Content = value.Uri or "" }
+	elseif kind == "Axes" then
+		local axes = {}
+		for _, axis in { "X", "Y", "Z" } do
+			if value[axis] then
+				table.insert(axes, axis)
+			end
+		end
+		return { Axes = axes }
+	elseif kind == "Faces" then
+		local faces = {}
+		for _, face in { "Right", "Top", "Back", "Left", "Bottom", "Front" } do
+			if value[face] then
+				table.insert(faces, face)
+			end
+		end
+		return { Faces = faces }
+	elseif kind == "Ray" then
+		return {
+			Ray = {
+				value.Origin.X,
+				value.Origin.Y,
+				value.Origin.Z,
+				value.Direction.X,
+				value.Direction.Y,
+				value.Direction.Z,
+			},
+		}
 	elseif kind == "Instance" then
 		return { Ref = (value :: Instance):GetFullName() }
 	elseif kind == "nil" then
@@ -159,8 +187,8 @@ local function report(instance: Instance, expected: any): any
 	return out
 end
 
-local function acked(revision: number): boolean
-	local status = get(SERVER .. "/status")
+local function ackedAt(baseUrl: string, revision: number): boolean
+	local status = get(baseUrl .. "/status")
 	if not status then
 		return false
 	end
@@ -170,6 +198,20 @@ local function acked(revision: number): boolean
 		end
 	end
 	return false
+end
+
+local function findPluginWidget(): DockWidgetPluginGui?
+	local guiService = game:GetService("PluginGuiService")
+	local found = guiService:FindFirstChild("Umbilical")
+	if found and found:IsA("DockWidgetPluginGui") then
+		return found
+	end
+	return nil
+end
+
+local function clickButton(_widget: DockWidgetPluginGui, btn: GuiButton)
+	btn:SetAttribute("TestClick", true)
+	task.wait(0.08)
 end
 
 emit("started")
@@ -186,32 +228,474 @@ while os.clock() - started < 600 do
 	end
 	if step.ready and step.step ~= lastStep then
 		lastStep = step.step
-		local waited = os.clock()
-		while not acked(step.revision) and os.clock() - waited < 20 do
-			task.wait(0.1)
-		end
-		local ok = acked(step.revision)
-		local targetRoot: Instance? = game
-		if step.mount == "ServerStorage" then
-			local serverStorage = game:GetService("ServerStorage")
-			local found: Instance? = nil
-			for _, child in serverStorage:GetChildren() do
-				if child.Name == step.expected.name and child.ClassName == step.expected.className then
-					found = child
+		if step.action == "checkPinnedPort" then
+			local widget = findPluginWidget()
+			if widget then
+				widget.Enabled = true
+				task.wait(0.15)
+			end
+			local portBox = if widget then widget:FindFirstChild("PortInput", true) else nil
+			local pinHintRow = if widget then widget:FindFirstChild("PinHintRow", true) else nil
+			local pinHint = if widget then widget:FindFirstChild("PinHint", true) else nil
+			local unpinBtn = if widget then widget:FindFirstChild("Unpin", true) else nil
+			local initialText = if portBox and portBox:IsA("TextBox") then portBox.Text else ""
+			local initialEditable = if portBox and portBox:IsA("TextBox") then portBox.TextEditable else nil
+			local pinHintVisible = if pinHintRow and pinHintRow:IsA("GuiObject")
+				then pinHintRow.Visible
+				else false
+			local pinHintText = if pinHint and pinHint:IsA("TextLabel") then pinHint.Text else ""
+			local unpinVisible = if unpinBtn and unpinBtn:IsA("GuiObject") then unpinBtn.Visible else false
+			local afterEditText = ""
+			if portBox and portBox:IsA("TextBox") then
+				portBox:CaptureFocus()
+				portBox.Text = tostring(step.tryPort)
+				portBox:ReleaseFocus(true)
+				task.wait(0.1)
+				afterEditText = portBox.Text
+			end
+			post(HARNESS .. "/report", {
+				step = step.step,
+				hasWidget = widget ~= nil,
+				initialText = initialText,
+				initialEditable = initialEditable,
+				pinHintVisible = pinHintVisible,
+				pinHintText = pinHintText,
+				unpinVisible = unpinVisible,
+				afterEditText = afterEditText,
+			})
+		elseif step.action == "testDisableAttribute" then
+			local widget = findPluginWidget()
+			if widget then
+				widget.Enabled = true
+			end
+			local titleLabel = if widget then widget:FindFirstChild("ProjectTitle", true) else nil
+			workspace:SetAttribute("UmbilicalDisableSync", true)
+			local t0 = os.clock()
+			while os.clock() - t0 < 5 do
+				local status = get(SERVER .. "/status")
+				if status and #status.clients == 0 then
 					break
 				end
+				task.wait(0.05)
 			end
-			targetRoot = found
+			local statusDisabled = get(SERVER .. "/status")
+			local disabledClientCount = if statusDisabled then #statusDisabled.clients else -1
+			local disabledTitle = if titleLabel and titleLabel:IsA("TextLabel") then titleLabel.Text else ""
+
+			workspace:SetAttribute("UmbilicalDisableSync", nil)
+			local t1 = os.clock()
+			while not ackedAt(SERVER, step.expectedRevision) and os.clock() - t1 < 10 do
+				task.wait(0.05)
+			end
+			local reconnected = ackedAt(SERVER, step.expectedRevision)
+			task.wait(0.1)
+			local reenabledTitle = if titleLabel and titleLabel:IsA("TextLabel") then titleLabel.Text else ""
+			post(HARNESS .. "/report", {
+				step = step.step,
+				disabledClientCount = disabledClientCount,
+				disabledTitle = disabledTitle,
+				reconnected = reconnected,
+				reenabledTitle = reenabledTitle,
+				pinnedPortAfterWsReset = workspace:GetAttribute("UmbilicalPort"),
+			})
+		elseif step.action == "testLayoutDivider" then
+			local widget = findPluginWidget()
+			if widget then
+				widget.Enabled = true
+				task.wait(0.1)
+			end
+			local root = if widget then widget:FindFirstChild("Root") else nil
+			local divider = if widget then widget:FindFirstChild("PaneDivider", true) else nil
+			local reconnectBtn = if widget then widget:FindFirstChild("Reconnect", true) else nil
+			local shortVisible: boolean? = nil
+			local wideVisible: boolean? = nil
+			local narrowReconnectText = ""
+			if root and root:IsA("GuiObject") and divider and divider:IsA("GuiObject") then
+				root.Size = UDim2.fromOffset(210, 320)
+				task.wait(0.1)
+				narrowReconnectText = if reconnectBtn and reconnectBtn:IsA("TextButton")
+					then reconnectBtn.Text
+					else ""
+				root.Size = UDim2.fromOffset(300, 110)
+				task.wait(0.1)
+				shortVisible = divider.Visible
+				root.Size = UDim2.fromOffset(600, 180)
+				task.wait(0.1)
+				wideVisible = divider.Visible
+				root.Size = UDim2.fromScale(1, 1)
+				task.wait(0.05)
+			end
+			post(HARNESS .. "/report", {
+				step = step.step,
+				shortVisible = shortVisible,
+				wideVisible = wideVisible,
+				narrowReconnectText = narrowReconnectText,
+			})
+		elseif step.action == "readUiState" then
+			local widget = findPluginWidget()
+			if widget then
+				widget.Enabled = true
+				task.wait(0.1)
+			end
+			if step.waitText then
+				local startedWait = os.clock()
+				while os.clock() - startedWait < 8 do
+					local diag = if widget then widget:FindFirstChild("Diagnostics", true) else nil
+					local msg = if diag then diag:FindFirstChild("Message") else nil
+					if
+						diag
+						and diag:IsA("GuiObject")
+						and diag.Visible == (step.expectDiagVisible == true)
+					then
+						if
+							step.waitText == ""
+							or (
+								msg
+								and msg:IsA("TextLabel")
+								and string.find(msg.Text, step.waitText, 1, true)
+							)
+						then
+							break
+						end
+					end
+					task.wait(0.05)
+				end
+			end
+			local diag = if widget then widget:FindFirstChild("Diagnostics", true) else nil
+			local diagMsg = if diag then diag:FindFirstChild("Message") else nil
+			local statusVal = if widget then widget:FindFirstChild("StatusValue", true) else nil
+			local titleLabel = if widget then widget:FindFirstChild("ProjectTitle", true) else nil
+			local lastSyncLabel = if widget then widget:FindFirstChild("LastSyncValue", true) else nil
+			local telemetryLabel = if widget then widget:FindFirstChild("TelemetryValue", true) else nil
+			post(HARNESS .. "/report", {
+				step = step.step,
+				diagVisible = if diag and diag:IsA("GuiObject") then diag.Visible else nil,
+				diagText = if diagMsg and diagMsg:IsA("TextLabel") then diagMsg.Text else "",
+				statusText = if statusVal and statusVal:IsA("TextLabel") then statusVal.Text else "",
+				titleText = if titleLabel and titleLabel:IsA("TextLabel") then titleLabel.Text else "",
+				lastSyncText = if lastSyncLabel and lastSyncLabel:IsA("TextLabel")
+					then lastSyncLabel.Text
+					else "",
+				telemetryText = if telemetryLabel and telemetryLabel:IsA("TextLabel")
+					then telemetryLabel.Text
+					else "",
+			})
+		elseif step.action == "openScriptDoc" then
+			local scriptEditor = game:GetService("ScriptEditorService")
+			local util = game:GetService("ReplicatedStorage"):FindFirstChild("Shared")
+			local target = if util then util:FindFirstChild("Util") else nil
+			local opened = false
+			if target and target:IsA("LuaSourceContainer") then
+				local okOpen = pcall(function()
+					scriptEditor:OpenScriptDocumentAsync(target)
+				end)
+				opened = okOpen and scriptEditor:FindScriptDocument(target) ~= nil
+			end
+			post(HARNESS .. "/report", {
+				step = step.step,
+				opened = opened,
+			})
+		elseif step.action == "pauseSync" then
+			local widget = findPluginWidget()
+			if widget then
+				widget.Enabled = true
+				task.wait(0.1)
+			end
+			local pauseBtn = if widget then widget:FindFirstChild("PauseBtn", true) else nil
+			local statusVal = if widget then widget:FindFirstChild("StatusValue", true) else nil
+			if widget and pauseBtn and pauseBtn:IsA("TextButton") then
+				clickButton(widget, pauseBtn)
+			end
+			post(HARNESS .. "/report", {
+				step = step.step,
+				pauseBtnText = if pauseBtn and pauseBtn:IsA("TextButton") then pauseBtn.Text else "",
+				statusText = if statusVal and statusVal:IsA("TextLabel") then statusVal.Text else "",
+			})
+		elseif step.action == "checkPausedAndResume" then
+			local widget = findPluginWidget()
+			if widget then
+				widget.Enabled = true
+				task.wait(0.1)
+			end
+			local pauseBtn = if widget then widget:FindFirstChild("PauseBtn", true) else nil
+			local statusVal = if widget then widget:FindFirstChild("StatusValue", true) else nil
+			local util = game:GetService("ReplicatedStorage"):FindFirstChild("Shared")
+			local utilInst = if util then util:FindFirstChild("Util") else nil
+			local sourceWhilePaused = if utilInst and utilInst:IsA("LuaSourceContainer")
+				then utilInst.Source
+				else ""
+			local statusWhilePaused = if statusVal and statusVal:IsA("TextLabel") then statusVal.Text else ""
+			if widget and pauseBtn and pauseBtn:IsA("TextButton") then
+				clickButton(widget, pauseBtn)
+			end
+			local t0 = os.clock()
+			while not ackedAt(SERVER, step.expectedRevision) and os.clock() - t0 < 12 do
+				task.wait(0.05)
+			end
+			local resumedAcked = ackedAt(SERVER, step.expectedRevision)
+			task.wait(0.1)
+			local sourceAfterResume = if utilInst and utilInst:IsA("LuaSourceContainer")
+				then utilInst.Source
+				else ""
+			local statusAfterResume = if statusVal and statusVal:IsA("TextLabel") then statusVal.Text else ""
+			post(HARNESS .. "/report", {
+				step = step.step,
+				sourceWhilePaused = sourceWhilePaused,
+				statusWhilePaused = statusWhilePaused,
+				resumedAcked = resumedAcked,
+				sourceAfterResume = sourceAfterResume,
+				statusAfterResume = statusAfterResume,
+				pauseBtnText = if pauseBtn and pauseBtn:IsA("TextButton") then pauseBtn.Text else "",
+			})
+		elseif step.action == "testHistory" then
+			local widget = findPluginWidget()
+			if widget then
+				widget.Enabled = true
+				task.wait(0.1)
+			end
+			local tabHist = if widget then widget:FindFirstChild("TabHistory", true) else nil
+			local histList = if widget then widget:FindFirstChild("HistoryList", true) else nil
+			local scroll = if widget then widget:FindFirstChild("ActivityScroll", true) else nil
+			if scroll and scroll:IsA("ScrollingFrame") then
+				scroll.CanvasPosition = Vector2.new(0, 0)
+			end
+			if widget and tabHist and tabHist:IsA("TextButton") then
+				clickButton(widget, tabHist)
+			end
+			local newestRow: Frame? = nil
+			local rowCount = 0
+			if histList then
+				for _, child in histList:GetChildren() do
+					if child:IsA("Frame") and child.Name == "HistoryRow" and child.Visible then
+						rowCount += 1
+						if not newestRow or child.LayoutOrder < newestRow.LayoutOrder then
+							newestRow = child
+						end
+					end
+				end
+			end
+			local headerText = ""
+			local pathsVisibleBefore = true
+			local pathsVisibleAfter = false
+			local pathsText = ""
+			if widget and newestRow then
+				local hdr = newestRow:FindFirstChild("HistoryHeader")
+				local paths = newestRow:FindFirstChild("HistoryPaths")
+				if hdr and hdr:IsA("TextButton") and paths and paths:IsA("TextLabel") then
+					headerText = hdr.Text
+					pathsVisibleBefore = paths.Visible
+					clickButton(widget, hdr)
+					pathsVisibleAfter = paths.Visible
+					pathsText = paths.Text
+				end
+			end
+			local histListVisible = if histList and histList:IsA("GuiObject") then histList.Visible else false
+			local tabAct = if widget then widget:FindFirstChild("TabActivity", true) else nil
+			if widget and tabAct and tabAct:IsA("TextButton") then
+				clickButton(widget, tabAct)
+			end
+			post(HARNESS .. "/report", {
+				step = step.step,
+				histListVisible = histListVisible,
+				rowCount = rowCount,
+				headerText = headerText,
+				pathsVisibleBefore = pathsVisibleBefore,
+				pathsVisibleAfter = pathsVisibleAfter,
+				pathsText = pathsText,
+			})
+		elseif step.action == "testErrorDetails" then
+			local widget = findPluginWidget()
+			if widget then
+				widget.Enabled = true
+				task.wait(0.1)
+			end
+			Selection:Set({})
+			local tabErr = if widget then widget:FindFirstChild("TabErrors", true) else nil
+			local errList = if widget then widget:FindFirstChild("ErrorsList", true) else nil
+			local scroll = if widget then widget:FindFirstChild("ActivityScroll", true) else nil
+			if scroll and scroll:IsA("ScrollingFrame") then
+				scroll.CanvasPosition = Vector2.new(0, 0)
+			end
+			if widget and tabErr and tabErr:IsA("TextButton") then
+				clickButton(widget, tabErr)
+			end
+			local firstErrRow: TextButton? = nil
+			local errRowCount = 0
+			if errList then
+				for _, child in errList:GetChildren() do
+					if child:IsA("TextButton") and child.Name == "ErrorRow" and child.Visible then
+						errRowCount += 1
+						if not firstErrRow or child.LayoutOrder < firstErrRow.LayoutOrder then
+							firstErrRow = child
+						end
+					end
+				end
+			end
+			local errMsgText = ""
+			local errHintText = ""
+			if widget and firstErrRow then
+				local msgLbl = firstErrRow:FindFirstChild("ErrorMsg")
+				local hintLbl = firstErrRow:FindFirstChild("ErrorHint")
+				errMsgText = if msgLbl and msgLbl:IsA("TextLabel") then msgLbl.Text else ""
+				errHintText = if hintLbl and hintLbl:IsA("TextLabel") then hintLbl.Text else ""
+				clickButton(widget, firstErrRow)
+			end
+			local selected = Selection:Get()
+			local selectedPath = if #selected > 0 then selected[1]:GetFullName() else ""
+			local errListVisible = if errList and errList:IsA("GuiObject") then errList.Visible else false
+			local tabAct = if widget then widget:FindFirstChild("TabActivity", true) else nil
+			if widget and tabAct and tabAct:IsA("TextButton") then
+				clickButton(widget, tabAct)
+			end
+			post(HARNESS .. "/report", {
+				step = step.step,
+				errListVisible = errListVisible,
+				errRowCount = errRowCount,
+				errMsgText = errMsgText,
+				errHintText = errHintText,
+				selectedPath = selectedPath,
+			})
+		elseif step.action == "testDisableToggle" then
+			local widget = findPluginWidget()
+			if widget then
+				widget.Enabled = true
+				task.wait(0.1)
+			end
+			local disableBtn = if widget then widget:FindFirstChild("DisableBtn", true) else nil
+			local confirmRow = if widget then widget:FindFirstChild("DisableConfirmRow", true) else nil
+			local confirmBtn = if widget then widget:FindFirstChild("ConfirmDisable", true) else nil
+			if widget and disableBtn and disableBtn:IsA("TextButton") then
+				clickButton(widget, disableBtn)
+			end
+			local confirmVisible = if confirmRow and confirmRow:IsA("GuiObject")
+				then confirmRow.Visible
+				else false
+			local attrBeforeConfirm = workspace:GetAttribute("UmbilicalDisableSync")
+			if widget and confirmBtn and confirmBtn:IsA("TextButton") then
+				clickButton(widget, confirmBtn)
+			end
+			local t0 = os.clock()
+			while os.clock() - t0 < 5 do
+				local st = get(SERVER .. "/status")
+				if st and #st.clients == 0 then
+					break
+				end
+				task.wait(0.05)
+			end
+			local stDisabled = get(SERVER .. "/status")
+			local disabledClientCount = if stDisabled then #stDisabled.clients else -1
+			local attrAfterConfirm = workspace:GetAttribute("UmbilicalDisableSync")
+			local btnTextWhileDisabled = if disableBtn and disableBtn:IsA("TextButton")
+				then disableBtn.Text
+				else ""
+			if widget and disableBtn and disableBtn:IsA("TextButton") then
+				clickButton(widget, disableBtn)
+			end
+			local t1 = os.clock()
+			while not ackedAt(SERVER, step.expectedRevision) and os.clock() - t1 < 12 do
+				task.wait(0.05)
+			end
+			local reconnected = ackedAt(SERVER, step.expectedRevision)
+			task.wait(0.1)
+			local attrAfterEnable = workspace:GetAttribute("UmbilicalDisableSync")
+			local btnTextAfterEnable = if disableBtn and disableBtn:IsA("TextButton")
+				then disableBtn.Text
+				else ""
+			post(HARNESS .. "/report", {
+				step = step.step,
+				confirmVisible = confirmVisible,
+				attrBeforeConfirm = attrBeforeConfirm,
+				attrAfterConfirm = attrAfterConfirm,
+				disabledClientCount = disabledClientCount,
+				btnTextWhileDisabled = btnTextWhileDisabled,
+				reconnected = reconnected,
+				attrAfterEnable = attrAfterEnable,
+				btnTextAfterEnable = btnTextAfterEnable,
+			})
+		elseif step.action == "portSwitch" then
+			local widget = findPluginWidget()
+			if widget then
+				widget.Enabled = true
+			end
+			workspace:SetAttribute("UmbilicalPort", nil)
+			task.wait(0.15)
+			local portBox = if widget then widget:FindFirstChild("PortInput", true) else nil
+			local pinHintRow = if widget then widget:FindFirstChild("PinHintRow", true) else nil
+			local unpinBtn = if widget then widget:FindFirstChild("Unpin", true) else nil
+			local unpinnedEditable = if portBox and portBox:IsA("TextBox") then portBox.TextEditable else nil
+			local unpinnedHintVisible = if pinHintRow and pinHintRow:IsA("GuiObject")
+				then pinHintRow.Visible
+				else true
+			local unpinnedBtnVisible = if unpinBtn and unpinBtn:IsA("GuiObject")
+				then unpinBtn.Visible
+				else true
+			local t0 = os.clock()
+			if portBox and portBox:IsA("TextBox") then
+				portBox:CaptureFocus()
+				portBox.Text = tostring(step.newPort)
+				portBox:ReleaseFocus(true)
+			end
+			local targetUrl = `http://127.0.0.1:{step.newPort}`
+			while not ackedAt(targetUrl, step.expectedRevision) and os.clock() - t0 < 12 do
+				task.wait(0.05)
+			end
+			local ok = ackedAt(targetUrl, step.expectedRevision)
+			local elapsed = os.clock() - t0
+			local oldClientCount = -1
+			if step.oldPort then
+				local oldUrl = `http://127.0.0.1:{step.oldPort}`
+				local dropWait = os.clock()
+				while os.clock() - dropWait < 5 do
+					local stOld = get(oldUrl .. "/status")
+					if stOld and #stOld.clients == 0 then
+						break
+					end
+					task.wait(0.05)
+				end
+				local stOld = get(oldUrl .. "/status")
+				oldClientCount = if stOld then #stOld.clients else -1
+			end
+			local finalText = if portBox and portBox:IsA("TextBox") then portBox.Text else ""
+			post(HARNESS .. "/report", {
+				step = step.step,
+				acked = ok,
+				seconds = elapsed,
+				oldClientCount = oldClientCount,
+				unpinnedEditable = unpinnedEditable,
+				unpinnedHintVisible = unpinnedHintVisible,
+				unpinnedBtnVisible = unpinnedBtnVisible,
+				finalText = finalText,
+				tree = report(game, step.expected),
+			})
+		else
+			local serverUrl = if step.port then `http://127.0.0.1:{step.port}` else SERVER
+			local waited = os.clock()
+			while not ackedAt(serverUrl, step.revision) and os.clock() - waited < 20 do
+				task.wait(0.1)
+			end
+			local ok = ackedAt(serverUrl, step.revision)
+			local targetRoot: Instance? = game
+			if step.mount == "ServerStorage" then
+				local serverStorage = game:GetService("ServerStorage")
+				local found: Instance? = nil
+				for _, child in serverStorage:GetChildren() do
+					if child.Name == step.expected.name and child.ClassName == step.expected.className then
+						found = child
+						break
+					end
+				end
+				targetRoot = found
+			end
+			local treeReport = if targetRoot
+				then report(targetRoot, step.expected)
+				else { name = step.expected.name, className = step.expected.className, missing = true }
+			post(HARNESS .. "/report", {
+				step = step.step,
+				acked = ok,
+				seconds = os.clock() - waited,
+				tree = treeReport,
+			})
 		end
-		local treeReport = if targetRoot
-			then report(targetRoot, step.expected)
-			else { name = step.expected.name, className = step.expected.className, missing = true }
-		post(HARNESS .. "/report", {
-			step = step.step,
-			acked = ok,
-			seconds = os.clock() - waited,
-			tree = treeReport,
-		})
 	end
 	task.wait(0.1)
 end

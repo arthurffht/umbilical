@@ -119,6 +119,9 @@ One key naming the type:
 | `{ "Font": [family, "Bold", "Italic"] }` | `Font.new(family, Enum.FontWeight.Bold, Enum.FontStyle.Italic)` |
 | `{ "PhysicalProperties": [density, friction, elasticity, frictionWeight, elasticityWeight] }` | PhysicalProperties |
 | `{ "Content": "rbxassetid://1" }` | Content from a URI |
+| `{ "Axes": ["X", "Y", "Z"] }` | `Axes.new(Enum.Axis.X, ...)` |
+| `{ "Faces": ["Right", "Top", "Back", "Left", "Bottom", "Front"] }` | `Faces.new(Enum.NormalId.Right, ...)` |
+| `{ "Ray": [ox, oy, oz, dx, dy, dz] }` | `Ray.new(Vector3.new(ox, oy, oz), Vector3.new(dx, dy, dz))` |
 | `{ "Ref": "<id>" }` | instance with tree id `<id>` (`null` for none; `reset` clears it). Applied after all instances in a `sync` or `patch` exist. |
 | `{ "Attributes": { "name": <value>, ... } }` | the property `Attributes`: the instance's whole attribute set |
 | `{ "Tags": ["a", "b"] }` | the property `Tags`: the instance's whole tag set |

@@ -335,6 +335,23 @@ local function compare(
 		end
 		local expected = wire.encode(value, name)
 		local actual = report.properties[name]
+		if
+			where == "game.Workspace"
+			and name == "Attributes"
+			and type(actual) == "table"
+			and type(actual.Attributes) == "table"
+		then
+			local filtered = table.clone(actual.Attributes)
+			for k in actual.Attributes do
+				if
+					string.sub(k, 1, 9) == "Umbilical"
+					and (not expected.Attributes or expected.Attributes[k] == nil)
+				then
+					filtered[k] = nil
+				end
+			end
+			actual = { Attributes = filtered }
+		end
 		local same = close(expected, actual)
 		if not same and expected.Tags and actual and actual.Tags then
 			-- Studio returns tags sorted.
@@ -399,7 +416,8 @@ local function compareSnapshot(
 	return diffs, extras, countRefs(refs)
 end
 
-type Step = { name: string, mutate: (() -> ())?, restart: boolean?, minRefs: number? }
+type Step =
+	{ name: string, mutate: (() -> ())?, restart: boolean?, minRefs: number?, afterCheck: (() -> ())? }
 
 local function write(file: string, contents: string)
 	local full = ROOT .. "/" .. file
@@ -408,6 +426,17 @@ local function write(file: string, contents: string)
 		fs.writeDir(parent)
 	end
 	fs.writeFile(full, contents)
+end
+
+local STARTER_PLAYER_BLOCK = '\t\t"StarterPlayer": {\n'
+	.. '\t\t\t"$properties": { "CameraMaxZoomDistance": 64 },\n'
+	.. '\t\t\t"StarterPlayerScripts": {\n'
+	.. '\t\t\t\t"Client": { "$path": "src/client" },\n'
+	.. "\t\t\t},\n"
+	.. "\t\t},\n"
+
+local function readProjectNormalized(): string
+	return (string.gsub(fs.readFile(PROJECT), "\r\n", "\n"))
 end
 
 local fixtureSteps: { Step } = {
@@ -491,6 +520,126 @@ local fixtureSteps: { Step } = {
 }
 ]]
 			)
+		end,
+	},
+	{
+		name = "workspace attributes added (preserves UmbilicalPort)",
+		mutate = function()
+			local updated, count = string.gsub(
+				readProjectNormalized(),
+				'"$properties": { "Gravity": 50, "StreamingEnabled": true, "UseFixedSimulation": "Enabled" },',
+				'"$properties": { "Gravity": 50, "StreamingEnabled": true, "UseFixedSimulation": "Enabled" }, "$attributes": { "TestWsAttr": "keepme" },'
+			)
+			assert(count == 1, "expected Workspace properties in project")
+			fs.writeFile(PROJECT, updated)
+		end,
+	},
+	{
+		name = "workspace attributes reset cleanly (service reset)",
+		mutate = function()
+			local updated, count =
+				string.gsub(readProjectNormalized(), ', "$attributes": { "TestWsAttr": "keepme" }', "")
+			assert(count == 1, "expected TestWsAttr in project")
+			fs.writeFile(PROJECT, updated)
+		end,
+	},
+	{
+		name = "big batch add (80 scripts, yielding + ChangeHistoryService)",
+		mutate = function()
+			for i = 1, 80 do
+				write(`src/shared/BigBatch/M{i}.luau`, `return {i}\n`)
+			end
+		end,
+	},
+	{
+		name = "big batch delete (80 scripts)",
+		mutate = function()
+			fs.removeDir(ROOT .. "/src/shared/BigBatch")
+		end,
+	},
+	{
+		name = "Axes, Faces, and Ray properties sync via Wire.luau",
+		mutate = function()
+			write(
+				"src/shared/WireTypes.model.json",
+				[[{
+	"className": "Folder",
+	"children": [
+		{ "name": "Arc", "className": "ArcHandles", "properties": { "Axes": { "Axes": ["X", "Z"] } } },
+		{ "name": "Face", "className": "Handles", "properties": { "Faces": { "Faces": ["Front", "Top"] } } },
+		{ "name": "RayVal", "className": "RayValue", "properties": { "Value": { "Ray": { "origin": [1, 2, 3], "direction": [0, 1, 0] } } } }
+	]
+}
+]]
+			)
+		end,
+	},
+	{
+		name = "remove StarterPlayer service clears managed children without error",
+		mutate = function()
+			local text = readProjectNormalized()
+			local updated, count = string.gsub(text, STARTER_PLAYER_BLOCK, "")
+			assert(count == 1, "expected StarterPlayer block in project")
+			fs.writeFile(PROJECT, updated)
+		end,
+		afterCheck = function()
+			local req: net.FetchParams = {
+				url = `http://127.0.0.1:{SERVER_PORT}/tree`,
+				method = "POST",
+				headers = { ["content-type"] = "application/json" } :: net.HttpHeaderMap,
+				body = '{"path":"StarterPlayer.StarterPlayerScripts","depth":1}',
+			}
+			local okReq, res = pcall(net.request, req)
+			local okDec, data = pcall(serde.decode, "json" :: "json", if okReq then res.body else "{}")
+			local hasClient = false
+			if okReq and res.ok and okDec and data.tree and data.tree.root and data.tree.root.children then
+				for _, child in data.tree.root.children do
+					if child.name == "Client" then
+						hasClient = true
+					end
+				end
+			end
+			check(
+				"StarterPlayer removal cleared StarterPlayerScripts.Client",
+				okReq and res.ok and okDec and not hasClient,
+				if okReq then res.body else tostring(res)
+			)
+		end,
+	},
+	{
+		name = "restore StarterPlayer service hydrates StarterPlayerScripts cleanly",
+		mutate = function()
+			local text = readProjectNormalized()
+			local updated, count =
+				string.gsub(text, '\t\t"StarterGui": {', STARTER_PLAYER_BLOCK .. '\t\t"StarterGui": {')
+			assert(count == 1, "expected StarterGui block in project")
+			fs.writeFile(PROJECT, updated)
+		end,
+	},
+	{
+		name = "set Lighting.Brightness and ReplicatedStorage attribute",
+		mutate = function()
+			local text = readProjectNormalized()
+			text = string.gsub(
+				text,
+				'"ClockTime": 14, "Ambient": %[0.2, 0.2, 0.2%]',
+				'"ClockTime": 14, "Ambient": [0.2, 0.2, 0.2], "Brightness": 5'
+			)
+			text = string.gsub(
+				text,
+				'"ReplicatedStorage": {\n',
+				'"ReplicatedStorage": {\n\t\t\t"$attributes": { "TempAttr": 42 },\n'
+			)
+			fs.writeFile(PROJECT, text)
+		end,
+	},
+	{
+		name = "reset Lighting.Brightness and ReplicatedStorage last attribute cleanly",
+		mutate = function()
+			local text = readProjectNormalized()
+			text = string.gsub(text, ', "Brightness": 5', "")
+			text = string.gsub(text, '\t\t\t"$attributes": { "TempAttr": 42 },\n', "")
+			fs.writeFile(PROJECT, text)
 		end,
 	},
 	{
@@ -655,17 +804,28 @@ local function runStepList(
 		if step.minRefs then
 			check(`{step.name} checked >= {step.minRefs} Ref(s)`, refCount >= step.minRefs, `got {refCount}`)
 		end
+		local stepStatus = serverStatusAt(serverPort)
+		local stepApplyErrors: { string } = {}
+		for _, client in (if stepStatus then stepStatus.clients else {}) do
+			for _, err in (client.errors or {}) do
+				table.insert(stepApplyErrors, err)
+			end
+		end
 		check(
 			string.format(
 				"%s (in Studio %.0f ms after the change)",
 				step.name,
 				(os.clock() - mutatedAt) * 1000
 			),
-			report.acked and #diffs == 0,
+			report.acked and #diffs == 0 and #stepApplyErrors == 0,
 			if not report.acked
 				then "the plugin never acknowledged"
+				elseif #stepApplyErrors > 0 then "apply errors: " .. table.concat(stepApplyErrors, "; ")
 				else table.concat(diffs, "; ", 1, math.min(#diffs, 6))
 		)
+		if step.afterCheck then
+			step.afterCheck()
+		end
 	end
 end
 
@@ -815,6 +975,57 @@ if FIXTURE and studioOut == nil then
 			not okRuntime and string.find(tostring(rtData.error or ""), "deliberate-boom", 1, true) ~= nil,
 			serde.encode("json", rtData)
 		)
+
+		-- Verify service property reset actually restored Lighting.Brightness and zero apply errors occurred.
+		local okReset, resetData = postJson(baseUrl .. "/eval", {
+			code = [[
+				return {
+					brightness = game:GetService("Lighting").Brightness,
+					tempAttr = game:GetService("ReplicatedStorage"):GetAttribute("TempAttr"),
+				}
+			]],
+		})
+		local stCheck = serverStatus()
+		local zeroApplyErrors = stCheck ~= nil and #stCheck.clients >= 1 and #stCheck.clients[1].errors == 0
+		check(
+			"Audit: service property reset restored Lighting.Brightness and ReplicatedStorage attributes with 0 errors",
+			okReset
+				and resetData.ok
+				and resetData.result.value.brightness ~= 5
+				and resetData.result.value.tempAttr == nil
+				and zeroApplyErrors,
+			serde.encode("json", { resetData = resetData, status = stCheck })
+		)
+
+		-- Non-UTF-8 output: eval must return promptly (not timeout) and logs must not stall behind bad bytes.
+		local okUtf8, utf8Data =
+			postJson(baseUrl .. "/eval", { code = "return string.char(255)", timeout = 5 })
+		check(
+			"Audit: POST /eval handles non-UTF-8 return value without timing out",
+			okUtf8 and utf8Data.ok == true and type(utf8Data.result.value) == "string",
+			serde.encode("json", utf8Data)
+		)
+
+		local okLogUtf8, logUtf8Data = postJson(baseUrl .. "/eval", {
+			code = [[
+				print("bad-utf8:" .. string.char(255))
+				print("after-bad-utf8")
+				return true
+			]],
+			timeout = 5,
+		})
+		task.wait(0.35)
+		local afterBadRes = net.request(baseUrl .. "/logs?contains=after-bad-utf8")
+		local afterBadData = serde.decode("json", afterBadRes.body)
+		check(
+			"Audit: non-UTF-8 log line is sanitized/dropped so subsequent logs still stream to /logs",
+			okLogUtf8
+				and logUtf8Data.ok == true
+				and afterBadRes.ok
+				and type(afterBadData.entries) == "table"
+				and #afterBadData.entries >= 1,
+			afterBadRes.body
+		)
 	end
 
 	-- 4. `umbilical test --open` with Edit eval + real Play Solo (StudioTestService:ExecutePlayModeAsync)
@@ -910,6 +1121,399 @@ end
 			mcpStatus.ok and got100,
 			mcpOut
 		)
+	end
+
+	-- 6. Audit checks: dynamic UmbilicalDisableSync toggle, PaneDivider layout, open-script interleave, and serverError clear on sync.
+	do
+		local function waitAuditReport(stepId: number, timeout: number): any?
+			local s = os.clock()
+			while harness.getReport(stepId) == nil and os.clock() - s < timeout and getStudioOut() == nil do
+				task.wait(0.05)
+			end
+			return harness.getReport(stepId)
+		end
+		local stNow = serverStatus()
+		local revNow = if stNow then stNow.revision else 1
+		harness.setCurrent({
+			ready = true,
+			step = 99,
+			action = "testDisableAttribute",
+			expectedRevision = revNow,
+		})
+		local disRep = waitAuditReport(99, 20)
+		local disOk = disRep ~= nil
+			and disRep.disabledClientCount == 0
+			and disRep.disabledTitle == "Sync Disabled"
+			and disRep.reconnected == true
+			and disRep.reenabledTitle == "Fixture"
+			and disRep.pinnedPortAfterWsReset == SERVER_PORT
+		check(
+			"Audit: UmbilicalDisableSync toggles dynamically and Workspace reset preserves UmbilicalPort",
+			disOk,
+			if disRep then serde.encode("json", disRep) else "no report"
+		)
+
+		harness.setCurrent({
+			ready = true,
+			step = 98,
+			action = "testLayoutDivider",
+		})
+		local divRep = waitAuditReport(98, 15)
+		check(
+			"Audit: UI PaneDivider becomes visible again in wide horizontal split after short layout",
+			divRep ~= nil
+				and divRep.shortVisible == false
+				and divRep.wideVisible == true
+				and divRep.narrowReconnectText == "↻",
+			if divRep then serde.encode("json", divRep) else "no report"
+		)
+
+		-- Open Util in ScriptEditorService so UpdateSourceAsync yields, then rapidly send patch + root-change sync.
+		harness.setCurrent({
+			ready = true,
+			step = 97,
+			action = "openScriptDoc",
+		})
+		local openRep = waitAuditReport(97, 15)
+		check(
+			"Audit: opened Util in ScriptEditorService for interleave check",
+			openRep ~= nil and openRep.opened == true,
+			if openRep then serde.encode("json", openRep) else "no report"
+		)
+		write("src/shared/Util.luau", "return 'interleave-step-1'\n")
+		task.wait(0.05)
+		write("src/shared/InterleaveNew.luau", "return 99\n")
+		task.wait(0.05)
+		local stBefore = serverStatus()
+		local beforeWaitRev = if stBefore then stBefore.revision else 0
+		local okWait, waitData = postJson(baseUrl .. "/sync/wait", { timeout = 15 })
+		local treeOk, treeData = postJson(baseUrl .. "/tree", {
+			path = "ReplicatedStorage.Shared.InterleaveNew",
+			depth = 0,
+		})
+		local utilOk, utilData = postJson(baseUrl .. "/tree", {
+			path = "ReplicatedStorage.Shared.Util",
+			depth = 0,
+		})
+		local stInterleave = serverStatus()
+		local interleaveClean = okWait
+			and waitData.ok == true
+			and treeOk
+			and treeData.ok == true
+			and utilOk
+			and utilData.ok == true
+			and string.find(
+				tostring(utilData.tree.root.properties.Source or ""),
+				"interleave-step-1",
+				1,
+				true
+			) ~= nil
+			and stInterleave ~= nil
+			and #stInterleave.clients >= 1
+			and stInterleave.clients[1].ackedRevision >= beforeWaitRev
+			and #stInterleave.clients[1].errors == 0
+		check(
+			"Audit: queued sync/patch applies in order while ScriptEditorService yields",
+			interleaveClean,
+			serde.encode("json", { waitData = waitData, treeData = treeData, utilData = utilData })
+		)
+
+		-- Break default.project.json -> serverError banner shows; fix with root rename (triggers full sync) -> clears.
+		local savedGoodProject = fs.readFile(PROJECT)
+		fs.writeFile(PROJECT, "{ broken")
+		harness.setCurrent({
+			ready = true,
+			step = 96,
+			action = "readUiState",
+			expectDiagVisible = true,
+			waitText = "Project error",
+		})
+		local errBannerRep = waitAuditReport(96, 15)
+		check(
+			"Audit: broken project shows Project error banner and Sync Error status",
+			errBannerRep ~= nil
+				and errBannerRep.diagVisible == true
+				and string.find(tostring(errBannerRep.diagText or ""), "Project error", 1, true) ~= nil
+				and string.find(tostring(errBannerRep.statusText or ""), "Sync Error", 1, true) ~= nil,
+			if errBannerRep then serde.encode("json", errBannerRep) else "no report"
+		)
+
+		-- Rename root so serve sends a full `sync` (not a `patch`), verifying `sync` clears `serverError`.
+		fs.writeFile(
+			PROJECT,
+			(string.gsub(savedGoodProject, '"name": "Fixture"', '"name": "FixtureCleared"'))
+		)
+		postJson(baseUrl .. "/sync/wait", { timeout = 15 })
+		harness.setCurrent({
+			ready = true,
+			step = 95,
+			action = "readUiState",
+			expectDiagVisible = false,
+			waitText = "",
+		})
+		local clearedBannerRep = waitAuditReport(95, 15)
+		check(
+			"Audit: full sync clears serverError banner and restores In Sync status",
+			clearedBannerRep ~= nil
+				and clearedBannerRep.diagVisible == false
+				and string.find(tostring(clearedBannerRep.statusText or ""), "In Sync", 1, true) ~= nil
+				and string.find(tostring(clearedBannerRep.lastSyncText or ""), "ms)", 1, true) ~= nil,
+			if clearedBannerRep then serde.encode("json", clearedBannerRep) else "no report"
+		)
+
+		-- 6b. Feature 4a: Pause / Resume sync for this session.
+		harness.setCurrent({
+			ready = true,
+			step = 94,
+			action = "pauseSync",
+		})
+		local pauseRep = waitAuditReport(94, 15)
+		check(
+			"Feature 4a: Pause button pauses sync and shows Paused state",
+			pauseRep ~= nil
+				and pauseRep.pauseBtnText == "Resume"
+				and string.find(tostring(pauseRep.statusText or ""), "Paused", 1, true) ~= nil,
+			if pauseRep then serde.encode("json", pauseRep) else "no report"
+		)
+
+		local stPausedBefore = serverStatus()
+		local revBeforePauseEdit = if stPausedBefore then stPausedBefore.revision else 0
+		write("src/shared/Util.luau", "return 'while-paused-update'\n")
+		local waitRev = os.clock()
+		while os.clock() - waitRev < 10 do
+			local stNow2 = serverStatus()
+			if stNow2 and stNow2.revision > revBeforePauseEdit then
+				break
+			end
+			task.wait(0.05)
+		end
+		task.wait(0.35)
+		local stAfterPauseEdit = serverStatus()
+		local targetResumeRev = if stAfterPauseEdit then stAfterPauseEdit.revision else revBeforePauseEdit + 1
+		local clientAckedWhilePaused = if stAfterPauseEdit and #stAfterPauseEdit.clients >= 1
+			then (stAfterPauseEdit.clients[1].ackedRevision or 0)
+			else 0
+		harness.setCurrent({
+			ready = true,
+			step = 93,
+			action = "checkPausedAndResume",
+			expectedRevision = targetResumeRev,
+		})
+		local resumeRep = waitAuditReport(93, 20)
+		check(
+			"Feature 4a: Paused defers patches (pending count) and Resume requests full sync",
+			resumeRep ~= nil
+				and clientAckedWhilePaused < targetResumeRev
+				and string.find(tostring(resumeRep.sourceWhilePaused or ""), "while-paused-update", 1, true) == nil
+				and string.find(tostring(resumeRep.statusWhilePaused or ""), "pending", 1, true) ~= nil
+				and resumeRep.resumedAcked == true
+				and string.find(tostring(resumeRep.sourceAfterResume or ""), "while-paused-update", 1, true) ~= nil
+				and resumeRep.pauseBtnText == "Pause"
+				and string.find(tostring(resumeRep.statusAfterResume or ""), "In Sync", 1, true) ~= nil,
+			if resumeRep then serde.encode("json", resumeRep) else "no report"
+		)
+
+		-- 6c. Feature 4b: Sync history (last 20 revisions, expandable touched paths).
+		write("src/shared/HistoryTarget.luau", "return 'hist'\n")
+		postJson(baseUrl .. "/sync/wait", { timeout = 15 })
+		harness.setCurrent({
+			ready = true,
+			step = 92,
+			action = "testHistory",
+		})
+		local histRep = waitAuditReport(92, 15)
+		check(
+			"Feature 4b: History tab lists recent revisions and expands to show touched instance paths",
+			histRep ~= nil
+				and histRep.histListVisible == true
+				and (histRep.rowCount or 0) >= 1
+				and (histRep.rowCount or 99) <= 20
+				and histRep.pathsVisibleBefore == false
+				and histRep.pathsVisibleAfter == true
+				and string.find(tostring(histRep.pathsText or ""), "HistoryTarget", 1, true) ~= nil,
+			if histRep then serde.encode("json", histRep) else "no report"
+		)
+
+		-- 6d. Feature 4c: Error details + click selects instance in Explorer (Selection:Set).
+		write("src/shared/TooLong.luau", string.rep("--x\n", 50000))
+		postJson(baseUrl .. "/sync/wait", { timeout = 15 })
+		harness.setCurrent({
+			ready = true,
+			step = 91,
+			action = "testErrorDetails",
+		})
+		local errDetRep = waitAuditReport(91, 15)
+		check(
+			"Feature 4c: Errors tab lists apply errors and clicking selects the instance in Explorer",
+			errDetRep ~= nil
+				and errDetRep.errListVisible == true
+				and (errDetRep.errRowCount or 0) >= 1
+				and string.find(tostring(errDetRep.errMsgText or ""), "TooLong", 1, true) ~= nil
+				and string.find(tostring(errDetRep.selectedPath or ""), "TooLong", 1, true) ~= nil,
+			if errDetRep then serde.encode("json", errDetRep) else "no report"
+		)
+		fs.removeFile(ROOT .. "/src/shared/TooLong.luau")
+		postJson(baseUrl .. "/sync/wait", { timeout = 15 })
+
+		-- 6e. Feature 4e: Disable sync toggle with confirmation, and re-enable.
+		local stBeforeDisable = serverStatus()
+		local revBeforeDisable = if stBeforeDisable then stBeforeDisable.revision else 1
+		harness.setCurrent({
+			ready = true,
+			step = 90,
+			action = "testDisableToggle",
+			expectedRevision = revBeforeDisable,
+		})
+		local disTogRep = waitAuditReport(90, 20)
+		check(
+			"Feature 4e: Disable Sync requires confirmation, sets UmbilicalDisableSync, and re-enables cleanly",
+			disTogRep ~= nil
+				and disTogRep.confirmVisible == true
+				and disTogRep.attrBeforeConfirm == nil
+				and disTogRep.attrAfterConfirm == true
+				and disTogRep.disabledClientCount == 0
+				and disTogRep.btnTextWhileDisabled == "Enable Sync"
+				and disTogRep.reconnected == true
+				and disTogRep.attrAfterEnable == nil
+				and disTogRep.btnTextAfterEnable == "Disable Sync",
+			if disTogRep then serde.encode("json", disTogRep) else "no report"
+		)
+	end
+
+	-- 7. Port bug checks: pinned lock, connected switch A -> B (assert A loses client, B gets it), then pending switch B -> A.
+	do
+		local SECOND_PORT = SERVER_PORT + 4
+		local SECOND_WORK = WORK .. "/second"
+		local SECOND_PROJECT = SECOND_WORK .. "/default.project.json"
+		if not serverStatusAt(SECOND_PORT) then
+			fs.copy("tests/fixtures/full", SECOND_WORK)
+			fs.writeFile(SECOND_WORK .. "/src/shared/Util.luau", "return { fromSecondServer = true }\n")
+			fs.writeFile(SECOND_WORK .. "/src/shared/SecondOnly.luau", 'return "second"\n')
+			local secondServer = startServerOn(
+				SECOND_PORT,
+				{ "serve", SECOND_PROJECT, "--port", tostring(SECOND_PORT), "--no-sourcemap" },
+				serverLog
+			)
+			local function waitReport(stepId: number, timeout: number): any?
+				local s = os.clock()
+				while
+					harness.getReport(stepId) == nil
+					and os.clock() - s < timeout
+					and getStudioOut() == nil
+				do
+					task.wait(0.05)
+				end
+				return harness.getReport(stepId)
+			end
+
+			harness.setCurrent({
+				ready = true,
+				step = 100,
+				action = "checkPinnedPort",
+				tryPort = SECOND_PORT,
+			})
+			local pinRep = waitReport(100, 15)
+			local pinOk = pinRep ~= nil
+				and pinRep.hasWidget == true
+				and pinRep.initialText == tostring(SERVER_PORT)
+				and pinRep.initialEditable == false
+				and pinRep.pinHintVisible == true
+				and string.find(tostring(pinRep.pinHintText or ""), "UmbilicalPort", 1, true) ~= nil
+				and pinRep.unpinVisible == true
+				and pinRep.afterEditText == tostring(SERVER_PORT)
+			check(
+				"Port UI shows current port, explains Workspace.UmbilicalPort pin, and blocks edits while pinned",
+				pinOk,
+				if pinRep then serde.encode("json", pinRep) else "no report"
+			)
+
+			-- Switch while CONNECTED to server A (SERVER_PORT stays running!): assert B gets client and A loses it.
+			local secondStatus = serverStatusAt(SECOND_PORT)
+			local secondRev = if secondStatus then secondStatus.revision else 1
+			local secondDisk = snapshotLib.fromProject(SECOND_PROJECT)
+			local secondRefs = tree.refTargets(secondDisk)
+			harness.setCurrent({
+				ready = true,
+				step = 101,
+				action = "portSwitch",
+				oldPort = SERVER_PORT,
+				newPort = SECOND_PORT,
+				expectedRevision = secondRev,
+				expected = skeleton(secondDisk, secondRefs),
+			})
+			local switchRep = waitReport(101, 20)
+			local switchDiffs = if switchRep and switchRep.tree
+				then compareSnapshot(switchRep.tree, SECOND_PROJECT, "game")
+				else { "no tree report" }
+			local switchOk = switchRep ~= nil
+				and switchRep.unpinnedEditable == true
+				and switchRep.unpinnedHintVisible == false
+				and switchRep.unpinnedBtnVisible == false
+				and switchRep.acked == true
+				and switchRep.oldClientCount == 0
+				and switchRep.finalText == tostring(SECOND_PORT)
+				and #switchDiffs == 0
+				and (switchRep.seconds or 99) < 4
+			check(
+				string.format(
+					"Port change while connected disconnects from server A and syncs from server B (%.0f ms)",
+					((if switchRep then switchRep.seconds else 0) or 0) * 1000
+				),
+				switchOk,
+				if switchRep
+					then serde.encode("json", {
+						acked = switchRep.acked,
+						oldClientCount = switchRep.oldClientCount,
+						seconds = switchRep.seconds,
+						finalText = switchRep.finalText,
+						diffs = switchDiffs,
+					})
+					else "no report"
+			)
+
+			-- Now stop server B so the plugin is in a pending reconnect state on SECOND_PORT, then switch back to SERVER_PORT.
+			stopServerOn(secondServer, SECOND_PORT)
+			task.wait(0.25)
+			write("src/shared/PendingBack.luau", 'return "back-from-pending"\n')
+			task.wait(0.2)
+			local backStatus = serverStatusAt(SERVER_PORT)
+			local backRev = if backStatus then backStatus.revision else 1
+			local backDisk = snapshotLib.fromProject(PROJECT)
+			local backRefs = tree.refTargets(backDisk)
+			harness.setCurrent({
+				ready = true,
+				step = 102,
+				action = "portSwitch",
+				newPort = SERVER_PORT,
+				expectedRevision = backRev,
+				expected = skeleton(backDisk, backRefs),
+			})
+			local backRep = waitReport(102, 20)
+			local backDiffs = if backRep and backRep.tree
+				then compareSnapshot(backRep.tree, PROJECT, "game")
+				else { "no tree report" }
+			check(
+				string.format(
+					"Port change while pending abandons attempt immediately and syncs from server A (%.0f ms)",
+					((if backRep then backRep.seconds else 0) or 0) * 1000
+				),
+				backRep ~= nil
+					and backRep.acked == true
+					and backRep.finalText == tostring(SERVER_PORT)
+					and #backDiffs == 0
+					and (backRep.seconds or 99) < 4,
+				if backRep
+					then serde.encode("json", {
+						acked = backRep.acked,
+						seconds = backRep.seconds,
+						finalText = backRep.finalText,
+						diffs = backDiffs,
+					})
+					else "no report"
+			)
+		else
+			check("second test port available", false, `port {SECOND_PORT} busy`)
+		end
 	end
 end
 

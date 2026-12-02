@@ -4,6 +4,8 @@
 local CollectionService = game:GetService("CollectionService")
 local StudioTestService = game:GetService("StudioTestService")
 
+local Utf8 = require(script.Parent.Utf8)
+
 local Bridge = {}
 
 local MAX_SOURCE_SNIPPET = 400
@@ -17,8 +19,10 @@ local runningPlaytest = false
 local function serialize(value: any, depth: number?, seen: { [any]: boolean }?): any
 	local d = depth or 0
 	local kind = typeof(value)
-	if kind == "nil" or kind == "boolean" or kind == "string" then
+	if kind == "nil" or kind == "boolean" then
 		return value
+	elseif kind == "string" then
+		return Utf8.sanitize(value)
 	elseif kind == "number" then
 		if value ~= value then
 			return "NaN"
@@ -29,7 +33,7 @@ local function serialize(value: any, depth: number?, seen: { [any]: boolean }?):
 		end
 		return value
 	elseif kind == "Instance" then
-		return value:GetFullName()
+		return Utf8.sanitize(value:GetFullName())
 	elseif kind == "EnumItem" then
 		return tostring(value)
 	elseif kind == "Vector2" then
@@ -83,13 +87,13 @@ local function serialize(value: any, depth: number?, seen: { [any]: boolean }?):
 					out["..."] = `{count - MAX_SERIALIZE_ITEMS} more keys`
 					break
 				end
-				out[tostring(k)] = serialize(v, d + 1, visited)
+				out[Utf8.sanitize(tostring(k))] = serialize(v, d + 1, visited)
 			end
 		end
 		visited[value] = nil
 		return out
 	end
-	return tostring(value)
+	return Utf8.sanitize(tostring(value))
 end
 
 local function resolvePath(pathText: string?): (Instance?, string?)
@@ -224,7 +228,7 @@ local function formatArgs(...: any): string
 	local n = select("#", ...)
 	local parts: { string } = table.create(n)
 	for i = 1, n do
-		parts[i] = tostring(select(i, ...))
+		parts[i] = Utf8.sanitize(tostring(select(i, ...)))
 	end
 	return table.concat(parts, "\t")
 end
