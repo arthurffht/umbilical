@@ -1,0 +1,111 @@
+[
+  {
+    "name": "vesteria",
+    "repo": "berezaa/vesteria",
+    "commit": "d99de18cff82fc326fc6778571709a1ead3407d8",
+    "project": "default.project.json",
+    "output": "rbxl",
+    "setup": [],
+    "covers": [
+      "a:real-game",
+      "meta.json",
+      "$ignoreUnknownInstances"
+    ]
+  },
+  {
+    "name": "rbx-util",
+    "repo": "Sleitnick/RbxUtil",
+    "commit": "5437776752daaeb2f6e43b23c03be2ee5af71a56",
+    "project": "dev.project.json",
+    "output": "rbxl",
+    "setup": [],
+    "covers": [
+      "b:wally-libraries",
+      "toml",
+      "json"
+    ]
+  },
+  {
+    "name": "vmf-importer-plugin",
+    "repo": "MaximumADHD/Roblox-Plugins",
+    "commit": "c51569c1f8f7dd1de2b7468781b38fc6bf096313",
+    "project": "VMFImporter/default.project.json",
+    "output": "rbxm",
+    "setup": [],
+    "covers": [
+      "c:studio-plugin",
+      "f:rbxm-rbxmx"
+    ]
+  },
+  {
+    "name": "nevermore",
+    "repo": "Quenty/NevermoreEngine",
+    "commit": "b4e5d1ffe7b89062f0e722f24dbf7945e8f3e4e9",
+    "project": "default.project.json",
+    "output": "rbxm",
+    "setup": [],
+    "covers": [
+      "d:large-monorepo",
+      "globIgnorePaths",
+      "nested-projects",
+      "json",
+      "txt",
+      "f:rbxm-rbxmx"
+    ]
+  },
+  {
+    "name": "iris",
+    "repo": "SirMallard/Iris",
+    "commit": "1043909bccf0c532811d60f915a1ce1ec28db867",
+    "project": "demo.project.json",
+    "output": "rbxl",
+    "setup": [],
+    "covers": [
+      "e:ui-heavy",
+      "nested-projects",
+      "$properties"
+    ]
+  },
+  {
+    "name": "adonis",
+    "repo": "Epix-Incorporated/Adonis",
+    "commit": "668a684219b9bf057683ae5b85f546d9e2aac1e4",
+    "project": "default.project.json",
+    "output": "rbxl",
+    "setup": [],
+    "covers": [
+      "f:rbxm-rbxmx",
+      "d:large-monorepo",
+      "model.json",
+      "meta.json",
+      "json",
+      "txt",
+      "emitLegacyScripts"
+    ]
+  },
+  {
+    "name": "rbx-bufferize",
+    "repo": "EgoMoose/rbx-bufferize",
+    "commit": "89b99a7b62a868c903a7adeb785830795269a082",
+    "project": "default.project.json",
+    "output": "rbxm",
+    "setup": [],
+    "covers": [
+      "g:syncRules",
+      "toml"
+    ]
+  },
+  {
+    "name": "roblox-gear",
+    "repo": "Roblox/gear",
+    "commit": "7960b7733ab46696ce1ab6c15fecabb11c40fd52",
+    "project": "src/gear/91445669/default.project.json",
+    "output": "rbxm",
+    "setup": [],
+    "covers": [
+      "h:references",
+      "model.json",
+      "meta.json"
+    ]
+  }
+]
