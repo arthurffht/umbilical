@@ -6,7 +6,7 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
 ## Status
 - Phase 1 (technical spike) is done: results, decided architecture and the phase 2 plan are in `docs/spike.md`.
   Read it first. The spike code in `spike/` is reference only.
-- **Phase 2 (now): parity, so Subframe drops Rojo.** Steps, in order (each one tested before the next):
+- Phase 2 (done, 2026-12-01): parity, so Subframe drops Rojo. Steps, in order (each one tested before the next):
   1. Done (2026-12-01, `docs/phase2.md`): `umbilical build` + `umbilical sourcemap`, same bytes as Rojo 7.7.1
      for Subframe and `tests/fixtures/full`. Gate: `lune run tests/parity.luau` (keep it green in every step).
   2. Done (2026-12-01, `docs/phase2.md`, protocol in `docs/protocol.md`): `umbilical serve`. Test:
@@ -15,9 +15,9 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
      hidden Studio: `lune run tests/studio.luau` (or `scripts/check.luau --studio`).
   4. Done (2026-12-01, `docs/phase2.md`): CI and release workflows; v0.1.0 published (the repository is now
      public) and installed with Rokit (`arthurffht/umbilical@0.1.0`).
-  5. Done (2026-12-01, `docs/phase2.md`): Subframe uses `arthurffht/umbilical@0.1.1` (PR #8 merged). Left: archive
-     the Rojo fork and remove its Studio plugin, once the user agrees.
-- Phase 3 (later): tests in the Studio you have open, `umbilical mcp` tools, log streaming, plugin UI design, icon.
+  5. Done (2026-12-01, `docs/phase2.md`): Subframe uses `arthurffht/umbilical@0.1.1` (PR #8 merged); the Rojo fork,
+     its local clone and its Studio plugin are deleted. **Phase 2 is done.**
+- **Phase 3 (next):** tests in the Studio you have open, `umbilical mcp` tools, log streaming, plugin UI design, icon.
 
 ## Working with the user
 - Talk to the user in Brazilian Portuguese. Code, comments, docs and commit messages are in English.
@@ -40,7 +40,8 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
 - Before committing: `lune run scripts/check.luau` (StyLua, `luau-lsp analyze`, unit tests, parity with Rojo; add
   `--exe` to also build and test `build/umbilical.exe`).
 - Run from the repository root: `lune run <script>`; Rokit provides `lune`, `stylua`, `darklua`, `luau-lsp` and
-  (for the parity gate) `rojo`. Rojo's source is at `../rojo`: read it to match its behaviour exactly.
+  (for the parity gate) `rojo`. Rojo 7.7.1's source (https://github.com/rojo-rbx/rojo/tree/v7.7.1): read it to match its
+  behaviour exactly.
 - Windows 10 and 11 only. Use `127.0.0.1`, never `localhost`. C# compiler: `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`.
 - Reference project: Subframe at `C:\Users\arthu\Documents\Projects\subframe`. Read it; change it only in step 5.
   Studio verification without a window: in Subframe, `lune run test [--bench DriveBench]` (hidden Studio through

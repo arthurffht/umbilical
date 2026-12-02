@@ -20,7 +20,8 @@ umbilical build [PROJECT] -o <FILE>    # .rbxl, .rbxlx, .rbxm, .rbxmx
 umbilical sourcemap [PROJECT] [-o <FILE>] [--include-non-scripts] [--absolute]
 ```
 
-The rules are Rojo's (read from its source in `../rojo`, `src/snapshot_middleware`, `src/resolution.rs`):
+The rules are Rojo's (read from its source, https://github.com/rojo-rbx/rojo/tree/v7.7.1: `src/snapshot_middleware`,
+`src/resolution.rs`):
 - Project files: `name`, `tree`, `$className`, `$path` (string or `{ "optional": ... }`), `$properties`,
   `$attributes`, `$ignoreUnknownInstances`, `globIgnorePaths` (globset semantics, `!` negation),
   `emitLegacyScripts`, nested `*.project.json` and folders with `default.project.json`, JSONC (comments, trailing
@@ -235,5 +236,6 @@ Found on the way and fixed in 0.1.1: Studio plugins can neither set nor read `No
 longer sends them (the built place carries them) and reports a change to one in `/status` (`rebuildNeeded`).
 
 The user tried `lune run studio` in their own Studio; the pull request was squash-merged (db7d5c2) and closed #7.
-Left, with the user's go-ahead: archive the Rojo fork (`arthurffht/rojo`) and remove its Studio plugin
-(`RojoManagedPlugin.rbxm`).
+Then, at the user's request, the Rojo fork was retired: the parity gate now uses upstream `rojo-rbx/rojo@7.7.1`
+(parity still byte-identical), and the `arthurffht/rojo` repository, its local clone and its Studio plugin
+(`RojoManagedPlugin.rbxm`) were deleted. Phase 2 is done.

@@ -15,7 +15,7 @@ concurrency:
 jobs:
   check:
     name: check
-    # Windows only: Umbilical targets Windows 10 and 11 (csc.exe for the watcher, the Rojo fork for parity).
+    # Windows only: Umbilical targets Windows 10 and 11 (csc.exe for the watcher).
     runs-on: windows-latest
     timeout-minutes: 20
     defaults:
