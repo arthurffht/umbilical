@@ -217,7 +217,7 @@ Rojo.
 
 To release: bump `VERSION` in `src/main.luau` (and in `plugin/init.server.luau`), commit, push a tag `vX.Y.Z`.
 
-## Step 5: Subframe switches to Umbilical (2026-12-01, pull request open)
+## Step 5: Subframe switches to Umbilical (2026-12-01, done: merged)
 
 https://github.com/arthurffht/subframe/pull/8 (issue #7): `rokit.toml` pins `arthurffht/umbilical@0.1.1`; build,
 check (sourcemap), test and studio scripts call `umbilical`; docs updated (port 34873, `/status`, trap T-026 gone).
@@ -234,5 +234,6 @@ Found on the way and fixed in 0.1.1: Studio plugins can neither set nor read `No
 `Workspace.UseFixedSimulation`, `NextGenerationReplication`, `PlayerScriptsUseInputActionSystem`); the server no
 longer sends them (the built place carries them) and reports a change to one in `/status` (`rebuildNeeded`).
 
-Left: the user tries `lune run studio` in their own Studio, the pull request is merged, then the Rojo fork
-(`arthurffht/rojo`) can be archived and its Studio plugin (`RojoManagedPlugin.rbxm`) removed.
+The user tried `lune run studio` in their own Studio; the pull request was squash-merged (db7d5c2) and closed #7.
+Left, with the user's go-ahead: archive the Rojo fork (`arthurffht/rojo`) and remove its Studio plugin
+(`RojoManagedPlugin.rbxm`).
