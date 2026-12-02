@@ -9,12 +9,12 @@ local pathLib = require("./path")
 
 local vfs = {}
 
-type Listing = {
+export type Listing = {
 	names: { string },
 	lower: { [string]: boolean },
 }
 
-type Kind = "file" | "dir" | "none"
+export type Kind = "file" | "dir" | "none"
 
 export type Vfs = {
 	listings: { [string]: Listing },
@@ -84,6 +84,49 @@ function vfs.readDir(self: Vfs, folder: string): { string }
 		error(`cannot read folder {pathLib.display(folder)}`, 0)
 	end
 	return list.names
+end
+
+function vfs.readDirListing(self: Vfs, folder: string): Listing
+	local list = listing(self, folder)
+	if not list then
+		error(`cannot read folder {pathLib.display(folder)}`, 0)
+	end
+	return list
+end
+
+function vfs.list(self: Vfs, folder: string): Listing?
+	return listing(self, folder)
+end
+
+-- Kind of a known entry returned by readDir (avoids parent/fileName/lower work).
+function vfs.entryKind(self: Vfs, target: string): Kind
+	local cached = self.kinds[target]
+	if cached then
+		return cached :: Kind
+	end
+	local result: Kind = if fs.isDir(target) then "dir" else "file"
+	self.kinds[target] = result
+	return result
+end
+
+function vfs.markNone(self: Vfs, target: string)
+	if not self.kinds[target] then
+		self.kinds[target] = "none"
+	end
+end
+
+function vfs.isFileInListing(self: Vfs, list: Listing, lowerName: string, target: string): boolean
+	if not list.lower[lowerName] then
+		self.kinds[target] = "none"
+		return false
+	end
+	local cached = self.kinds[target]
+	if cached then
+		return cached == "file"
+	end
+	local result: Kind = if fs.isDir(target) then "dir" else "file"
+	self.kinds[target] = result
+	return result == "file"
 end
 
 function vfs.isFile(self: Vfs, target: string): boolean

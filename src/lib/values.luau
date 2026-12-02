@@ -92,21 +92,39 @@ local function numbers(value: any, count: number, what: string): { number }
 	return value
 end
 
+local datatypeCache: { [string]: { [string]: string | false } } = {}
+local scriptableCache: { [string]: { [string]: boolean } } = {}
+local serviceCache: { [string]: boolean } = {}
+local enumCache: { [string]: any } = {}
+
 -- The property's datatype ("Vector3", "Enum.Material", ...), searching superclasses like Rojo.
 function values.datatype(className: string, propName: string): string?
+	local classMap = datatypeCache[className]
+	if classMap then
+		local cached = classMap[propName]
+		if cached ~= nil then
+			return if type(cached) == "string" then cached else nil
+		end
+	else
+		classMap = {}
+		datatypeCache[className] = classMap
+	end
+	local found: string? = nil
 	local current: string? = className
 	while current do
 		local class = db:GetClass(current)
 		if not class then
-			return nil
+			break
 		end
 		local prop = class.Properties[propName]
 		if prop then
-			return prop.Datatype
+			found = prop.Datatype
+			break
 		end
 		current = class.Superclass
 	end
-	return nil
+	classMap[propName] = if found ~= nil then found else false
+	return found
 end
 
 -- Whether a Studio plugin can set the property. NotScriptable ones (Workspace.UseFixedSimulation, ...) only come
@@ -115,28 +133,51 @@ function values.isScriptable(className: string, propName: string): boolean
 	if propName == values.ATTRIBUTES or propName == values.TAGS then
 		return true
 	end
+	local classMap = scriptableCache[className]
+	if classMap then
+		local cached = classMap[propName]
+		if cached ~= nil then
+			return cached
+		end
+	else
+		classMap = {}
+		scriptableCache[className] = classMap
+	end
+	local result = true
 	local current: string? = className
 	while current do
 		local class = db:GetClass(current)
 		if not class then
-			return true
+			break
 		end
 		local prop = class.Properties[propName]
 		if prop then
-			return table.find(prop.Tags, "NotScriptable") == nil
+			result = table.find(prop.Tags, "NotScriptable") == nil
+			break
 		end
 		current = class.Superclass
 	end
-	return true
+	classMap[propName] = result
+	return result
 end
 
 function values.isService(className: string): boolean
+	local cached = serviceCache[className]
+	if cached ~= nil then
+		return cached
+	end
 	local class = db:GetClass(className)
-	return class ~= nil and table.find(class.Tags, "Service") ~= nil
+	local result = class ~= nil and table.find(class.Tags, "Service") ~= nil
+	serviceCache[className] = result
+	return result
 end
 
 local function enumItem(enumName: string, item: string | number): any
-	local enum = db:GetEnum(enumName)
+	local enum = enumCache[enumName]
+	if enum == nil then
+		enum = db:GetEnum(enumName) or false
+		enumCache[enumName] = enum
+	end
 	if not enum then
 		error(`unknown enum {enumName}`, 0)
 	end

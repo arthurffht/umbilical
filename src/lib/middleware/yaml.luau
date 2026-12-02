@@ -1359,13 +1359,13 @@ local function parseYaml(contents: string, label: string): luaLiteral.Value
 end
 
 function yamlMiddleware.snapshot(context: common.Context, filePath: string, name: string): common.Snapshot?
-	local contents = fs.readFile(filePath)
-	local label = pathLib.display(filePath)
-	local parsed = parseYaml(contents, label)
-	local source = luaLiteral.formatReturn(parsed)
-
 	local result = common.new(name, "ModuleScript", { filePath })
-	result.properties.Source = source
+	if not context.sourcemapOnly then
+		local contents = fs.readFile(filePath)
+		local label = pathLib.display(filePath)
+		local parsed = parseYaml(contents, label)
+		result.properties.Source = luaLiteral.formatReturn(parsed)
+	end
 	common.applyAdjacentMeta(context, result, filePath, name)
 	return result
 end

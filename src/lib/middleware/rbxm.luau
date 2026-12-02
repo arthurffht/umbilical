@@ -24,8 +24,192 @@ local function fromInstance(instance: roblox.Instance, name: string, relevantPat
 	return node
 end
 
-local function snapshotModel(filePath: string, name: string, kind: "rbxm" | "rbxmx"): Snapshot?
+local ENTITY_MAP: { [string]: string } = {
+	amp = "&",
+	lt = "<",
+	gt = ">",
+	quot = '"',
+	apos = "'",
+}
+
+local function decodeXmlEntities(text: string): string
+	if not string.find(text, "&", 1, true) then
+		return text
+	end
+	return (
+		string.gsub(text, "&(#?x?[%w]+);", function(code: string): string
+			local named = ENTITY_MAP[code]
+			if named then
+				return named
+			end
+			if string.sub(code, 1, 2) == "#x" then
+				local cp = tonumber(string.sub(code, 3), 16)
+				if cp then
+					return utf8.char(cp)
+				end
+			elseif string.sub(code, 1, 1) == "#" then
+				local cp = tonumber(string.sub(code, 2), 10)
+				if cp then
+					return utf8.char(cp)
+				end
+			end
+			return `&{code};`
+		end)
+	)
+end
+
+-- Fast hierarchy-only XML scanner for .rbxmx in `sourcemapOnly` mode: avoids constructing full roblox.Instance
+-- trees or parsing 4 MB script sources / CFrames / BinaryStrings. Falls back to `roblox.deserializeModel` on
+-- any unexpected construct or missing Name.
+local function parseRbxmxSourcemap(contents: string, filePath: string, rootName: string): Snapshot?
+	local len = #contents
+	local pos = 1
+	local roots: { Snapshot } = {}
+	local stack: { { node: Snapshot, hasName: boolean } } = {}
+	local inProperties = false
+
+	while pos <= len do
+		local lt = string.find(contents, "<", pos, true)
+		if not lt then
+			break
+		end
+		pos = lt
+		if string.sub(contents, pos, pos + 8) == "<![CDATA[" then
+			local cdataEnd = string.find(contents, "]]>", pos + 9, true)
+			if not cdataEnd then
+				return nil
+			end
+			pos = cdataEnd + 3
+		elseif string.sub(contents, pos, pos + 3) == "<!--" then
+			local commentEnd = string.find(contents, "-->", pos + 4, true)
+			if not commentEnd then
+				return nil
+			end
+			pos = commentEnd + 3
+		elseif string.sub(contents, pos, pos + 1) == "<?" then
+			local piEnd = string.find(contents, "?>", pos + 2, true)
+			if not piEnd then
+				return nil
+			end
+			pos = piEnd + 2
+		elseif inProperties then
+			if string.sub(contents, pos, pos + 12) == "</Properties>" then
+				inProperties = false
+				pos += 13
+			elseif string.sub(contents, pos, pos + 6) == "<string" then
+				local nextByte = string.byte(contents, pos + 7)
+				if nextByte == 32 or nextByte == 9 or nextByte == 10 or nextByte == 13 or nextByte == 62 then
+					local gt = string.find(contents, ">", pos + 7, true)
+					if not gt then
+						return nil
+					end
+					local attrs = string.sub(contents, pos + 7, gt - 1)
+					local propName = string.match(attrs, 'name%s*=%s*"([^"]*)"')
+						or string.match(attrs, "name%s*=%s*'([^']*)'")
+					local selfClose = string.byte(contents, gt - 1) == 47
+					if propName == "Name" and #stack > 0 then
+						local top = stack[#stack]
+						if selfClose then
+							if #stack > 1 then
+								top.node.name = ""
+							end
+							top.hasName = true
+							pos = gt + 1
+						else
+							local closeTag = string.find(contents, "</string>", gt + 1, true)
+							if not closeTag then
+								return nil
+							end
+							local rawVal = string.sub(contents, gt + 1, closeTag - 1)
+							if string.find(rawVal, "<![CDATA[", 1, true) then
+								return nil
+							end
+							if #stack > 1 then
+								top.node.name = decodeXmlEntities(rawVal)
+							end
+							top.hasName = true
+							pos = closeTag + 9
+						end
+					else
+						pos = gt + 1
+					end
+				else
+					pos += 7
+				end
+			else
+				pos += 1
+			end
+		elseif string.sub(contents, pos, pos + 4) == "<Item" then
+			local nextByte = string.byte(contents, pos + 5)
+			if nextByte == 32 or nextByte == 9 or nextByte == 10 or nextByte == 13 or nextByte == 62 then
+				local gt = string.find(contents, ">", pos + 5, true)
+				if not gt then
+					return nil
+				end
+				local attrs = string.sub(contents, pos + 5, gt - 1)
+				local className = string.match(attrs, 'class%s*=%s*"([^"]*)"')
+					or string.match(attrs, "class%s*=%s*'([^']*)'")
+				if not className then
+					return nil
+				end
+				local selfClose = string.byte(contents, gt - 1) == 47
+				local isRoot = #stack == 0
+				local node = common.new(
+					if isRoot then rootName else className,
+					className,
+					if isRoot then { filePath } else {}
+				)
+				if isRoot then
+					table.insert(roots, node)
+				else
+					table.insert(stack[#stack].node.children, node)
+				end
+				if not selfClose then
+					table.insert(stack, { node = node, hasName = false })
+				end
+				pos = gt + 1
+			else
+				pos += 5
+			end
+		elseif string.sub(contents, pos, pos + 6) == "</Item>" then
+			local popped = table.remove(stack)
+			if not popped or not popped.hasName then
+				return nil
+			end
+			pos += 7
+		elseif string.sub(contents, pos, pos + 11) == "<Properties>" then
+			inProperties = true
+			pos += 12
+		elseif string.sub(contents, pos, pos + 14) == "<SharedStrings>" then
+			local ssEnd = string.find(contents, "</SharedStrings>", pos + 15, true)
+			if not ssEnd then
+				return nil
+			end
+			pos = ssEnd + 16
+		else
+			pos += 1
+		end
+	end
+
+	if #stack ~= 0 or inProperties or #roots ~= 1 then
+		return nil
+	end
+	return roots[1]
+end
+
+local function snapshotModel(
+	filePath: string,
+	name: string,
+	kind: "rbxm" | "rbxmx",
+	sourcemapOnly: boolean?
+): Snapshot?
 	local contents = fs.readFile(filePath)
+	if sourcemapOnly and kind == "rbxmx" then
+		local fast = parseRbxmxSourcemap(contents, filePath, name)
+		if fast then
+			return fast
+		end
+	end
 	local ok, roots = pcall(roblox.deserializeModel, contents)
 	if not ok then
 		common.fail(`Malformed {kind} file: {pathLib.display(filePath)}: {roots}`)
@@ -40,12 +224,12 @@ local function snapshotModel(filePath: string, name: string, kind: "rbxm" | "rbx
 	return fromInstance(roots[1], name, { filePath })
 end
 
-function rbxm.rbxm(_context: Context, filePath: string, name: string): Snapshot?
-	return snapshotModel(filePath, name, "rbxm")
+function rbxm.rbxm(context: Context, filePath: string, name: string): Snapshot?
+	return snapshotModel(filePath, name, "rbxm", context.sourcemapOnly)
 end
 
-function rbxm.rbxmx(_context: Context, filePath: string, name: string): Snapshot?
-	return snapshotModel(filePath, name, "rbxmx")
+function rbxm.rbxmx(context: Context, filePath: string, name: string): Snapshot?
+	return snapshotModel(filePath, name, "rbxmx", context.sourcemapOnly)
 end
 
 return rbxm

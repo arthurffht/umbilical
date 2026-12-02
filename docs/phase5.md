@@ -30,7 +30,7 @@ and the Studio plugin. This file is the working plan and the log of results.
 |---|---|---|---|
 | 1 | Native helpers: Zig (Windows) and Swift (macOS) sources, `scripts/native.luau`, embedding, Windows switch | E | done (Windows); Swift unverified on macOS |
 | 2 | Platform layer and macOS: paths, Studio, plugin folder, settings, cache; CI and release matrix (windows-latest, macos-14) | E | after 1 |
-| 3 | Speed (phase 6): `tests/bench.luau`, profiling, incremental snapshot in serve | E | |
+| 3 | Speed (phase 6): `tests/bench.luau`, profiling, incremental snapshot in serve | E | done (build within Lune start-up of Rojo on small projects; Adonis build still slower) |
 | 4 | Plugin: port bug, bug audit, interface and design, new features, Studio tests | E | |
 | 5 | Bug hunt over the whole code base (read only), then fixes (`docs/phase5-review.md`) | Claude Sonnet review, E fixes | review done (25 findings); fixes in batches A and B |
 | 6 | Review, mutations, docs, release v0.4.0 | P | |
@@ -53,3 +53,10 @@ and the Studio plugin. This file is the working plan and the log of results.
   a burst without overflow, non-ASCII paths, file and folder renames, exit on stdin close, `studio` and `open`.
   `check.luau --exe` and `tests/studio.luau` (source and exe) green. macOS (`native/macos/main.swift`): not compiled
   yet, item 2 builds and tests it on the macOS runner.
+- **Item 3, speed (phase 6)** (details in `docs/bench.md`):
+  - `lune run scripts/check.luau --exe`: **CHECK OK** (`build/umbilical.exe` 15,038,960 bytes; includes randomized incremental-vs-full serve fuzz test in `tests/serve.luau` and `sourcemapOnly`/XML-batch/incremental unit tests in `tests/unit.luau`).
+  - `lune run tests/parity.luau --exe build/umbilical.exe --corpus --strict --subframe C:\Users\arthu\Documents\Projects\subframe`: **PARITY OK** across all fixtures, Subframe, Rojo's 47 build tests, and all 8 corpus projects.
+  - `tests/bench.luau --exe` (best of 3 runs, `docs/bench.md`; `build/umbilical.exe` startup ~51 ms best of 5):
+    - **Sourcemap:** faster than Rojo 7.7.1 on every project (0.37x–0.72x; e.g. NevermoreEngine 1420 -> 724 ms, Adonis 750 -> 283 ms, Subframe 106 -> 70 ms, synth-5000 1886 -> 698 ms).
+    - **Build:** faster than Rojo on NevermoreEngine (1334 -> 1045 ms), vmf-importer-plugin (103 -> 96 ms), rbx-bufferize (115 -> 96 ms), synth-5000 (1591 -> 1363 ms). Tiny/small projects (subframe 104 vs 109 ms, vesteria 237 vs 245 ms, rbx-util 123 vs 141 ms, iris 95 vs 108 ms, roblox-gear 81 vs 91 ms) sit within 5–18 ms of Rojo due to Lune's ~51 ms process startup. Adonis build improved from 1623 ms to 992 ms (vs Rojo 773 ms); the remaining gap is Lune's single-threaded `roblox.deserializeModel` (~650–785 ms across 76 `.rbxmx` files totaling 7.87 MB) plus `roblox.serializePlace` (~80 ms) compared to Rojo's `rayon` multi-threaded XML parsing.
+    - **Serve (5,000-file synthetic project, 50 edits):** first sync 5280 -> 2708 ms (server ready 2352 ms); change-to-patch latency **min 33 ms, p50 48 ms, p95 66 ms, max 69 ms** (down from p50 4307 ms / p95 8417 ms; includes the 30 ms watcher quiet window), well under the 100 ms p95 gate.

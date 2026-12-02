@@ -720,6 +720,208 @@ scenario("branch switch: many files replaced at once", function()
 	write("src/shared/Util.luau", "return 'back'\n")
 end)
 
+-- Randomized sequence of edits comparing the incremental mirror and sourcemap.json against a full snapshot.
+do
+	local rngState = 2463534242
+	local function nextRand(max: number): number
+		rngState = bit32.bxor(rngState, bit32.lshift(rngState, 13))
+		rngState = bit32.bxor(rngState, bit32.rshift(rngState, 17))
+		rngState = bit32.bxor(rngState, bit32.lshift(rngState, 5))
+		return (rngState % max) + 1
+	end
+
+	local scripts: { string } = {}
+	local folders: { string } = {}
+	local metas: { string } = {}
+	local initFolders: { string } = {}
+	local models: { string } = {}
+	local counter = 0
+
+	local function ensureSyncAndSourcemap(label: string)
+		local ok, diff = inSync(client)
+		local smActual = fs.readFile(ROOT .. "/sourcemap.json")
+		local smExpected = expectedSourcemap(PROJECT)
+		check(
+			label,
+			ok and smActual == smExpected,
+			if not ok then diff else "sourcemap.json mismatch after incremental update"
+		)
+	end
+
+	local function stepScenario(label: string, mutate: () -> ())
+		mutate()
+		local patch = waitFor(client, "patch", 5)
+		check(`{label} (received patch)`, patch ~= nil)
+		task.wait(0.15)
+		while waitFor(client, "patch", 0) do
+		end
+		ensureSyncAndSourcemap(label)
+	end
+
+	-- Seed a couple of initial items for randomized edits.
+	stepScenario("fuzz seed folder and script", function()
+		write("src/shared/FuzzBox/A.luau", "return 1\n")
+		write("src/shared/FuzzBox/B.luau", "return 2\n")
+		table.insert(folders, "src/shared/FuzzBox")
+		table.insert(scripts, "src/shared/FuzzBox/A.luau")
+		table.insert(scripts, "src/shared/FuzzBox/B.luau")
+	end)
+
+	for step = 1, 24 do
+		counter += 1
+		local op = nextRand(10)
+		if op == 1 or #scripts == 0 then
+			-- Create a new script (possibly inside a new nested folder).
+			local dir = if #folders > 0 and nextRand(2) == 1
+				then folders[nextRand(#folders)]
+				else `src/shared/RandDir{counter}`
+			if not fs.isDir(ROOT .. "/" .. dir) then
+				table.insert(folders, dir)
+			end
+			local rel = `{dir}/Mod{counter}.luau`
+			table.insert(scripts, rel)
+			stepScenario(`fuzz #{step}: create script {rel}`, function()
+				write(rel, `return {counter}\n`)
+			end)
+		elseif op == 2 then
+			-- Modify an existing script.
+			local rel = scripts[nextRand(#scripts)]
+			stepScenario(`fuzz #{step}: modify script {rel}`, function()
+				write(rel, `return "modified-{counter}"\n`)
+			end)
+		elseif op == 3 and #scripts > 1 then
+			-- Rename a script.
+			local idx = nextRand(#scripts)
+			local oldRel = scripts[idx]
+			local newRel = `{pathLib.parent(oldRel)}/Moved{counter}.luau`
+			local oldMeta = string.gsub(oldRel, "%.luau$", ".meta.json")
+			local metaIdx = table.find(metas, oldMeta)
+			if metaIdx then
+				table.remove(metas, metaIdx)
+			end
+			scripts[idx] = newRel
+			stepScenario(`fuzz #{step}: rename script {oldRel} -> {newRel}`, function()
+				fs.move(ROOT .. "/" .. oldRel, ROOT .. "/" .. newRel)
+			end)
+		elseif op == 4 and #scripts > 2 then
+			-- Delete a script.
+			local idx = nextRand(#scripts)
+			local rel = table.remove(scripts, idx) :: string
+			local adjMeta = string.gsub(rel, "%.luau$", ".meta.json")
+			local metaIdx = table.find(metas, adjMeta)
+			if metaIdx then
+				table.remove(metas, metaIdx)
+			end
+			stepScenario(`fuzz #{step}: delete script {rel}`, function()
+				fs.removeFile(ROOT .. "/" .. rel)
+			end)
+		elseif op == 5 then
+			-- Create or edit adjacent .meta.json on an existing script.
+			local targetScript = scripts[nextRand(#scripts)]
+			local metaRel = string.gsub(targetScript, "%.luau$", ".meta.json")
+			if not table.find(metas, metaRel) then
+				table.insert(metas, metaRel)
+			end
+			stepScenario(`fuzz #{step}: upsert meta {metaRel}`, function()
+				write(metaRel, `\{ "attributes": \{ "FuzzStep": {counter} \} \}\n`)
+			end)
+		elseif op == 6 and #metas > 0 then
+			-- Delete an adjacent .meta.json.
+			local idx = nextRand(#metas)
+			local metaRel = table.remove(metas, idx) :: string
+			stepScenario(`fuzz #{step}: delete meta {metaRel}`, function()
+				fs.removeFile(ROOT .. "/" .. metaRel)
+			end)
+		elseif op == 7 then
+			-- Toggle init.luau on a folder (Folder <-> ModuleScript) or add init.meta.json.
+			if #initFolders > 0 and nextRand(2) == 1 then
+				local idx = nextRand(#initFolders)
+				local dir = table.remove(initFolders, idx) :: string
+				if fs.isFile(ROOT .. "/" .. dir .. "/init.luau") then
+					stepScenario(`fuzz #{step}: remove init.luau in {dir}`, function()
+						fs.removeFile(ROOT .. "/" .. dir .. "/init.luau")
+					end)
+				end
+			else
+				local dir = `src/shared/InitDir{counter}`
+				table.insert(initFolders, dir)
+				table.insert(folders, dir)
+				stepScenario(`fuzz #{step}: add folder with init.luau and init.meta.json {dir}`, function()
+					write(`{dir}/init.luau`, `return \{ init = {counter} \}\n`)
+					write(`{dir}/init.meta.json`, `\{ "attributes": \{ "InitOrder": {counter} \} \}\n`)
+					write(`{dir}/Child.luau`, `return {counter}\n`)
+				end)
+				table.insert(scripts, `{dir}/Child.luau`)
+			end
+		elseif op == 8 then
+			-- Create or update a .rbxmx model file.
+			if #models > 0 and nextRand(2) == 1 then
+				local mRel = models[nextRand(#models)]
+				stepScenario(`fuzz #{step}: update model {mRel}`, function()
+					write(
+						mRel,
+						roblox.serializeModel({ buildSampleModel(counter % 2 == 0, 0.2, `m{counter}`) }, true)
+					)
+				end)
+			else
+				local mRel = `src/shared/FuzzModel{counter}.rbxmx`
+				table.insert(models, mRel)
+				stepScenario(`fuzz #{step}: create model {mRel}`, function()
+					write(mRel, roblox.serializeModel({ buildSampleModel(true, 0.1, `m{counter}`) }, true))
+				end)
+			end
+		elseif op == 9 and #folders > 1 then
+			-- Rename a folder (updating tracked paths inside it).
+			local idx = nextRand(#folders)
+			local oldDir = folders[idx]
+			local newDir = `src/shared/MovedDir{counter}`
+			folders[idx] = newDir
+			local function rewritePrefix(list: { string })
+				for i, item in list do
+					if string.sub(item, 1, #oldDir + 1) == oldDir .. "/" then
+						list[i] = newDir .. string.sub(item, #oldDir + 1)
+					end
+				end
+			end
+			rewritePrefix(scripts)
+			rewritePrefix(metas)
+			for i, d in initFolders do
+				if d == oldDir then
+					initFolders[i] = newDir
+				end
+			end
+			stepScenario(`fuzz #{step}: rename folder {oldDir} -> {newDir}`, function()
+				fs.move(ROOT .. "/" .. oldDir, ROOT .. "/" .. newDir)
+			end)
+		elseif #folders > 2 then
+			-- Delete a folder and prune tracked children.
+			local idx = nextRand(#folders)
+			local dir = table.remove(folders, idx) :: string
+			local function prune(list: { string })
+				for i = #list, 1, -1 do
+					if string.sub(list[i], 1, #dir + 1) == dir .. "/" then
+						table.remove(list, i)
+					end
+				end
+			end
+			prune(scripts)
+			prune(metas)
+			local initIdx = table.find(initFolders, dir)
+			if initIdx then
+				table.remove(initFolders, initIdx)
+			end
+			stepScenario(`fuzz #{step}: delete folder {dir}`, function()
+				fs.removeDir(ROOT .. "/" .. dir)
+			end)
+		else
+			local mRel = `src/shared/FuzzModel{counter}.model.json`
+			stepScenario(`fuzz #{step}: create json model {mRel}`, function()
+				write(mRel, `\{ "className": "Part", "properties": \{ "Anchored": true \} \}\n`)
+			end)
+		end
+	end
+end
+
 noPatch("glob-ignored file sends nothing", function()
 	write("src/shared/Skip.ignored.luau", "return 0\n")
 end)
