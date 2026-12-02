@@ -32,12 +32,24 @@ Goal and gate: `docs/roadmap.md`, phase 4. This file is the working plan and the
 | # | Item | Who | Status |
 |---|---|---|---|
 | 1 | Parity harness over Rojo's build tests, middleware split | P | done |
-| 2 | `.json`, `.toml`, `.yaml` (lua_ast), `.csv` and `init.csv` | E | |
-| 3 | `.model.json(c)` and the remaining value types | E | |
-| 4 | `.rbxm`, `.rbxmx` in the tree (build, sourcemap, serve) | E | |
-| 5 | `syncRules` | E | |
-| 6 | `AttributesSerialize` byte difference | E | |
-| 7 | Commands: `build --watch`, `build --plugin`, `sourcemap --watch`, serve writes `sourcemap.json`, serve of model projects | E | |
-| 8 | Corpus: pick 8 projects, `tests/corpus.luau` | E (research), P | |
+| 2 | `.json`, `.toml`, `.yaml` (lua_ast), `.csv` and `init.csv` | E | done |
+| 3 | `.model.json(c)` and the remaining value types | E | done (see below) |
+| 4 | `.rbxm`, `.rbxmx` in the tree (build, sourcemap, serve) | E | done |
+| 5 | `syncRules` | E | done |
+| 6 | `AttributesSerialize` byte difference | E | done |
+| 7 | Commands: `build --watch`, `build --plugin`, `sourcemap --watch`, serve writes `sourcemap.json`, serve of model projects | E | done (model mount not yet run in Studio) |
+| 8 | Corpus: pick 8 projects, `--corpus` in the parity gate | E (research), P | done |
 | 9 | References (`$id`, `Rojo_Target_*`, `Ref`) | E | after 3, 4 |
 | 10 | Mutation per file type, review, docs, v0.3.0 | P | |
+
+## Results so far (2026-12-02)
+- Rojo build tests: 47 of 47 pass with `--strict` (`PENDING` is empty).
+- Corpus: 7 of 8 projects build to the same bytes and sourcemaps as Rojo, including NevermoreEngine (2.6 MB,
+  2,447 instances) and Adonis (84 model files). roblox-gear waits for references (item 9).
+- Mutations planted by the planner and caught by the gate: attribute Float32/Int32, sync rule `exclude` and
+  suffix, JSON/TOML/YAML key order, number formatting, string escaping, CSV language order (the fixture had to be
+  strengthened first), `init.csv`, Ref remapping and NeedsPivotMigration in model files.
+- Value types Lune 0.11 cannot write, so Umbilical reports them by name: MaterialColors, SecurityCapabilities,
+  NetAssetRef, UniqueId (Lune drops it when serializing), Region3 (no property uses it), Region3int16 (Rojo cannot
+  encode it either). `{ "OptionalCFrame": null }` is not distinguished from an empty object.
+- Speed is phase 6: NevermoreEngine builds in 2.6 s against Rojo's 1.4 s.
