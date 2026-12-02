@@ -41,6 +41,17 @@ local function enumParts(item: EnumItem): { string }
 	return { tostring(item.EnumType), item.Name }
 end
 
+local function num(n: number): number | string
+	if n ~= n then
+		return "nan"
+	elseif n == math.huge then
+		return "inf"
+	elseif n == -math.huge then
+		return "-inf"
+	end
+	return n
+end
+
 local function encode(value: any, name: string): any
 	if name == "Attributes" then
 		local out = {}
@@ -57,37 +68,45 @@ local function encode(value: any, name: string): any
 	elseif kind == "boolean" then
 		return { Bool = value }
 	elseif kind == "number" then
-		return { Number = value }
+		return { Number = num(value) }
 	elseif kind == "EnumItem" then
 		return { Enum = enumParts(value) }
-	elseif kind == "Vector2" or kind == "Vector2int16" then
-		return { [kind] = { value.X, value.Y } }
-	elseif kind == "Vector3" or kind == "Vector3int16" then
-		return { [kind] = { value.X, value.Y, value.Z } }
+	elseif kind == "Vector2" then
+		return { Vector2 = { num(value.X), num(value.Y) } }
+	elseif kind == "Vector2int16" then
+		return { Vector2int16 = { value.X, value.Y } }
+	elseif kind == "Vector3" then
+		return { Vector3 = { num(value.X), num(value.Y), num(value.Z) } }
+	elseif kind == "Vector3int16" then
+		return { Vector3int16 = { value.X, value.Y, value.Z } }
 	elseif kind == "Color3" then
-		return { Color3 = { value.R, value.G, value.B } }
+		return { Color3 = { num(value.R), num(value.G), num(value.B) } }
 	elseif kind == "CFrame" then
-		return { CFrame = { value:GetComponents() } }
+		local c = { value:GetComponents() }
+		for i, comp in c do
+			c[i] = num(comp)
+		end
+		return { CFrame = c }
 	elseif kind == "UDim" then
-		return { UDim = { value.Scale, value.Offset } }
+		return { UDim = { num(value.Scale), num(value.Offset) } }
 	elseif kind == "UDim2" then
-		return { UDim2 = { value.X.Scale, value.X.Offset, value.Y.Scale, value.Y.Offset } }
+		return { UDim2 = { num(value.X.Scale), num(value.X.Offset), num(value.Y.Scale), num(value.Y.Offset) } }
 	elseif kind == "NumberRange" then
-		return { NumberRange = { value.Min, value.Max } }
+		return { NumberRange = { num(value.Min), num(value.Max) } }
 	elseif kind == "Rect" then
-		return { Rect = { value.Min.X, value.Min.Y, value.Max.X, value.Max.Y } }
+		return { Rect = { num(value.Min.X), num(value.Min.Y), num(value.Max.X), num(value.Max.Y) } }
 	elseif kind == "BrickColor" then
 		return { BrickColor = value.Number }
 	elseif kind == "NumberSequence" then
 		local out = {}
 		for _, k in value.Keypoints do
-			table.insert(out, { k.Time, k.Value, k.Envelope })
+			table.insert(out, { num(k.Time), num(k.Value), num(k.Envelope) })
 		end
 		return { NumberSequence = out }
 	elseif kind == "ColorSequence" then
 		local out = {}
 		for _, k in value.Keypoints do
-			table.insert(out, { k.Time, k.Value.R, k.Value.G, k.Value.B })
+			table.insert(out, { num(k.Time), num(k.Value.R), num(k.Value.G), num(k.Value.B) })
 		end
 		return { ColorSequence = out }
 	elseif kind == "Font" then
@@ -95,11 +114,11 @@ local function encode(value: any, name: string): any
 	elseif kind == "PhysicalProperties" then
 		return {
 			PhysicalProperties = {
-				value.Density,
-				value.Friction,
-				value.Elasticity,
-				value.FrictionWeight,
-				value.ElasticityWeight,
+				num(value.Density),
+				num(value.Friction),
+				num(value.Elasticity),
+				num(value.FrictionWeight),
+				num(value.ElasticityWeight),
 			},
 		}
 	elseif kind == "Content" then

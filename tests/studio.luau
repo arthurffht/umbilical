@@ -206,7 +206,12 @@ end
 
 -- POST /stop (a kill would only reach a Rokit shim), then wait for the port to close.
 local function stopServerOn(proc: process.ChildProcess, port: number)
-	local request: net.FetchParams = { url = `http://127.0.0.1:{port}/stop`, method = "POST" }
+	local request: net.FetchParams = {
+		url = `http://127.0.0.1:{port}/stop`,
+		method = "POST",
+		headers = { ["content-type"] = "application/json" } :: net.HttpHeaderMap,
+		body = "{}",
+	}
 	pcall(net.request, request)
 	local started = os.clock()
 	while serverStatusAt(port) and os.clock() - started < 5 do
@@ -491,6 +496,20 @@ local fixtureSteps: { Step } = {
 }
 ]]
 			)
+		end,
+	},
+	{
+		name = "add .rbxm with non-finite inf values (#3)",
+		mutate = function()
+			local infXml = '<roblox version="4">'
+				.. '<Item class="Folder" referent="0"><Properties><string name="Name">InfFolder</string></Properties>'
+				.. '<Item class="BodyVelocity" referent="1"><Properties><string name="Name">BV</string>'
+				.. '<Vector3 name="MaxForce"><X>INF</X><Y>INF</Y><Z>INF</Z></Vector3></Properties></Item>'
+				.. '<Item class="NumberValue" referent="2"><Properties><string name="Name">InfNum</string>'
+				.. '<double name="Value">INF</double></Properties></Item>'
+				.. "</Item></roblox>"
+			local infInst = roblox.deserializeModel(infXml)[1]
+			write("src/shared/InfProps.rbxm", roblox.serializeModel({ infInst }, false))
 		end,
 	},
 	{
