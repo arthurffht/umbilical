@@ -7,6 +7,7 @@ local process = require("@lune/process")
 local dom = require("../src/lib/dom")
 local glob = require("../src/lib/glob")
 local jsonc = require("../src/lib/jsonc")
+local luaLiteral = require("../src/lib/middleware/lua_literal")
 local pathLib = require("../src/lib/path")
 local snapshot = require("../src/lib/snapshot")
 
@@ -56,8 +57,62 @@ equal("strip prefix sibling", pathLib.stripPrefix("C:/pq", "C:/p"), nil)
 local decoded = jsonc.decode('{ // c\n "a": "http://x", /* b */ "b": [1, 2,], }', "test")
 equal("jsonc keeps // in strings", decoded.a, "http://x")
 equal("jsonc trailing commas", #decoded.b, 2)
-local okJson, errJson = pcall(jsonc.decode, '{ "a": }', "bad.json")
-check("jsonc error names the file", not okJson and string.find(tostring(errJson), "bad.json", 1, true) ~= nil)
+-- lua_literal
+equal("lua_literal nil", luaLiteral.formatReturn(luaLiteral.nilValue()), "return nil")
+equal("lua_literal bool", luaLiteral.formatReturn(luaLiteral.bool(true)), "return true")
+equal("lua_literal int", luaLiteral.formatReturn(luaLiteral.number(1.0)), "return 1")
+equal("lua_literal neg zero", luaLiteral.formatReturn(luaLiteral.number(-0.0)), "return -0")
+equal("lua_literal 1e10", luaLiteral.formatReturn(luaLiteral.number(1e10)), "return 10000000000")
+equal("lua_literal 1e-10", luaLiteral.formatReturn(luaLiteral.number(1e-10)), "return 0.0000000001")
+equal(
+	"lua_literal 1e25",
+	luaLiteral.formatReturn(luaLiteral.number(1e25)),
+	"return 10000000000000000000000000"
+)
+equal("lua_literal inf", luaLiteral.formatReturn(luaLiteral.number(math.huge)), "return math.huge")
+equal("lua_literal -inf", luaLiteral.formatReturn(luaLiteral.number(-math.huge)), "return -math.huge")
+equal("lua_literal nan", luaLiteral.formatReturn(luaLiteral.number(0 / 0)), "return 0/0")
+equal(
+	"lua_literal string escapes",
+	luaLiteral.formatReturn(luaLiteral.string('"\r\n\t\\café')),
+	'return "\\"\\r\\n\\t\\\\café"'
+)
+equal("lua_literal empty array", luaLiteral.formatReturn(luaLiteral.array({})), "return {}")
+equal("lua_literal empty table", luaLiteral.formatReturn(luaLiteral.table({})), "return {\n}")
+equal(
+	"lua_literal array",
+	luaLiteral.formatReturn(luaLiteral.array({
+		luaLiteral.number(1),
+		luaLiteral.nilValue(),
+		luaLiteral.string("x"),
+	})),
+	'return {1, nil, "x"}'
+)
+equal(
+	"lua_literal nested table and keys",
+	luaLiteral.formatReturn(luaLiteral.table({
+		{ key = luaLiteral.string("ok_1"), value = luaLiteral.number(1) },
+		{ key = luaLiteral.string("1bad"), value = luaLiteral.bool(false) },
+		{ key = luaLiteral.string("true"), value = luaLiteral.nilValue() },
+		{ key = luaLiteral.number(42), value = luaLiteral.string("numkey") },
+		{
+			key = luaLiteral.string("nested"),
+			value = luaLiteral.array({
+				luaLiteral.table({ { key = luaLiteral.string("a"), value = luaLiteral.number(2) } }),
+				luaLiteral.table({}),
+			}),
+		},
+	})),
+	'return {\n\tok_1 = 1,\n\t["1bad"] = false,\n\t["true"] = nil,\n\t[42] = "numkey",\n\tnested = {{\n\t\ta = 2,\n\t}, {\n\t}},\n}'
+)
+local okNilKey, errNilKey = pcall(
+	luaLiteral.formatReturn,
+	luaLiteral.table({ { key = luaLiteral.nilValue(), value = luaLiteral.number(1) } })
+)
+check(
+	"lua_literal nil key errors",
+	not okNilKey and string.find(tostring(errNilKey), "nil cannot be a table key", 1, true) ~= nil
+)
 
 -- errors a user sees, from small projects written under build/unit
 local ROOT = pathLib.absolute("build/unit")
@@ -95,9 +150,34 @@ local function tree(body: string): string
 end
 
 failsWith(
-	"unsupported-json",
-	{ ["default.project.json"] = tree('{ "$path": "src" }'), ["src/data.json"] = "{}" },
-	"data.json: .json files are not supported"
+	"unsupported-model-json",
+	{ ["default.project.json"] = tree('{ "$path": "src" }'), ["src/data.model.json"] = "{}" },
+	"data.model.json: .model.json files are not supported"
+)
+failsWith(
+	"bad-json-data",
+	{ ["default.project.json"] = tree('{ "$path": "src" }'), ["src/data.json"] = '{ "a": }' },
+	"data.json: invalid JSON"
+)
+failsWith(
+	"yaml-multiple-docs",
+	{ ["default.project.json"] = tree('{ "$path": "src" }'), ["src/a.yaml"] = "---\na: 1\n---\nb: 2\n" },
+	"multiple documents"
+)
+failsWith(
+	"yaml-large-int",
+	{ ["default.project.json"] = tree('{ "$path": "src" }'), ["src/a.yaml"] = "v: 9007199254740993\n" },
+	"cannot be losslessly converted into a Luau number"
+)
+failsWith(
+	"yaml-alias",
+	{ ["default.project.json"] = tree('{ "$path": "src" }'), ["src/a.yaml"] = "a: *ref\n" },
+	"aliases"
+)
+failsWith(
+	"csv-ragged",
+	{ ["default.project.json"] = tree('{ "$path": "src" }'), ["src/a.csv"] = "Key,Source\na,b,c\n" },
+	"CSV error"
 )
 failsWith(
 	"no-class",

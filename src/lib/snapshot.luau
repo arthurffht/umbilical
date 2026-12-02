@@ -16,6 +16,10 @@ local values = require("./values")
 local vfsLib = require("./vfs")
 
 local common = require("./middleware/common")
+local csv = require("./middleware/csv")
+local json = require("./middleware/json")
+local toml = require("./middleware/toml")
+local yaml = require("./middleware/yaml")
 
 local R = roblox :: any
 
@@ -87,7 +91,12 @@ local FILE_RULES: { FileRule } = {
 -- File middlewares by Rojo's middleware name (src/snapshot_middleware/mod.rs, enum Middleware), each in its own
 -- module under ./middleware. Scripts, projects and text files are handled here. A kind without an entry is reported
 -- as not supported yet.
-local MIDDLEWARE: { [string]: common.Middleware } = {}
+local MIDDLEWARE: { [string]: common.Middleware } = {
+	Csv = csv.snapshot,
+	Json = json.snapshot,
+	Toml = toml.snapshot,
+	Yaml = yaml.snapshot,
+}
 
 -- Rojo's NeedsPivotMigration workaround (src/snapshot/tree.rs): Model and its subclasses get
 -- NeedsPivotMigration = false so pivots build correctly.
@@ -189,8 +198,16 @@ local function snapshotDir(context: Context, folder: string): Snapshot
 			return script
 		end
 	end
-	if vfsLib.isFile(context.vfs, pathLib.join(folder, "init.csv")) then
-		fail(`{pathLib.display(folder)}: init.csv (LocalizationTable) is not supported by Umbilical yet`)
+	local initCsvPath = pathLib.join(folder, "init.csv")
+	if vfsLib.isFile(context.vfs, initCsvPath) then
+		-- csv.rs, snapshot_csv_init: the LocalizationTable keeps the folder's children and relevant paths.
+		local dir = snapshotDirNoMeta(context, folder, name)
+		local tableSnapshot = new(name, "LocalizationTable", dir.relevantPaths)
+		tableSnapshot.properties.Contents = csv.convertContents(initCsvPath)
+		tableSnapshot.children = dir.children
+		tableSnapshot.ignoreUnknownInstances = dir.ignoreUnknownInstances
+		applyDirectoryMeta(context, tableSnapshot, folder)
+		return tableSnapshot
 	end
 	local result = snapshotDirNoMeta(context, folder, name)
 	applyDirectoryMeta(context, result, folder)
