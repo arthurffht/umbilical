@@ -13,10 +13,13 @@ local net = require("@lune/net")
 local process = require("@lune/process")
 local serde = require("@lune/serde")
 
+local platform = require("../src/lib/platform")
+
 local FIX = table.find(process.args, "--fix") ~= nil
 local EXE = table.find(process.args, "--exe") ~= nil
 local STUDIO = table.find(process.args, "--studio") ~= nil
 local CORPUS = table.find(process.args, "--corpus") ~= nil
+local EXE_PATH = "build/umbilical" .. platform.exeSuffix()
 local CODE = {
 	"src/main.luau",
 	"src/cli.luau",
@@ -99,7 +102,7 @@ end
 -- Lune typedefs for the @lune alias (.luaurc). `lune setup` also rewrites the .luaurc of its working folder, so it
 -- runs in a scratch one (Subframe does the same).
 local luneVersion = string.match(fs.readFile("rokit.toml"), 'lune%s*=%s*"[^@"]+@([^"]+)"') or "?"
-local home = process.env.USERPROFILE or process.env.HOME or ""
+local home = platform.homeDir()
 if not fs.isDir(`{home}/.lune/.typedefs/{luneVersion}`) then
 	if not fs.isDir("build/lune-setup") then
 		fs.writeDir("build/lune-setup")
@@ -145,40 +148,28 @@ step("serve end to end (lune run)", "lune", { "run", "tests/serve.luau" })
 step("watch commands (lune run)", "lune", { "run", "tests/watch.luau" })
 step("mcp end to end (lune run)", "lune", { "run", "tests/mcp.luau" })
 if EXE then
-	step("build umbilical.exe", "lune", { "run", "scripts/exe.luau" })
-	step(
-		"native helper tests (umbilical.exe)",
-		"lune",
-		{ "run", "tests/native.luau", "--exe", "build/umbilical.exe" }
-	)
-	local exeParityArgs = { "run", "tests/parity.luau", "--exe", "build/umbilical.exe" }
+	step(`build {EXE_PATH}`, "lune", { "run", "scripts/exe.luau" })
+	step(`native helper tests ({EXE_PATH})`, "lune", { "run", "tests/native.luau", "--exe", EXE_PATH })
+	local exeParityArgs = { "run", "tests/parity.luau", "--exe", EXE_PATH }
 	if CORPUS then
 		table.insert(exeParityArgs, "--corpus")
 	end
-	step("parity with rojo (umbilical.exe)", "lune", exeParityArgs)
-	step(
-		"serve end to end (umbilical.exe)",
-		"lune",
-		{ "run", "tests/serve.luau", "--exe", "build/umbilical.exe" }
-	)
-	step(
-		"watch commands (umbilical.exe)",
-		"lune",
-		{ "run", "tests/watch.luau", "--exe", "build/umbilical.exe" }
-	)
-	step(
-		"mcp end to end (umbilical.exe)",
-		"lune",
-		{ "run", "tests/mcp.luau", "--exe", "build/umbilical.exe" }
-	)
+	step(`parity with rojo ({EXE_PATH})`, "lune", exeParityArgs)
+	step(`serve end to end ({EXE_PATH})`, "lune", { "run", "tests/serve.luau", "--exe", EXE_PATH })
+	step(`watch commands ({EXE_PATH})`, "lune", { "run", "tests/watch.luau", "--exe", EXE_PATH })
+	step(`mcp end to end ({EXE_PATH})`, "lune", { "run", "tests/mcp.luau", "--exe", EXE_PATH })
 end
 if STUDIO then
-	local args = { "run", "tests/studio.luau" }
-	if EXE then
-		table.insert(args, "--exe")
-		table.insert(args, "build/umbilical.exe")
+	if platform.findStudioExecutable() then
+		local args = { "run", "tests/studio.luau" }
+		if EXE then
+			table.insert(args, "--exe")
+			table.insert(args, EXE_PATH)
+		end
+		step("plugin in Roblox Studio", "lune", args)
+	else
+		print("skip plugin in Roblox Studio (Roblox Studio is not installed)")
 	end
-	step("plugin in Roblox Studio", "lune", args)
 end
 
 if #failed > 0 then

@@ -5,6 +5,8 @@ local fs = require("@lune/fs")
 local process = require("@lune/process")
 local serde = require("@lune/serde")
 
+local platform = require("../../src/lib/platform")
+
 export type Entry = {
 	name: string,
 	repo: string,
@@ -36,8 +38,8 @@ local function removeDirForce(dir: string)
 	if ok or not fs.isDir(dir) then
 		return
 	end
-	if process.os == "windows" then
-		process.exec("cmd", { "/c", "rmdir", "/s", "/q", string.gsub(dir, "/", "\\") })
+	if platform.isWindows() then
+		process.exec("cmd", { "/c", "rmdir", "/s", "/q", platform.nativePath(dir) })
 	else
 		process.exec("rm", { "-rf", dir })
 	end

@@ -8,10 +8,10 @@
 
 local fs = require("@lune/fs")
 local process = require("@lune/process")
-local roblox = require("@lune/roblox")
 
 local dom = require("../src/lib/dom")
 local pathLib = require("../src/lib/path")
+local platform = require("../src/lib/platform")
 local snapshot = require("../src/lib/snapshot")
 
 local function toHex(bytes: string): string
@@ -61,22 +61,26 @@ print(
 )
 
 if table.find(process.args, "--install") then
-	local target = pathLib.join(roblox.studioPluginPath(), "Umbilical.rbxm")
+	local pluginsDir = platform.studioPluginsFolder()
+	if not pluginsDir then
+		print("plugin: could not find Roblox Studio's Plugins folder")
+		return process.exit(1)
+	end
+	if not fs.isDir(pluginsDir) then
+		fs.writeDir(pluginsDir)
+	end
+	local target = pathLib.join(pluginsDir, "Umbilical.rbxm")
 	fs.writeFile(target, model)
 	print(`plugin: installed {target}`)
-	local versions = (process.env.LOCALAPPDATA or "") .. "/Roblox/Versions"
-	if #darkBytes > 0 and fs.isDir(versions) then
-		for _, name in fs.readDir(versions) do
-			local dirPath = `{versions}/{name}`
-			if fs.isFile(dirPath .. "/RobloxStudioBeta.exe") then
-				local iconDir = dirPath .. "/content/textures/Umbilical"
-				if not fs.isDir(iconDir) then
-					fs.writeDir(iconDir)
-				end
-				fs.writeFile(iconDir .. "/icon-dark.png", darkBytes)
-				fs.writeFile(iconDir .. "/icon-light.png", lightBytes)
-				fs.writeFile(iconDir .. "/icon.png", darkBytes)
+	if #darkBytes > 0 then
+		for _, install in platform.studioInstalls() do
+			local iconDir = pathLib.join(install.contentDir, "textures/Umbilical")
+			if not fs.isDir(iconDir) then
+				fs.writeDir(iconDir)
 			end
+			fs.writeFile(pathLib.join(iconDir, "icon-dark.png"), darkBytes)
+			fs.writeFile(pathLib.join(iconDir, "icon-light.png"), lightBytes)
+			fs.writeFile(pathLib.join(iconDir, "icon.png"), darkBytes)
 		end
 	end
 end

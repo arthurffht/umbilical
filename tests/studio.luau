@@ -60,10 +60,6 @@ local function check(name: string, ok: boolean, detail: string?)
 	end
 end
 
-local function windows(p: string): string
-	return (string.gsub(p, "/", "\\"))
-end
-
 -- 1. Files and place ---------------------------------------------------------------------------------------------
 
 -- `--project <file>`: test that project (copied, so its files can be changed) instead of the fixture.

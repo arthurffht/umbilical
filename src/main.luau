@@ -11,6 +11,7 @@ local cliLib = require("./cli")
 local dom = require("./lib/dom")
 local mcpLib = require("./mcp")
 local pathLib = require("./lib/path")
+local platform = require("./lib/platform")
 local projectLib = require("./lib/project")
 local serveLib = require("./serve")
 local snapshotLib = require("./lib/snapshot")
@@ -518,24 +519,15 @@ local function pluginCommand(raw: { string })
 		local lightBytes = if type(icons.light) == "string" and #icons.light > 0
 			then decodeHex(icons.light)
 			else darkBytes
-		local localAppData = process.env.LOCALAPPDATA
-		if localAppData and localAppData ~= "" then
-			local versions = pathLib.join(localAppData, "Roblox/Versions")
-			if fs.isDir(versions) then
-				for _, name in fs.readDir(versions) do
-					local dirPath = pathLib.join(versions, name)
-					if fs.isFile(pathLib.join(dirPath, "RobloxStudioBeta.exe")) then
-						local iconDir = pathLib.join(dirPath, "content/textures/Umbilical")
-						if not fs.isDir(iconDir) then
-							fs.writeDir(iconDir)
-						end
-						fs.writeFile(pathLib.join(iconDir, "icon-dark.png"), darkBytes)
-						fs.writeFile(pathLib.join(iconDir, "icon-light.png"), lightBytes)
-						fs.writeFile(pathLib.join(iconDir, "icon.png"), darkBytes)
-						iconInstalled += 1
-					end
-				end
+		for _, install in platform.studioInstalls() do
+			local iconDir = pathLib.join(install.contentDir, "textures/Umbilical")
+			if not fs.isDir(iconDir) then
+				fs.writeDir(iconDir)
 			end
+			fs.writeFile(pathLib.join(iconDir, "icon-dark.png"), darkBytes)
+			fs.writeFile(pathLib.join(iconDir, "icon-light.png"), lightBytes)
+			fs.writeFile(pathLib.join(iconDir, "icon.png"), darkBytes)
+			iconInstalled += 1
 		end
 	end
 

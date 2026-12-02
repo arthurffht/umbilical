@@ -54,7 +54,7 @@ If you build Roblox games from an external editor with Git and coding agents, fo
 
 ## Install
 
-Install with [Rokit](https://github.com/rojo-rbx/rokit):
+Install with [Rokit](https://github.com/rojo-rbx/rokit) on Windows (x86_64) or macOS (Apple Silicon):
 
 ```bash
 rokit add arthurffht/umbilical
@@ -62,7 +62,7 @@ umbilical plugin install
 umbilical doctor
 ```
 
-Or download `umbilical-0.3.0-windows-x86_64.zip` from [Releases](https://github.com/arthurffht/umbilical/releases/latest), drop `umbilical.exe` on your `PATH`, and run `umbilical plugin install`. Restart Roblox Studio once so it loads `Umbilical.rbxm` and the Dark/Light Ribbon icons.
+Or download `umbilical-0.3.0-windows-x86_64.zip` (Windows) or `umbilical-0.3.0-macos-aarch64.zip` (macOS, Apple Silicon) from [Releases](https://github.com/arthurffht/umbilical/releases/latest), drop `umbilical` (`umbilical.exe` on Windows) on your `PATH`, and run `umbilical plugin install`. That installs `Umbilical.rbxm` into Studio's local `Plugins` folder (`%LOCALAPPDATA%\Roblox\Plugins` on Windows, `~/Documents/Roblox/Plugins` on macOS) and the Dark/Light Ribbon icons into Studio's `content` folder. Restart Roblox Studio once so it loads them.
 
 `umbilical doctor` verifies your entire setup in under a second:
 

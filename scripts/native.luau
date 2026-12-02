@@ -9,13 +9,13 @@ local net = require("@lune/net")
 local process = require("@lune/process")
 local serde = require("@lune/serde")
 
+local platform = require("../src/lib/platform")
+
 local ZIG_VERSION = "0.17.1"
 local ZIG_URL = `https://ziglang.org/download/{ZIG_VERSION}/zig-x86_64-windows-{ZIG_VERSION}.zip`
 local ZIG_SHA256 = "b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e"
 -- The toolchain (about 400 MB) is shared by every checkout of this machine, so a new worktree does not download it.
-local TOOLS = if process.env.LOCALAPPDATA
-	then `{string.gsub(process.env.LOCALAPPDATA, "\\", "/")}/Umbilical/tools`
-	else "build/tools"
+local TOOLS = platform.toolsDir()
 local ZIG_DIR = `{TOOLS}/zig-{ZIG_VERSION}`
 local ZIG_EXE = `{ZIG_DIR}/zig.exe`
 
@@ -94,15 +94,12 @@ local function ensureZig(): string
 	return ZIG_EXE
 end
 
-local target: string
-local outDir: string
-local outBin: string
+local target = platform.target()
+local outDir = `build/native/{target}`
+local outBin = `{outDir}/umbilical-native{platform.exeSuffix()}`
 
 local started = os.clock()
-if process.os == "windows" then
-	target = "windows-x86_64"
-	outDir = `build/native/{target}`
-	outBin = `{outDir}/umbilical-native.exe`
+if platform.isWindows() then
 	if not fs.isDir(outDir) then
 		fs.writeDir(outDir)
 	end
@@ -128,10 +125,7 @@ if process.os == "windows" then
 	if fs.isFile(obj) then
 		pcall(fs.removeFile, obj)
 	end
-elseif process.os == "macos" then
-	target = "macos-aarch64"
-	outDir = `build/native/{target}`
-	outBin = `{outDir}/umbilical-native`
+elseif platform.isMacOS() then
 	if not fs.isDir(outDir) then
 		fs.writeDir(outDir)
 	end
@@ -149,9 +143,9 @@ elseif process.os == "macos" then
 		"-o",
 		outBin,
 	})
-	run("codesign", { "-s", "-", "--force", outBin })
+	run("codesign", { "--force", "--sign", "-", outBin })
 else
-	fail(`unsupported OS: {process.os}`)
+	fail(`unsupported target: {target}`)
 end
 
 local binBytes = fs.readFile(outBin)

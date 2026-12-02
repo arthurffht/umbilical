@@ -3,7 +3,7 @@ name: ci
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, "ci/**"]
 
 permissions:
   contents: read
@@ -14,9 +14,12 @@ concurrency:
 
 jobs:
   check:
-    name: check
-    # Windows only: Umbilical targets Windows 10 and 11 (csc.exe for the watcher).
-    runs-on: windows-latest
+    name: check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     defaults:
       run:
@@ -30,11 +33,11 @@ jobs:
           version: v1.2.0
           cache: "true"
       # Format, types (tool and plugin), unit tests, parity with Rojo (fixture; Subframe is not checked out here),
-      # serve end to end; from source and from the compiled umbilical.exe. The Studio test needs Studio: run it
+      # serve end to end; from source and from the compiled umbilical executable. The Studio test needs Studio: run it
       # locally with `lune run scripts/check.luau --studio`.
       - name: Check
         run: lune run scripts/check.luau --exe
       - name: Package (dry run)
         run: |
           lune run scripts/package.luau
-          { echo '### Release files (dry run)'; echo '```'; cat dist/SHA256SUMS; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo '### Release files (dry run - ${{ matrix.os }})'; echo '```'; cat dist/SHA256SUMS; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

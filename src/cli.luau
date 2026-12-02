@@ -9,13 +9,13 @@
 local fs = require("@lune/fs")
 local net = require("@lune/net")
 local process = require("@lune/process")
-local roblox = require("@lune/roblox")
 local serde = require("@lune/serde")
 local stdio = require("@lune/stdio")
 local task = require("@lune/task")
 
 local native = require("./lib/native")
 local pathLib = require("./lib/path")
+local platform = require("./lib/platform")
 local projectLib = require("./lib/project")
 
 local cli = {}
@@ -23,15 +23,7 @@ local cli = {}
 local DEFAULT_PORT = 34873
 
 function cli.studioPluginsFolder(): string?
-	local okPluginDir, pluginDir = pcall(roblox.studioPluginPath)
-	if okPluginDir and type(pluginDir) == "string" and pluginDir ~= "" then
-		return pathLib.normalize(pluginDir)
-	end
-	local localAppData = process.env.LOCALAPPDATA
-	if localAppData and localAppData ~= "" then
-		return pathLib.join(localAppData, "Roblox/Plugins")
-	end
-	return nil
+	return platform.studioPluginsFolder()
 end
 
 function cli.resolvePort(explicit: number?, projectPath: string?): number
@@ -356,24 +348,14 @@ function cli.doctor(options: {
 	end
 
 	-- 1. Roblox Studio install(s) + icons + focus-loss throttle flags
-	local localAppData = process.env.LOCALAPPDATA or ""
-	local versionsDir = pathLib.join(localAppData, "Roblox/Versions")
-	local studioDirs: { string } = {}
-	if localAppData ~= "" and fs.isDir(versionsDir) then
-		for _, name in fs.readDir(versionsDir) do
-			local dirPath = pathLib.join(versionsDir, name)
-			if fs.isFile(pathLib.join(dirPath, "RobloxStudioBeta.exe")) then
-				table.insert(studioDirs, dirPath)
-			end
-		end
-	end
+	local installs = platform.studioInstalls()
 	add(
 		"Roblox Studio",
-		#studioDirs > 0,
-		if #studioDirs > 0
-			then `{#studioDirs} install(s) found ({pathLib.fileName(studioDirs[#studioDirs])})`
-			else "not found under %LOCALAPPDATA%\\Roblox\\Versions",
-		if #studioDirs == 0 then "Install Roblox Studio from create.roblox.com" else nil
+		#installs > 0,
+		if #installs > 0
+			then `{#installs} install(s) found ({installs[#installs].name})`
+			else platform.studioMissingDetail(),
+		if #installs == 0 then "Install Roblox Studio from create.roblox.com" else nil
 	)
 
 	-- 2. Installed plugin up-to-date?
@@ -409,12 +391,12 @@ function cli.doctor(options: {
 	end
 
 	-- 3. Dark/Light Bayonet icons in Studio installs
-	if #studioDirs > 0 then
+	if #installs > 0 then
 		local missingIcons = 0
-		for _, dir in studioDirs do
+		for _, install in installs do
 			if
-				not fs.isFile(pathLib.join(dir, "content/textures/Umbilical/icon-dark.png"))
-				or not fs.isFile(pathLib.join(dir, "content/textures/Umbilical/icon-light.png"))
+				not fs.isFile(pathLib.join(install.contentDir, "textures/Umbilical/icon-dark.png"))
+				or not fs.isFile(pathLib.join(install.contentDir, "textures/Umbilical/icon-light.png"))
 			then
 				missingIcons += 1
 			end
@@ -430,8 +412,8 @@ function cli.doctor(options: {
 
 		-- 4. Focus-loss throttle flags (needed for reliable hidden playtests)
 		local missingFlags = 0
-		for _, dir in studioDirs do
-			local settingsPath = pathLib.join(dir, "ClientSettings/ClientAppSettings.json")
+		for _, install in installs do
+			local settingsPath = install.clientSettingsPath
 			local hasFlag = false
 			if fs.isFile(settingsPath) then
 				local okDec, decoded = pcall(serde.decode, "json" :: "json", fs.readFile(settingsPath))
