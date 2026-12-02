@@ -21,6 +21,7 @@ local json = require("./middleware/json")
 local toml = require("./middleware/toml")
 local yaml = require("./middleware/yaml")
 local jsonModel = require("./middleware/json_model")
+local rbxm = require("./middleware/rbxm")
 
 local R = roblox :: any
 
@@ -121,6 +122,8 @@ local MIDDLEWARE: { [string]: common.Middleware } = {
 	Toml = toml.snapshot,
 	Yaml = yaml.snapshot,
 	JsonModel = jsonModel,
+	Rbxm = rbxm.rbxm,
+	Rbxmx = rbxm.rbxmx,
 }
 
 -- Rojo's NeedsPivotMigration workaround (src/snapshot/tree.rs): Model and its subclasses get
@@ -384,6 +387,7 @@ local function snapshotNode(
 		result.children = fromPath.children
 		result.relevantPaths = fromPath.relevantPaths
 		result.ignoreUnknownInstances = fromPath.ignoreUnknownInstances
+		result.instance = fromPath.instance
 	end
 
 	for _, child in node.children do

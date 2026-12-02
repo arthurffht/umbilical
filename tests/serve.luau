@@ -8,11 +8,13 @@
 local fs = require("@lune/fs")
 local net = require("@lune/net")
 local process = require("@lune/process")
+local roblox = require("@lune/roblox")
 local serde = require("@lune/serde")
 local task = require("@lune/task")
 
 local pathLib = require("../src/lib/path")
 local snapshotLib = require("../src/lib/snapshot")
+local tree = require("../src/lib/tree")
 local values = require("../src/lib/values")
 local wire = require("../src/lib/wire")
 
@@ -232,7 +234,8 @@ local function compare(mirror: Mirror, node: Snapshot, where: string, out: { str
 		table.insert(out, `{where}: class {mirror.className} ~= {node.className}`)
 		return
 	end
-	for name, value in node.properties do
+	local props = tree.properties(node)
+	for name, value in props do
 		-- Not sent: a plugin cannot set it (the place file carries it).
 		if not values.isScriptable(node.className, name) then
 			continue
@@ -242,7 +245,7 @@ local function compare(mirror: Mirror, node: Snapshot, where: string, out: { str
 		end
 	end
 	for name in mirror.properties do
-		if node.properties[name] == nil then
+		if props[name] == nil then
 			table.insert(out, `{where}.{name} should not be set`)
 		end
 	end
@@ -350,6 +353,85 @@ end)
 
 scenario("edit a meta file (attributes)", function()
 	write("src/shared/Mod.meta.json", '{ "attributes": { "Version": 3, "Stable": false, "Added": "yes" } }\n')
+end)
+
+local function buildSampleModel(anchored: boolean, transparency: number, label: string): roblox.Instance
+	local R = roblox :: any
+	local root = roblox.Instance.new("Model")
+	root.Name = "IgnoredModelName"
+	local part = roblox.Instance.new("Part") :: any
+	part.Name = "Body"
+	part.Anchored = anchored
+	part.Transparency = transparency
+	part.Size = R.Vector3.new(5, 2, 3)
+	part:SetAttribute("Power", 9000)
+	part:AddTag("ModelTag")
+	part.Parent = root
+	local val = roblox.Instance.new("StringValue") :: any
+	val.Name = "Caption"
+	val.Value = label
+	val.Parent = part
+	return root
+end
+
+local function findMirrorChild(parent: Mirror?, name: string): Mirror?
+	if not parent then
+		return nil
+	end
+	for _, child in parent.children do
+		if child.name == name then
+			return child
+		end
+	end
+	return nil
+end
+
+scenario("add a model file (.rbxmx) with properties", function()
+	write(
+		"src/shared/PropModel.rbxmx",
+		roblox.serializeModel({ buildSampleModel(true, 0.25, "hello") }, true)
+	)
+end, function(patch)
+	return #patch.added == 1
+end)
+do
+	local rs = findMirrorChild(client.root, "ReplicatedStorage")
+	local shared = findMirrorChild(rs, "Shared")
+	local propModel = findMirrorChild(shared, "PropModel")
+	local body = findMirrorChild(propModel, "Body")
+	local caption = findMirrorChild(body, "Caption")
+	check(
+		"model file reaches client with properties, attributes, tags and descendants",
+		body ~= nil
+			and body.properties.Anchored == true
+			and body.properties.Transparency == 0.25
+			and body.properties.Attributes ~= nil
+			and body.properties.Attributes.Power == 9000
+			and body.properties.Tags ~= nil
+			and body.properties.Tags[1] == "ModelTag"
+			and caption ~= nil
+			and caption.properties.Value == "hello"
+	)
+end
+
+scenario("edit a model file (.rbxmx) updates properties", function()
+	write(
+		"src/shared/PropModel.rbxmx",
+		roblox.serializeModel({ buildSampleModel(false, 0.5, "updated") }, true)
+	)
+end, function(patch)
+	return #patch.updated >= 1 and #patch.added == 0 and #patch.removed == 0
+end)
+
+scenario("add and edit a binary model file (.rbxm)", function()
+	write("src/shared/BinModel.rbxm", roblox.serializeModel({ buildSampleModel(true, 0.1, "bin") }, false))
+end, function(patch)
+	return #patch.added == 1
+end)
+scenario("edit a binary model file (.rbxm)", function()
+	write("src/shared/BinModel.rbxm", roblox.serializeModel({ buildSampleModel(true, 0.75, "bin2") }, false))
+end, function(patch)
+	return #patch.updated >= 1
 end)
 
 scenario("remove an init script (ModuleScript becomes a Folder)", function()

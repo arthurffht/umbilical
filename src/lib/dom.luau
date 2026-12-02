@@ -11,6 +11,33 @@ type Snapshot = snapshotLib.Snapshot
 
 local dom = {}
 
+local db = roblox.getReflectionDatabase()
+local refPropertiesCache: { [string]: { string } } = {}
+
+local function refPropertiesOf(className: string): { string }
+	local cached = refPropertiesCache[className]
+	if cached then
+		return cached
+	end
+	local list: { string } = {}
+	local current: string? = className
+	while current do
+		local class = db:GetClass(current)
+		if not class then
+			break
+		end
+		for propName, prop in class.Properties do
+			if prop.Datatype == "Ref" and propName ~= "Parent" then
+				table.insert(list, propName)
+			end
+		end
+		current = class.Superclass
+	end
+	table.sort(list)
+	refPropertiesCache[className] = list
+	return list
+end
+
 local function fail(message: string): never
 	error(message, 0)
 end
@@ -18,7 +45,9 @@ end
 local function apply(instance: roblox.Instance, node: Snapshot, where: string)
 	local target = instance :: any
 	if snapshotLib.needsPivotMigration(node.className) and node.properties.NeedsPivotMigration == nil then
-		target.NeedsPivotMigration = false
+		if not node.instance or target.NeedsPivotMigration ~= true then
+			target.NeedsPivotMigration = false
+		end
 	end
 	local names: { string } = {}
 	for name in node.properties do
@@ -44,28 +73,60 @@ local function apply(instance: roblox.Instance, node: Snapshot, where: string)
 	end
 end
 
-local function instantiate(node: Snapshot, parent: roblox.Instance?, where: string): roblox.Instance
-	local instance: roblox.Instance
-	if parent and parent.ClassName == "DataModel" and values.isService(node.className) then
-		instance = (parent :: any):GetService(node.className)
-	else
-		local ok, result = pcall(roblox.Instance.new, node.className)
-		if not ok then
-			fail(`{where}: cannot create an instance of class {node.className}: {result}`)
-		end
-		instance = result
-	end
-	instance.Name = node.name
-	apply(instance, node, where)
-	for _, child in node.children do
-		local childInstance = instantiate(child, instance, `{where}.{child.name}`)
-		childInstance.Parent = instance
-	end
-	return instance
-end
-
 function dom.instantiate(root: Snapshot): roblox.Instance
-	return instantiate(root, nil, root.name)
+	local refMap: { [roblox.Instance]: roblox.Instance } = {}
+	local clonedNodes: { { orig: roblox.Instance, clone: roblox.Instance, node: Snapshot } } = {}
+
+	local function instantiate(node: Snapshot, parent: roblox.Instance?, where: string): roblox.Instance
+		local instance: roblox.Instance
+		if parent and parent.ClassName == "DataModel" and values.isService(node.className) then
+			instance = (parent :: any):GetService(node.className)
+		elseif node.instance and (node.instance :: roblox.Instance).ClassName == node.className then
+			-- Clone without children so snapshot.children controls hierarchy while keeping every file property.
+			local orig = node.instance :: roblox.Instance
+			local cloned = orig:Clone()
+			for _, child in cloned:GetChildren() do
+				child:Destroy()
+			end
+			instance = cloned
+			refMap[orig] = cloned
+			table.insert(clonedNodes, { orig = orig, clone = cloned, node = node })
+		else
+			local ok, result = pcall(roblox.Instance.new, node.className)
+			if not ok then
+				fail(`{where}: cannot create an instance of class {node.className}: {result}`)
+			end
+			instance = result
+		end
+		instance.Name = node.name
+		apply(instance, node, where)
+		for _, child in node.children do
+			local childInstance = instantiate(child, instance, `{where}.{child.name}`)
+			childInstance.Parent = instance
+		end
+		return instance
+	end
+
+	local result = instantiate(root, nil, root.name)
+	-- Cloning individual nodes does not remap internal Refs; rebuild them once the whole tree exists.
+	for _, entry in clonedNodes do
+		for _, propName in refPropertiesOf(entry.orig.ClassName) do
+			if entry.node.properties[propName] ~= nil then
+				continue
+			end
+			local ok, value = pcall(function()
+				return (entry.orig :: any)[propName]
+			end)
+			local kind = if ok then typeof(value) else ""
+			if kind == "Instance" then
+				local mapped = refMap[value]
+				pcall(function()
+					(entry.clone :: any)[propName] = mapped
+				end)
+			end
+		end
+	end
+	return result
 end
 
 export type OutputKind = "rbxl" | "rbxlx" | "rbxm" | "rbxmx"

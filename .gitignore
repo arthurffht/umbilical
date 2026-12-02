@@ -3,6 +3,7 @@
 *.rbxl
 *.rbxl.lock
 *.rbxm
+!tests/fixtures/**/*.rbxm
 sourcemap.json
 /src/generated/
 /dist/
