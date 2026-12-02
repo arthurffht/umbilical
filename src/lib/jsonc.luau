@@ -369,6 +369,9 @@ function jsonc.parseAst(text: string, label: string): JsonValue
 end
 
 function jsonc.decode(text: string, label: string): any
+	if not utf8.len(text) then
+		error(`{label}: file is not valid UTF-8`, 0)
+	end
 	local okDirect, direct = pcall(serde.decode, "json" :: "json", text)
 	if okDirect then
 		return direct
