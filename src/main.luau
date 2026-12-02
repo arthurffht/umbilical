@@ -426,7 +426,7 @@ local function testCommand(raw: { string })
 	local projectPath: string? = nil
 	if args.positional[1] then
 		projectPath = projectLib.locate(args.positional[1])
-	elseif mode ~= "open" then
+	else
 		local okLoc, located = pcall(projectLib.locate, nil)
 		if okLoc then
 			projectPath = located

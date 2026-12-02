@@ -2,8 +2,10 @@
 -- Unit tests for the helpers and for the errors a user sees. `lune run tests/unit.luau`
 
 local fs = require("@lune/fs")
+local net = require("@lune/net")
 local process = require("@lune/process")
 local roblox = require("@lune/roblox")
+local serde = require("@lune/serde")
 
 local attributes = require("../src/lib/attributes")
 local cli = require("../src/cli")
@@ -13,6 +15,7 @@ local jsonc = require("../src/lib/jsonc")
 local luaLiteral = require("../src/lib/middleware/lua_literal")
 local pathLib = require("../src/lib/path")
 local snapshot = require("../src/lib/snapshot")
+local studioRunner = require("../src/lib/studio_runner")
 local treeLib = require("../src/lib/tree")
 local values = require("../src/lib/values")
 local wire = require("../src/lib/wire")
@@ -68,6 +71,32 @@ check("glob invalid trailing \\", not pcall(glob.plain, "a\\"))
 -- path
 equal("normalize", pathLib.normalize("c:\\a\\.\\b\\..\\c\\"), "C:/a/c")
 equal("normalize root", pathLib.normalize("C:/"), "C:/")
+equal(
+	"normalize unc",
+	pathLib.normalize("\\\\server\\share\\proj\\default.project.json"),
+	"//server/share/proj/default.project.json"
+)
+equal("normalize unc forward", pathLib.normalize("//server/share/proj/../other/"), "//server/share/other")
+equal("normalize unc root clamp", pathLib.normalize("\\\\server\\share\\..\\.."), "//server/share/")
+equal(
+	"normalize unc wsl",
+	pathLib.normalize("\\\\wsl.localhost\\Ubuntu\\home\\a\\..\\b"),
+	"//wsl.localhost/Ubuntu/home/b"
+)
+equal("normalize unc long prefix", pathLib.normalize("\\\\?\\C:\\a\\b\\..\\c"), "//?/C:/a/c")
+equal(
+	"normalize unc long unc",
+	pathLib.normalize("\\\\?\\UNC\\server\\share\\a\\..\\.."),
+	"//?/UNC/server/share/"
+)
+equal(
+	"join unc relative",
+	pathLib.join("\\\\server\\share\\proj", "src\\a.luau"),
+	"//server/share/proj/src/a.luau"
+)
+equal("join onto unc", pathLib.join("C:/p", "\\\\server\\share\\proj"), "//server/share/proj")
+equal("parent unc child", pathLib.parent("//server/share/proj"), "//server/share/")
+equal("parent unc root", pathLib.parent("//server/share/"), "//server/share/")
 equal("relative inside", pathLib.relative("C:/p/src/a.luau", "C:/p"), "src/a.luau")
 equal("relative outside", pathLib.relative("C:/tmp/x/a.luau", "C:/p/q"), "../../tmp/x/a.luau")
 equal("parent of drive child", pathLib.parent("C:/a"), "C:/")
@@ -222,6 +251,64 @@ failsWith(
 	{ ["default.project.json"] = tree('{ "$path": "src" }'), ["src/a.yaml"] = "a: *ref\n" },
 	"aliases"
 )
+failsWith(
+	"yaml-bad-tag-int",
+	{ ["default.project.json"] = tree('{ "$path": "src" }'), ["src/a.yaml"] = "a: !!int hello\n" },
+	"invalid !!int"
+)
+failsWith(
+	"yaml-bad-tag-bool",
+	{ ["default.project.json"] = tree('{ "$path": "src" }'), ["src/a.yaml"] = "a: !!bool yes\n" },
+	"invalid !!bool"
+)
+failsWith(
+	"yaml-bad-tag-float",
+	{ ["default.project.json"] = tree('{ "$path": "src" }'), ["src/a.yaml"] = "a: !!float abc\n" },
+	"invalid !!float"
+)
+failsWith(
+	"yaml-bad-tag-null",
+	{ ["default.project.json"] = tree('{ "$path": "src" }'), ["src/a.yaml"] = "a: !!null foo\n" },
+	"invalid !!null"
+)
+failsWith(
+	"yaml-bad-tag-null-empty",
+	{ ["default.project.json"] = tree('{ "$path": "src" }'), ["src/a.yaml"] = "a: !!null\n" },
+	"invalid !!null"
+)
+failsWith(
+	"yaml-mapping-inline-seq",
+	{ ["default.project.json"] = tree('{ "$path": "src" }'), ["src/a.yaml"] = "a: - 1\n" },
+	"block sequence entries are not allowed"
+)
+failsWith(
+	"yaml-multiline-colon-space",
+	{ ["default.project.json"] = tree('{ "$path": "src" }'), ["src/a.yaml"] = "key: first\n  foo: bar\n" },
+	"mapping values are not allowed"
+)
+failsWith(
+	"yaml-explicit-key",
+	{ ["default.project.json"] = tree('{ "$path": "src" }'), ["src/a.yaml"] = "? a\n: b\n" },
+	"explicit YAML mapping keys ('?') are not supported"
+)
+failsWith("yaml-unsupported-directive", {
+	["default.project.json"] = tree('{ "$path": "src" }'),
+	["src/a.yaml"] = "%TAG !e! tag:example.com,2000:\n---\na: 1\n",
+}, "YAML directive '%TAG' is not supported")
+do
+	local badIndentProj = project("yaml-bad-indent-msg", {
+		["default.project.json"] = tree('{ "$path": "src" }'),
+		["src/a.yaml"] = "key: first\n  # comment\n  second\n",
+	})
+	local okBad, errBad = pcall(function(): any
+		return (snapshot.fromProject(badIndentProj))
+	end)
+	check(
+		"yaml-bad-indent-not-multiple-docs",
+		not okBad and string.find(tostring(errBad), "multiple documents", 1, true) == nil,
+		tostring(errBad)
+	)
+end
 failsWith(
 	"csv-ragged",
 	{ ["default.project.json"] = tree('{ "$path": "src" }'), ["src/a.csv"] = "Key,Source\na,b,c\n" },
@@ -658,6 +745,265 @@ check(
 	pluginsFolder == nil or pathLib.fileName(pluginsFolder) == "Plugins",
 	tostring(pluginsFolder)
 )
+
+-- #22: project warnings go to stderr, leaving sourcemap / mcp stdout pure JSON
+do
+	local warnProj = project("warn-stderr", {
+		["default.project.json"] = tree(
+			'{ "$className": "Folder", "$properties": { "Name": "Ignored" }, "Mod": { "$path": "Mod.luau" } }'
+		),
+		["Mod.luau"] = "return 1\n",
+	})
+	local smRes = process.exec("lune", { "run", "src/main.luau", "sourcemap", warnProj })
+	local okJson, smDecoded = pcall(serde.decode, "json" :: "json", smRes.stdout)
+	check(
+		"sourcemap stdout is pure JSON when project emits warnings",
+		smRes.ok and okJson and type(smDecoded) == "table",
+		`stdout={smRes.stdout}`
+	)
+	check(
+		"sourcemap sends project warning to stderr",
+		string.find(smRes.stderr, "warning:", 1, true) ~= nil,
+		`stderr={smRes.stderr}`
+	)
+
+	local mcpChild = process.create("lune", { "run", "src/main.luau", "mcp", warnProj })
+	mcpChild.stdin:write(serde.encode("json", {
+		jsonrpc = "2.0",
+		id = 1,
+		method = "tools/call",
+		params = {
+			name = "umbilical_test",
+			arguments = { project = warnProj, mode = "hidden" },
+		},
+	}) .. "\n")
+	mcpChild.stdin:close()
+	local mcpOut = mcpChild.stdout:readToEnd()
+	local mcpErr = mcpChild.stderr:readToEnd()
+	local mcpStatus = mcpChild:status()
+	local line = string.gsub(mcpOut, "[\r\n]+$", "")
+	local okRpc, rpcRes = pcall(serde.decode, "json" :: "json", line)
+	check(
+		"mcp stdout is pure JSON-RPC when project emits warnings",
+		mcpStatus.ok and okRpc and type(rpcRes) == "table" and rpcRes.id == 1,
+		`stdout={mcpOut}`
+	)
+	check(
+		"mcp sends project warning to stderr",
+		string.find(mcpErr, "warning:", 1, true) ~= nil,
+		`stderr={mcpErr}`
+	)
+end
+
+local function envWithPort(portValue: string?): { [string]: string }
+	local env: { [string]: string } = {}
+	for k, v in process.env do
+		if type(v) == "string" and string.upper(k) ~= "UMBILICAL_PORT" then
+			env[k] = v
+		end
+	end
+	if portValue ~= nil then
+		env.UMBILICAL_PORT = portValue
+	end
+	return env
+end
+
+local function startMockServer(
+	onRequest: (req: net.ServeRequest) -> (number, { [string]: any })
+): (number, net.ServeHandle)
+	local seed = os.time() * 997 + math.floor((os.clock() % 1000) * 1000)
+	local base = 36000 + (seed % 10000)
+	for offset = 0, 200 do
+		local port = base + offset
+		local ok, handle = pcall(net.serve, port, {
+			address = "http://127.0.0.1",
+			handleRequest = function(req)
+				local status, body = onRequest(req)
+				return {
+					status = status,
+					headers = { ["content-type"] = "application/json" },
+					body = serde.encode("json", body),
+				}
+			end,
+		})
+		if ok then
+			return port, handle
+		end
+	end
+	error("could not bind mock server port")
+end
+
+-- #23: explicit missing/broken PROJECT must fail instead of falling back to default port
+do
+	local stopCalled = false
+	local mockPort, mockHandle = startMockServer(function(req)
+		if req.path == "/stop" then
+			stopCalled = true
+		end
+		return 200, { ok = true }
+	end)
+	local mainScript = pathLib.absolute("src/main.luau")
+	local typoRes = process.exec(
+		"lune",
+		{ "run", mainScript, "stop", `{ROOT}/typo.project.json` },
+		{ env = envWithPort(tostring(mockPort)) }
+	)
+	check(
+		"stop with missing PROJECT fails instead of falling back",
+		not typoRes.ok and not stopCalled,
+		`ok={typoRes.ok}, stopCalled={stopCalled}, stderr={typoRes.stderr}`
+	)
+
+	local brokenProj = project("cli-broken-proj", {
+		["default.project.json"] = "{ invalid json",
+	})
+	local statusBroken = process.exec(
+		"lune",
+		{ "run", mainScript, "status", brokenProj },
+		{ env = envWithPort(tostring(mockPort)) }
+	)
+	check(
+		"status with broken PROJECT fails instead of falling back",
+		not statusBroken.ok,
+		`stdout={statusBroken.stdout}, stderr={statusBroken.stderr}`
+	)
+	mockHandle:stop()
+end
+
+-- #13 & #14: test --open port resolution without PROJECT and auto-mode projectFile check
+do
+	local mainScript = pathLib.absolute("src/main.luau")
+	local servedProjectFile = ""
+	local evalCalls = 0
+	local mockPort, mockHandle = startMockServer(function(req)
+		if req.path == "/status" then
+			return 200,
+				{
+					project = "Mock",
+					projectFile = servedProjectFile,
+					port = 0,
+					clients = { { id = 1, client = "mock", inSync = true } },
+				}
+		elseif req.path == "/sync/wait" then
+			return 200, { ok = true, status = { revision = 1, instances = 1, clients = { { id = 1 } } } }
+		elseif req.path == "/eval" then
+			evalCalls += 1
+			return 200, { ok = true, result = { value = true, output = {}, seconds = 0.01 } }
+		end
+		return 404, { ok = false }
+	end)
+
+	local openProj = project("test-open-port", {
+		["default.project.json"] = `\{ "name": "OpenProj", "servePort": {mockPort}, "tree": \{ "$className": "Folder" \} \}`,
+	})
+	local openDir = pathLib.parent(openProj)
+	servedProjectFile = openProj
+
+	-- #13: `umbilical test --open` without PROJECT uses cwd project's servePort
+	local openRes = process.exec(
+		"lune",
+		{ "run", mainScript, "test", "--open", "--eval", "return true", "--json" },
+		{ cwd = openDir, env = envWithPort(nil) }
+	)
+	local okOpenJson, openReport = pcall(serde.decode, "json" :: "json", openRes.stdout)
+	check(
+		"test --open without PROJECT resolves project servePort",
+		openRes.ok and okOpenJson and openReport.mode == "open" and openReport.port == mockPort,
+		`ok={openRes.ok}, stdout={openRes.stdout}, stderr={openRes.stderr}`
+	)
+
+	-- #13: `umbilical test --open` honors UMBILICAL_PORT when cwd has no project
+	local emptyDir = pathLib.join(ROOT, "empty-cwd")
+	fs.writeDir(emptyDir)
+	local envOpenRes = process.exec(
+		"lune",
+		{ "run", mainScript, "test", "--open", "--eval", "return true", "--json" },
+		{ cwd = emptyDir, env = envWithPort(tostring(mockPort)) }
+	)
+	local okEnvJson, envReport = pcall(serde.decode, "json" :: "json", envOpenRes.stdout)
+	check(
+		"test --open without PROJECT honors UMBILICAL_PORT",
+		envOpenRes.ok and okEnvJson and envReport.mode == "open" and envReport.port == mockPort,
+		`ok={envOpenRes.ok}, stdout={envOpenRes.stdout}, stderr={envOpenRes.stderr}`
+	)
+
+	-- #14: auto mode matches same project (even with backslash casing difference) -> uses open
+	evalCalls = 0
+	servedProjectFile = string.gsub(openProj, "/", "\\")
+	local matchRes = process.exec(
+		"lune",
+		{ "run", mainScript, "test", openProj, "--eval", "return true", "--json" },
+		{ env = envWithPort(nil) }
+	)
+	local okMatchJson, matchReport = pcall(serde.decode, "json" :: "json", matchRes.stdout)
+	check(
+		"test auto uses open Studio when served projectFile matches",
+		matchRes.ok and okMatchJson and matchReport.mode == "open" and evalCalls == 1,
+		`ok={matchRes.ok}, evalCalls={evalCalls}, stdout={matchRes.stdout}`
+	)
+
+	-- #14: auto mode detects different projectFile -> falls back to hidden (and says why on stderr)
+	evalCalls = 0
+	servedProjectFile = pathLib.join(ROOT, "other-project/default.project.json")
+	local mismatchRes = process.exec(
+		"lune",
+		{ "run", mainScript, "test", openProj, "--eval", "return true", "--json" },
+		{ env = envWithPort(nil) }
+	)
+	local okMismatchJson, mismatchReport = pcall(serde.decode, "json" :: "json", mismatchRes.stdout)
+	check(
+		"test auto does not use open Studio serving a different project",
+		okMismatchJson
+			and mismatchReport.mode == "hidden"
+			and evalCalls == 0
+			and string.find(mismatchRes.stderr, "serving", 1, true) ~= nil,
+		`evalCalls={evalCalls}, stdout={mismatchRes.stdout}, stderr={mismatchRes.stderr}`
+	)
+
+	mockHandle:stop()
+end
+
+-- #24: unreadable/corrupt ClientAppSettings.json is left untouched with a warning
+do
+	local fakeLocalAppData = pathLib.join(ROOT, "fake-localappdata")
+	local versionDir = pathLib.join(fakeLocalAppData, "Roblox/Versions/version-test")
+	local settingsDir = pathLib.join(versionDir, "ClientSettings")
+	local badSettingsPath = pathLib.join(settingsDir, "ClientAppSettings.json")
+	fs.writeDir(settingsDir)
+	fs.writeFile(pathLib.join(versionDir, "RobloxStudioBeta.exe"), "")
+	local originalBad = "{ not valid json // user comment\n"
+	fs.writeFile(badSettingsPath, originalBad)
+
+	local badWarnings: { string } = {}
+	studioRunner.ensureThrottleFlags(fakeLocalAppData, function(msg)
+		table.insert(badWarnings, msg)
+	end)
+	equal("corrupt ClientAppSettings.json is left untouched", fs.readFile(badSettingsPath), originalBad)
+	check(
+		"corrupt ClientAppSettings.json prints warning",
+		#badWarnings == 1 and string.find(badWarnings[1], "leaving it untouched", 1, true) ~= nil,
+		table.concat(badWarnings, "; ")
+	)
+
+	-- Valid ClientAppSettings.json preserves existing keys and adds throttle flags
+	local versionDir2 = pathLib.join(fakeLocalAppData, "Roblox/Versions/version-test2")
+	local settingsDir2 = pathLib.join(versionDir2, "ClientSettings")
+	local goodSettingsPath = pathLib.join(settingsDir2, "ClientAppSettings.json")
+	fs.writeDir(settingsDir2)
+	fs.writeFile(pathLib.join(versionDir2, "RobloxStudioBeta.exe"), "")
+	fs.writeFile(goodSettingsPath, '{"UserFlag":"KeepMe"}')
+
+	studioRunner.ensureThrottleFlags(fakeLocalAppData, function(msg)
+		table.insert(badWarnings, msg)
+	end)
+	local merged = serde.decode("json", fs.readFile(goodSettingsPath))
+	equal("valid ClientAppSettings keeps user flag", merged.UserFlag, "KeepMe")
+	equal(
+		"valid ClientAppSettings adds throttle flag",
+		merged.FFlagStudioDelayRenderThrottleOnFocusLoss,
+		"True"
+	)
+end
 
 print(`{passed} passed, {failed} failed`)
 if failed > 0 then
