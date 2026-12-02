@@ -1,0 +1,127 @@
+# Changelog
+
+All notable changes to Umbilical are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/). Before 1.0, a minor version may change behaviour.
+
+Each section starts with a one-line summary; the release workflow builds the GitHub release notes from it (see
+`docs/release-notes.md`). The entries for 0.1.0 to 0.3.0 were written after those releases, from the Git history
+and the phase logs in `docs/`.
+
+## [0.4.0] - Unreleased
+
+macOS on Apple Silicon (experimental), native helpers, a much faster incremental `serve`, a hardened server and
+plugin, and a clearer release layout.
+
+### Added
+- **macOS on Apple Silicon, experimental** (macOS 13+, arm64): `umbilical-<version>-macos-aarch64.zip`. It is built
+  and tested on GitHub's macOS runners without Roblox Studio and has never run on a real Mac with Studio.
+- Native helper `umbilical-native`, embedded in the executable, for file watching and launching a hidden Studio: Zig
+  on Windows, Swift with FSEvents on macOS (experimental). On Windows it replaces the C# watcher compiled on first
+  use with `csc.exe` and the PowerShell hidden-Studio script; it measured 0.73 ms median event latency and 5 MB of
+  RAM (the C# watcher used 13 MB).
+- Studio plugin: pause and resume, a history of the last 20 revisions, an errors tab that selects the failing
+  instance, a Disable Sync control, and a last-sync row with the apply latency.
+- Icons: the executables carry the Umbilical icon and version information on Windows; on macOS (experimental) the
+  native helper is an app bundle with the icon.
+- Release layout: the plugin is `umbilical-studio-plugin-<version>.rbxm`, each zip also holds `LICENSE` and
+  `README.txt`, checksums are in `SHA256SUMS.txt`, every asset has a GitHub build provenance attestation, and the
+  release notes come from this file.
+
+### Changed
+- `serve` snapshots and diffs incrementally: on a generated 5,000-file project, change-to-patch latency went from
+  p95 8.4 s to p95 66 ms (including the 30 ms quiet wait), and the first sync from 5.3 s to 2.7 s.
+- `sourcemap` is faster than Rojo 7.7.1 on all ten benchmark projects (0.37x to 0.72x of its time). `build` is
+  faster on four of them; on five small ones it is 5 to 18 ms slower (Lune starts in about 51 ms), and on Adonis it
+  takes 992 ms against Rojo's 773 ms. Details in `docs/bench.md`.
+- The plugin's port field applies at once, is remembered per place, and a place pinned with
+  `Workspace.UmbilicalPort` says so and can be unpinned.
+
+### Security
+- `serve` rejects HTTP requests that carry an `Origin` header or a foreign `Host`, and any `POST` that is not
+  `application/json`. Before this, any web page open in a browser could run Luau in the connected Studio through
+  `/eval`, or stop the server.
+- Known limitation: Lune 0.11.1 does not expose the headers of a WebSocket upgrade, so the same check cannot be
+  applied to the plugin's WebSocket (see `docs/protocol.md`).
+
+### Fixed
+A review of the whole code base produced 25 findings, all fixed (`docs/phase5-review.md`):
+- `serve`: non-finite numbers reached Studio as 0; one non-UTF-8 string stopped the server; `/sync/wait`,
+  `status --wait` and `test --open` succeeded with a broken project or after apply errors; a fix inside a new folder
+  and an external `$path` added while serving were not watched; an optional external `$path` with a missing parent
+  stopped the watcher; the plugin kept showing a project error that had been fixed; apply errors disappeared after
+  the next clean sync although the change was never applied.
+- Studio plugin: changing the port or pressing Reconnect never reconnected; removing and restoring a service left
+  stale code; property resets on services failed; non-UTF-8 output hung `eval` and stalled the logs; `Axes`, `Faces`
+  and `Ray` values could not sync; patches could interleave; the wide layout could lose its divider.
+- CLI: `test --open` without a project ignored `servePort`; `test` could run against another project served on the
+  same port; a mistyped project path fell back to the default port; warnings went to standard output and corrupted
+  `sourcemap` and MCP output; an unreadable `ClientAppSettings.json` was overwritten.
+- Parsing: a byte order mark broke CSV and TOML files; some YAML sequences, multiline scalars and tags differed from
+  Rojo; UNC paths were corrupted.
+
+## [0.3.0] - 2026-12-02
+
+Every Rojo project: all file types, `syncRules` and references, built to the same bytes as Rojo 7.7.1. Windows only.
+
+### Added
+- File types `.json`, `.jsonc`, `.toml`, `.yaml`, `.yml`, `.csv` and `init.csv`, `.model.json` and `.model.jsonc`,
+  and `.rbxm` and `.rbxmx` inside the project tree.
+- Project features `syncRules` and references (`$id`, `id` in model and meta files, `Rojo_Id`,
+  `Rojo_Target_<Property>`), and the remaining value types that Lune 0.11 can write.
+- `build --watch`, `build --plugin <name>` and `sourcemap --watch`.
+- `serve` keeps `sourcemap.json` up to date (`--sourcemap`, `--no-sourcemap`) and serves model and plugin projects,
+  mounted under `ServerStorage`.
+- Parity gate over Rojo's 47 build tests and 8 open-source projects pinned by commit.
+
+### Fixed
+- Explicit `Float32` and `Int32` attributes are written with their own types, as Rojo does.
+- A nested project with an empty tree makes no instance, as in Rojo.
+- `serve` drops clients that disconnected, so status and Studio requests no longer pick a closed connection.
+
+### Known limitations
+- `MaterialColors`, `SecurityCapabilities`, `NetAssetRef`, `UniqueId`, `Region3` and `Region3int16` values cannot be
+  written with Lune 0.11; the build stops with an error naming the type.
+- `build` and `sourcemap` took up to about 2 times Rojo's time on large projects.
+
+## [0.2.0] - 2026-12-02
+
+Tests in Roblox Studio, an MCP server for AI agents, Studio Output in the terminal, and a redesigned plugin.
+Windows only.
+
+### Added
+- `umbilical test`: Edit-mode scripts and Play Solo tests in the open Studio (`--open`) or in a hidden Studio
+  (`--hidden`), with a JSON report.
+- `umbilical mcp`: an MCP server over stdio with tools for status, the live instance tree, logs, evaluation,
+  playtests and tests.
+- Live streaming of Studio Output to the server, and Luau evaluation in Edit mode.
+- `umbilical status`, `logs`, `eval`, `stop` and `doctor`.
+
+### Changed
+- Redesigned Studio plugin panel that follows Studio's dark and light themes, with an activity list and a new
+  toolbar icon that `plugin install` copies into Studio.
+
+## [0.1.1] - 2026-12-01
+
+A sync fix found while moving the first real game to Umbilical. Windows only.
+
+### Fixed
+- Properties that a plugin cannot set (`NotScriptable`, such as `Workspace.UseFixedSimulation`) are no longer sent
+  to Studio, where every sync reported them as errors. `serve` reports a change to one of them as needing a rebuild.
+
+## [0.1.0] - 2026-12-01
+
+First release: `build`, `sourcemap` and live `serve` for Rojo-style projects, with a Studio plugin. Windows only.
+
+### Added
+- `umbilical build` (`.rbxl`, `.rbxlx`, `.rbxm`, `.rbxmx`) and `umbilical sourcemap`, with the same bytes as Rojo
+  7.7.1 for the supported subset: scripts, `.txt`, meta files, nested projects, properties and attributes.
+- `umbilical serve`: live sync into Studio over a WebSocket, every revision acknowledged, with `/status` and `/stop`.
+- Studio plugin and `umbilical plugin install`.
+- One Windows x64 executable (`umbilical-0.1.0-windows-x86_64.zip`), installable with Rokit.
+
+[0.4.0]: https://github.com/arthurffht/umbilical/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/arthurffht/umbilical/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/arthurffht/umbilical/compare/v0.1.1...v0.2.0
+[0.1.1]: https://github.com/arthurffht/umbilical/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/arthurffht/umbilical/releases/tag/v0.1.0
