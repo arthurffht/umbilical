@@ -81,15 +81,13 @@ local function formatLogLine(entry: any): string
 	return `{stamp} [{tag}] {tostring(entry.message or "")}`
 end
 
-function cli.status(
-	options: {
-		port: number?,
-		projectPath: string?,
-		wait: boolean?,
-		timeout: number?,
-		json: boolean?,
-	}
-)
+function cli.status(options: {
+	port: number?,
+	projectPath: string?,
+	wait: boolean?,
+	timeout: number?,
+	json: boolean?,
+})
 	local port = resolvePort(options.port, options.projectPath)
 	local base = `http://127.0.0.1:{port}`
 
@@ -357,24 +355,40 @@ function cli.doctor(options: {
 	)
 
 	-- 2. Installed plugin up-to-date?
-	local pluginTarget = pathLib.join(roblox.studioPluginPath(), "Umbilical.rbxm")
-	if fs.isFile(pluginTarget) then
-		local currentBytes = fs.readFile(pluginTarget)
-		local matches = currentBytes == options.expectedPluginBytes
-		add(
-			"Studio plugin",
-			matches,
-			if matches
-				then `up to date ({options.version}, {#currentBytes} bytes)`
-				else `outdated ({#currentBytes} bytes vs {#options.expectedPluginBytes} bytes in umbilical {options.version})`,
-			if not matches then "Run `umbilical plugin install` and restart Studio" else nil
-		)
+	local okPluginDir, pluginDir = pcall(roblox.studioPluginPath)
+	local resolvedPluginDir: string? = if okPluginDir
+			and type(pluginDir) == "string"
+			and pluginDir ~= ""
+		then pluginDir
+		elseif localAppData ~= "" then pathLib.join(localAppData, "Roblox/Plugins")
+		else nil
+	if resolvedPluginDir then
+		local pluginTarget = pathLib.join(resolvedPluginDir, "Umbilical.rbxm")
+		if fs.isFile(pluginTarget) then
+			local currentBytes = fs.readFile(pluginTarget)
+			local matches = currentBytes == options.expectedPluginBytes
+			add(
+				"Studio plugin",
+				matches,
+				if matches
+					then `up to date ({options.version}, {#currentBytes} bytes)`
+					else `outdated ({#currentBytes} bytes vs {#options.expectedPluginBytes} bytes in umbilical {options.version})`,
+				if not matches then "Run `umbilical plugin install` and restart Studio" else nil
+			)
+		else
+			add(
+				"Studio plugin",
+				false,
+				`not installed ({pluginTarget})`,
+				"Run `umbilical plugin install` and restart Studio"
+			)
+		end
 	else
 		add(
 			"Studio plugin",
 			false,
-			`not installed ({pluginTarget})`,
-			"Run `umbilical plugin install` and restart Studio"
+			"Roblox Studio plugins folder not found",
+			"Install Roblox Studio, then run `umbilical plugin install`"
 		)
 	end
 

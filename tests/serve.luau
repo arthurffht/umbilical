@@ -204,16 +204,18 @@ end
 -- Waits for a message of `kind`; returns it and when it arrived.
 local function waitFor(client: Client, kind: string, timeout: number): (any?, number)
 	local started = os.clock()
-	while os.clock() - started < timeout do
+	while true do
 		for i, entry in client.queue do
 			if entry.message.type == kind then
 				table.remove(client.queue, i)
 				return entry.message, entry.at
 			end
 		end
+		if os.clock() - started >= timeout then
+			return nil, 0
+		end
 		task.wait(0.005)
 	end
-	return nil, 0
 end
 
 local function sortedChildren(children: { any }): { any }
