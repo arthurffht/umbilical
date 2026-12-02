@@ -154,10 +154,11 @@ umbilical stop
 
 The plugin is designed to stay out of your way and feel like a native Roblox Studio panel:
 
-- **Native Studio Foundation look & automatic Dark/Light themes:** `BuilderSans` typography, flat 1 px hairline dividers, Properties-style `CONNECTION` rows, scrollable `ACTIVITY` log with a one-click `Clear` button, and live Dark/Light Bayonet icon switching on `Studio.ThemeChanged`.
-- **Responsive across every dock shape:** vertical stack when floating or docked in a narrow 210 px sidebar (with compact `↻` reconnect), and an automatic side-by-side split (`CONNECTION` | `ACTIVITY`) when docked horizontally at the bottom next to Output.
-- **Safe by default:** refuses published places (`game.PlaceId ~= 0`) and Play Solo DataModels (`RunService:IsRunning()`), so you never overwrite a published experience by mistake.
-- **Per-place port isolation:** pin a test place to its own port with the `Workspace` attribute `UmbilicalPort`, or disable sync completely on disposable places with `UmbilicalDisableSync = true`.
+- **Native Studio Foundation look & automatic Dark/Light themes:** `BuilderSans` typography, flat 1 px hairline dividers, Properties-style `CONNECTION` rows (including a `Last sync` timestamp and apply latency), live Dark/Light Bayonet icon switching on `Studio.ThemeChanged`, and a tabbed activity pane (`Activity`, `History`, `Errors`).
+- **Pause/Resume, Sync History & Error Explorer:** temporarily pause incoming patches without disconnecting (`Pause` tracks queued updates and `Resume` re-syncs cleanly), inspect the last 20 revisions in `History` with expandable touched paths, and review `Errors` (apply errors and project diagnostics with actionable hints) where clicking an item selects the target instance in Explorer.
+- **Responsive across every dock shape:** vertical stack when floating or docked in a narrow 210 px sidebar (with compact icon actions), and an automatic side-by-side split (`CONNECTION` | `ACTIVITY`) when docked horizontally at the bottom next to Output.
+- **Safe by default:** refuses published places (`game.PlaceId ~= 0`) and Play Solo DataModels (`RunService:IsRunning()`), so you never overwrite a published experience by mistake, and lets you toggle `Disable Sync` cleanly from the panel with an inline confirmation prompt.
+- **Per-place port management & isolation:** remembers the port per place, applies port edits immediately with inline validation, lets you pin a test place via `Workspace.UmbilicalPort` (with a one-click `Unpin` button and explanation banner), or disable sync on disposable places via `UmbilicalDisableSync = true`.
 
 ## AI agents (MCP)
 
