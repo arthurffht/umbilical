@@ -20,9 +20,9 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
 - **Phase 3 (done, 2026-12-01, `docs/phase3.md`):** tests in the Studio you have open (`umbilical test --open` /
   `--hidden`), `umbilical mcp` tools (status, tree, logs, eval, playtest, test), live `LogService.MessageOut`
   streaming, redesigned theme-aware plugin UI (`plugin/UI.luau`) and custom icon (`assets/icon.png`).
-- Phase 4 (proposed, `docs/phase4-plan.md`): any Rojo project (full Rojo coverage, scale), one tool instead of the
-  Rokit toolchain (`umbilical run`, managed native tools, `fmt`/`lint`/`types`/`check`), `init` templates; platforms
-  to be decided by the user.
+- **Phases 4 to 9 (next, `docs/roadmap.md`):** every Rojo project (4), macOS on Apple Silicon (5), speed at any size
+  (6), one tool instead of the toolchain (7), live Studio-to-files sync (8), 1.0 polish and proof (9). Each phase
+  has a measured gate; the scoreboard there defines "better than Rojo".
 
 ## Working with the user
 - Talk to the user in Brazilian Portuguese. Code, comments, docs and commit messages are in English.
@@ -47,7 +47,7 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
 - Run from the repository root: `lune run <script>`; Rokit provides `lune`, `stylua`, `darklua`, `luau-lsp` and
   (for the parity gate) `rojo`. Rojo 7.7.1's source (https://github.com/rojo-rbx/rojo/tree/v7.7.1): read it to match its
   behaviour exactly.
-- Windows 10 and 11 only. Use `127.0.0.1`, never `localhost`. C# compiler: `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`.
+- Platforms: Windows 10/11 x64 and macOS 13+ on Apple Silicon (from phase 5). Use `127.0.0.1`, never `localhost`. C# compiler: `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`.
 - Reference project: Subframe at `C:\Users\arthu\Documents\Projects\subframe`. Read it; change it only in step 5.
   Studio verification without a window: in Subframe, `lune run test [--bench DriveBench]` (hidden Studio through
   its official CLI).
