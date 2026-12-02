@@ -11,8 +11,8 @@ local serde = require("@lune/serde")
 local task = require("@lune/task")
 
 local native = require("../src/lib/native")
+local identity = require("./lib/identity")
 local pathLib = require("../src/lib/path")
-local peResources = require("./lib/pe_resources")
 local platform = require("../src/lib/platform")
 
 local exeIndex = table.find(process.args, "--exe")
@@ -52,64 +52,11 @@ if EXE then
 	)
 	helperPath = doctorNativePath or native.extractCached()
 
-	local expectedVersion = string.match(fs.readFile("src/main.luau"), 'local VERSION = "([^"]+)"') or ""
 	if platform.isWindows() then
-		for _, spec in
-			{
-				{ label = "umbilical.exe", path = EXE :: string, orig = "umbilical.exe" },
-				{
-					label = "extracted umbilical-native.exe",
-					path = helperPath,
-					orig = "umbilical-native.exe",
-				},
-			}
-		do
-			local okRead, resOrErr = pcall(peResources.read, spec.path)
-			check(`{spec.label} PE resources readable`, okRead, tostring(resOrErr))
-			if okRead then
-				local res = resOrErr :: peResources.ParsedResources
-				local group = res.iconGroups[1]
-				local has256 = false
-				if group then
-					for _, entry in group do
-						if
-							entry.width == 256
-							and entry.height == 256
-							and string.sub(entry.data, 1, 4) == "\137PNG"
-						then
-							has256 = true
-						end
-					end
-				end
-				check(`{spec.label} has icon group with 256px PNG`, group ~= nil and has256)
-				check(
-					`{spec.label} version strings match`,
-					res.versionStrings.ProductName == "Umbilical"
-						and res.versionStrings.FileDescription == "Umbilical"
-						and res.versionStrings.FileVersion == expectedVersion
-						and res.versionStrings.ProductVersion == expectedVersion
-						and res.versionStrings.OriginalFilename == spec.orig,
-					`ProductName={tostring(res.versionStrings.ProductName)} FileVersion={tostring(
-						res.versionStrings.FileVersion
-					)} OriginalFilename={tostring(res.versionStrings.OriginalFilename)}`
-				)
-			end
-		end
-	elseif platform.isMacOS() then
-		local bundleDir = pathLib.parent(pathLib.parent(pathLib.parent(helperPath)))
-		local plistPath = pathLib.join(bundleDir, "Contents/Info.plist")
-		local icnsPath = pathLib.join(bundleDir, "Contents/Resources/Umbilical.icns")
-		local lint = process.exec("plutil", { "-lint", plistPath })
-		local verify = process.exec("codesign", { "--verify", "--deep", "--strict", bundleDir })
-		check(
-			"extracted macOS helper bundle valid and signed",
-			fs.isFile(plistPath)
-				and fs.isFile(icnsPath)
-				and string.sub(fs.readFile(icnsPath), 1, 4) == "icns"
-				and lint.ok
-				and verify.ok,
-			`lint={lint.stdout}{lint.stderr} codesign={verify.stdout}{verify.stderr}`
-		)
+		identity.windows(check, "umbilical.exe", EXE :: string, "umbilical.exe")
+		identity.windows(check, "extracted umbilical-native.exe", helperPath, "umbilical-native.exe")
+	else
+		identity.macBundle(check, helperPath)
 	end
 else
 	helperPath = native.executable()

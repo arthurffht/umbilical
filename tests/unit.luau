@@ -11,11 +11,11 @@ local attributes = require("../src/lib/attributes")
 local cli = require("../src/cli")
 local dom = require("../src/lib/dom")
 local glob = require("../src/lib/glob")
+local identity = require("./lib/identity")
 local incremental = require("../src/lib/incremental")
 local jsonc = require("../src/lib/jsonc")
 local luaLiteral = require("../src/lib/middleware/lua_literal")
 local pathLib = require("../src/lib/path")
-local peResources = require("./lib/pe_resources")
 local platform = require("../src/lib/platform")
 local native = require("../src/lib/native")
 local snapshot = require("../src/lib/snapshot")
@@ -1295,88 +1295,12 @@ do
 	check("platform.tempDir non-empty", platform.tempDir() ~= "")
 end
 
--- Executable icon and version / bundle metadata
-do
-	local expectedVersion = string.match(fs.readFile("src/main.luau"), 'local VERSION = "([^"]+)"') or ""
-	check("src/main.luau defines VERSION", expectedVersion ~= "")
-
-	if platform.isWindows() then
-		local function checkPe(label: string, exePath: string, expectedOrigName: string)
-			local okRead, resOrErr = pcall(peResources.read, exePath)
-			check(`{label} PE resources readable`, okRead, tostring(resOrErr))
-			if not okRead then
-				return
-			end
-			local res = resOrErr :: peResources.ParsedResources
-			local group = res.iconGroups[1]
-			check(`{label} has RT_GROUP_ICON #1`, group ~= nil and #group >= 8)
-			if group then
-				local has256 = false
-				for _, entry in group do
-					if
-						entry.width == 256
-						and entry.height == 256
-						and string.sub(entry.data, 1, 4) == "\137PNG"
-					then
-						has256 = true
-					end
-				end
-				check(`{label} icon group contains 256x256 PNG entry`, has256)
-			end
-			equal(`{label} ProductName`, res.versionStrings.ProductName, "Umbilical")
-			equal(`{label} FileDescription`, res.versionStrings.FileDescription, "Umbilical")
-			equal(`{label} FileVersion`, res.versionStrings.FileVersion, expectedVersion)
-			equal(`{label} ProductVersion`, res.versionStrings.ProductVersion, expectedVersion)
-			equal(`{label} OriginalFilename`, res.versionStrings.OriginalFilename, expectedOrigName)
-		end
-
-		local nativeBin = "build/native/windows-x86_64/umbilical-native.exe"
-		if fs.isFile(nativeBin) then
-			checkPe("umbilical-native.exe", nativeBin, "umbilical-native.exe")
-		else
-			check("umbilical-native.exe exists for PE resource test", false, nativeBin)
-		end
-
-		if fs.isFile("build/umbilical.exe") then
-			checkPe("umbilical.exe", "build/umbilical.exe", "umbilical.exe")
-		end
-	elseif platform.isMacOS() then
-		local exePath = native.extractCached()
-		check(
-			"macOS extracted helper lives inside Umbilical-<hash>.app",
-			string.find(exePath, "/Umbilical%-[0-9a-f]+%.app/Contents/MacOS/umbilical%-native$") ~= nil,
-			exePath
-		)
-		local bundleDir = pathLib.parent(pathLib.parent(pathLib.parent(exePath)))
-		local plistPath = pathLib.join(bundleDir, "Contents/Info.plist")
-		local icnsPath = pathLib.join(bundleDir, "Contents/Resources/Umbilical.icns")
-		check("macOS bundle Info.plist exists", fs.isFile(plistPath))
-		check("macOS bundle Umbilical.icns exists", fs.isFile(icnsPath))
-		if fs.isFile(plistPath) then
-			local plist = fs.readFile(plistPath)
-			check(
-				"Info.plist has CFBundleName Umbilical",
-				string.find(plist, "<string>Umbilical</string>", 1, true) ~= nil
-			)
-			check(
-				"Info.plist has LSUIElement true",
-				string.find(plist, "<key>LSUIElement</key>\n\t<true/>", 1, true) ~= nil
-			)
-			check(
-				"Info.plist has version",
-				string.find(plist, `<string>{expectedVersion}</string>`, 1, true) ~= nil
-			)
-			local lint = process.exec("plutil", { "-lint", plistPath })
-			check("Info.plist passes plutil -lint", lint.ok, lint.stdout .. lint.stderr)
-		end
-		if fs.isFile(icnsPath) then
-			local icns = fs.readFile(icnsPath)
-			check("Umbilical.icns has icns magic", #icns > 8 and string.sub(icns, 1, 4) == "icns")
-			check("Umbilical.icns contains ic10 (1024px)", string.find(icns, "ic10", 1, true) ~= nil)
-		end
-		local verify = process.exec("codesign", { "--verify", "--deep", "--strict", bundleDir })
-		check("macOS bundle passes codesign --verify", verify.ok, verify.stdout .. verify.stderr)
-	end
+-- The name and icon of the native helper (umbilical.exe is checked right after it is built, by
+-- `tests/native.luau --exe`)
+if platform.isWindows() then
+	identity.windows(check, "umbilical-native.exe", native.devExecutablePath(), "umbilical-native.exe")
+elseif platform.isMacOS() then
+	identity.macBundle(check, native.extractCached())
 end
 
 print(`{passed} passed, {failed} failed`)
