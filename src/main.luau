@@ -15,7 +15,7 @@ local serveLib = require("./serve")
 local sourcemapLib = require("./lib/sourcemap")
 local vfsLib = require("./lib/vfs")
 
-local VERSION = "0.1.0-dev"
+local VERSION = "0.1.0"
 
 local USAGE = [[
 Umbilical: build, sync, test and MCP bridge between files, AI agents and Roblox Studio.
