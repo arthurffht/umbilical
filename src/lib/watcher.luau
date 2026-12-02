@@ -8,6 +8,7 @@ local task = require("@lune/task")
 
 local native = require("./native")
 local pathLib = require("./path")
+local platform = require("./platform")
 local projectLib = require("./project")
 local snapshotLib = require("./snapshot")
 
@@ -38,8 +39,7 @@ end
 function watcher.start(roots: { string }, onEvent: (Event) -> ()): Watcher
 	local args: { string } = { "watch" }
 	for _, root in roots do
-		local arg = if process.os == "windows" then (string.gsub(root, "/", "\\")) else root
-		table.insert(args, arg)
+		table.insert(args, platform.nativePath(root))
 	end
 	local child = process.create(watcher.executable(), args)
 	local ready = false

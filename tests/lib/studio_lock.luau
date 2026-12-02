@@ -5,20 +5,21 @@
 -- considered abandoned (a test that crashed without releasing it).
 
 local fs = require("@lune/fs")
-local process = require("@lune/process")
 local task = require("@lune/task")
+
+local pathLib = require("../../src/lib/path")
+local platform = require("../../src/lib/platform")
 
 local studioLock = {}
 
 local STALE = 20 * 60
 
 local function lockPath(): string
-	local base = process.env.LOCALAPPDATA or process.env.HOME or "."
-	local folder = `{base}/Umbilical`
+	local folder = platform.cacheDir()
 	if not fs.isDir(folder) then
 		fs.writeDir(folder)
 	end
-	return `{folder}/studio-test.lock`
+	return pathLib.join(folder, "studio-test.lock")
 end
 
 local function read(path: string): (string?, number?)

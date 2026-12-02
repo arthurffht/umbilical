@@ -14,6 +14,7 @@ local glob = require("../src/lib/glob")
 local jsonc = require("../src/lib/jsonc")
 local luaLiteral = require("../src/lib/middleware/lua_literal")
 local pathLib = require("../src/lib/path")
+local platform = require("../src/lib/platform")
 local snapshot = require("../src/lib/snapshot")
 local studioRunner = require("../src/lib/studio_runner")
 local treeLib = require("../src/lib/tree")
@@ -965,17 +966,35 @@ end
 
 -- #24: unreadable/corrupt ClientAppSettings.json is left untouched with a warning
 do
-	local fakeLocalAppData = pathLib.join(ROOT, "fake-localappdata")
-	local versionDir = pathLib.join(fakeLocalAppData, "Roblox/Versions/version-test")
-	local settingsDir = pathLib.join(versionDir, "ClientSettings")
-	local badSettingsPath = pathLib.join(settingsDir, "ClientAppSettings.json")
-	fs.writeDir(settingsDir)
-	fs.writeFile(pathLib.join(versionDir, "RobloxStudioBeta.exe"), "")
+	local fakeBase = pathLib.join(ROOT, "fake-studio-root")
+	local badSettingsPath: string
+	local goodSettingsPath: string
+	if platform.isWindows() then
+		local versionDir = pathLib.join(fakeBase, "Roblox/Versions/version-test")
+		badSettingsPath = pathLib.join(versionDir, "ClientSettings/ClientAppSettings.json")
+		fs.writeDir(pathLib.parent(badSettingsPath))
+		fs.writeFile(pathLib.join(versionDir, "RobloxStudioBeta.exe"), "")
+
+		local versionDir2 = pathLib.join(fakeBase, "Roblox/Versions/version-test2")
+		goodSettingsPath = pathLib.join(versionDir2, "ClientSettings/ClientAppSettings.json")
+		fs.writeDir(pathLib.parent(goodSettingsPath))
+		fs.writeFile(pathLib.join(versionDir2, "RobloxStudioBeta.exe"), "")
+	else
+		local appDir = pathLib.join(fakeBase, "RobloxStudio.app")
+		badSettingsPath = pathLib.join(appDir, "Contents/MacOS/ClientSettings/ClientAppSettings.json")
+		fs.writeDir(pathLib.parent(badSettingsPath))
+		fs.writeFile(pathLib.join(appDir, "Contents/MacOS/RobloxStudio"), "")
+
+		local appDir2 = pathLib.join(fakeBase, "Applications/RobloxStudio.app")
+		goodSettingsPath = pathLib.join(appDir2, "Contents/MacOS/ClientSettings/ClientAppSettings.json")
+		fs.writeDir(pathLib.parent(goodSettingsPath))
+		fs.writeFile(pathLib.join(appDir2, "Contents/MacOS/RobloxStudio"), "")
+	end
 	local originalBad = "{ not valid json // user comment\n"
 	fs.writeFile(badSettingsPath, originalBad)
 
 	local badWarnings: { string } = {}
-	studioRunner.ensureThrottleFlags(fakeLocalAppData, function(msg)
+	studioRunner.ensureThrottleFlags(fakeBase, function(msg)
 		table.insert(badWarnings, msg)
 	end)
 	equal("corrupt ClientAppSettings.json is left untouched", fs.readFile(badSettingsPath), originalBad)
@@ -985,15 +1004,8 @@ do
 		table.concat(badWarnings, "; ")
 	)
 
-	-- Valid ClientAppSettings.json preserves existing keys and adds throttle flags
-	local versionDir2 = pathLib.join(fakeLocalAppData, "Roblox/Versions/version-test2")
-	local settingsDir2 = pathLib.join(versionDir2, "ClientSettings")
-	local goodSettingsPath = pathLib.join(settingsDir2, "ClientAppSettings.json")
-	fs.writeDir(settingsDir2)
-	fs.writeFile(pathLib.join(versionDir2, "RobloxStudioBeta.exe"), "")
 	fs.writeFile(goodSettingsPath, '{"UserFlag":"KeepMe"}')
-
-	studioRunner.ensureThrottleFlags(fakeLocalAppData, function(msg)
+	studioRunner.ensureThrottleFlags(fakeBase, function(msg)
 		table.insert(badWarnings, msg)
 	end)
 	local merged = serde.decode("json", fs.readFile(goodSettingsPath))
@@ -1003,6 +1015,29 @@ do
 		merged.FFlagStudioDelayRenderThrottleOnFocusLoss,
 		"True"
 	)
+end
+
+-- Platform layer basics
+do
+	if platform.isWindows() then
+		equal("platform.exeSuffix windows", platform.exeSuffix(), ".exe")
+		equal("platform.target windows", platform.target(), "windows-x86_64")
+		equal("platform.nativePath windows", platform.nativePath("C:/a/b"), "C:\\a\\b")
+		check("platform.pathsEqual windows case", platform.pathsEqual("C:/A/B", "c:\\a\\b"))
+	elseif platform.isMacOS() then
+		equal("platform.exeSuffix macos", platform.exeSuffix(), "")
+		equal("platform.target macos", platform.target(), "macos-aarch64")
+		equal("platform.nativePath macos", platform.nativePath("/a/b"), "/a/b")
+		check(
+			"platform.cacheDir macos",
+			string.find(platform.cacheDir(), "Library/Caches/Umbilical", 1, true) ~= nil
+		)
+		check("platform.pathsEqual macos exact", platform.pathsEqual("/a/b", "/a/b"))
+		check("platform.pathsEqual macos case", not platform.pathsEqual("/a/B", "/a/b"))
+	end
+	check("platform.cacheDir non-empty", platform.cacheDir() ~= "")
+	check("platform.homeDir non-empty", platform.homeDir() ~= "")
+	check("platform.tempDir non-empty", platform.tempDir() ~= "")
 end
 
 print(`{passed} passed, {failed} failed`)

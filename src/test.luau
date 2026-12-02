@@ -5,7 +5,6 @@
 
 local fs = require("@lune/fs")
 local net = require("@lune/net")
-local process = require("@lune/process")
 local roblox = require("@lune/roblox")
 local serde = require("@lune/serde")
 local stdio = require("@lune/stdio")
@@ -13,6 +12,7 @@ local stdio = require("@lune/stdio")
 local cliLib = require("./cli")
 local dom = require("./lib/dom")
 local pathLib = require("./lib/path")
+local platform = require("./lib/platform")
 local projectLib = require("./lib/project")
 local snapshotLib = require("./lib/snapshot")
 local studioRunner = require("./lib/studio_runner")
@@ -179,12 +179,7 @@ local function postJson(url: string, body: { [string]: any }): (boolean, number,
 end
 
 local function sameProjectPath(a: string, b: string): boolean
-	local normA = pathLib.normalize(a)
-	local normB = pathLib.normalize(b)
-	if process.os == "windows" then
-		return string.lower(normA) == string.lower(normB)
-	end
-	return normA == normB
+	return platform.pathsEqual(a, b)
 end
 
 local function runOpen(
@@ -455,7 +450,7 @@ local function runHidden(
 	show: boolean,
 	started: number
 ): Report
-	local base = process.env.TEMP or process.env.LOCALAPPDATA or "build"
+	local base = platform.tempDir()
 	local stamp = string.format("%d-%d", os.time(), math.floor((os.clock() % 1000) * 1000))
 	local workDir = pathLib.join(base, `umbilical-test-{stamp}`)
 	fs.writeDir(workDir)

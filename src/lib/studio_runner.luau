@@ -10,6 +10,7 @@ local task = require("@lune/task")
 
 local native = require("./native")
 local pathLib = require("./path")
+local platform = require("./platform")
 
 local studioRunner = {}
 
@@ -37,80 +38,44 @@ local THROTTLE_FLAGS: { [string]: string } = {
 	DFIntStudioRenderThrottleFocusLossDelaySeconds = "86400",
 }
 
-local function windowsPath(p: string): string
-	return (string.gsub(p, "/", "\\"))
-end
-
 function studioRunner.findStudioExecutable(): string?
-	local localAppData = process.env.LOCALAPPDATA
-	if not localAppData or localAppData == "" then
-		return nil
-	end
-	local versions = pathLib.join(localAppData, "Roblox/Versions")
-	if not fs.isDir(versions) then
-		return nil
-	end
-	local bestExe: string? = nil
-	local bestMtime = -1
-	for _, name in fs.readDir(versions) do
-		local exePath = pathLib.join(versions, name .. "/RobloxStudioBeta.exe")
-		if fs.isFile(exePath) then
-			local meta = fs.metadata(exePath)
-			local mtime = if meta.exists and meta.modifiedAt then meta.modifiedAt.unixTimestamp else 0
-			if mtime >= bestMtime then
-				bestMtime = mtime
-				bestExe = exePath
-			end
-		end
-	end
-	return bestExe
+	return platform.findStudioExecutable()
 end
 
 -- Ensures Studio does not throttle playtests immediately when hidden/unfocused.
-function studioRunner.ensureThrottleFlags(localAppDataOverride: string?, onWarning: ((string) -> ())?)
-	local localAppData = localAppDataOverride or process.env.LOCALAPPDATA
-	if not localAppData or localAppData == "" then
-		return
-	end
+function studioRunner.ensureThrottleFlags(baseOverride: string?, onWarning: ((string) -> ())?)
 	local warnOut = onWarning or function(message: string)
 		stdio.ewrite(message .. "\n")
 	end
-	local versions = pathLib.join(localAppData, "Roblox/Versions")
-	if not fs.isDir(versions) then
-		return
-	end
-	for _, name in fs.readDir(versions) do
-		local dirPath = pathLib.join(versions, name)
-		if fs.isFile(pathLib.join(dirPath, "RobloxStudioBeta.exe")) then
-			local settingsDir = pathLib.join(dirPath, "ClientSettings")
-			local settingsPath = pathLib.join(settingsDir, "ClientAppSettings.json")
-			local current: { [string]: any } = {}
-			if fs.isFile(settingsPath) then
-				local ok, decoded = pcall(function(): any
-					return serde.decode("json" :: "json", fs.readFile(settingsPath))
-				end)
-				if ok and type(decoded) == "table" and decoded[1] == nil then
-					current = decoded
-				else
-					warnOut(
-						`warning: {pathLib.display(settingsPath)} could not be parsed as JSON; leaving it untouched`
-					)
-					continue
-				end
+	for _, install in platform.studioInstalls(baseOverride) do
+		local settingsPath = install.clientSettingsPath
+		local settingsDir = pathLib.parent(settingsPath)
+		local current: { [string]: any } = {}
+		if fs.isFile(settingsPath) then
+			local ok, decoded = pcall(function(): any
+				return serde.decode("json" :: "json", fs.readFile(settingsPath))
+			end)
+			if ok and type(decoded) == "table" and decoded[1] == nil then
+				current = decoded
+			else
+				warnOut(
+					`warning: {pathLib.display(settingsPath)} could not be parsed as JSON; leaving it untouched`
+				)
+				continue
 			end
-			local changed = false
-			for key, value in THROTTLE_FLAGS do
-				if current[key] ~= value then
-					current[key] = value
-					changed = true
-				end
+		end
+		local changed = false
+		for key, value in THROTTLE_FLAGS do
+			if current[key] ~= value then
+				current[key] = value
+				changed = true
 			end
-			if changed then
-				if not fs.isDir(settingsDir) then
-					fs.writeDir(settingsDir)
-				end
-				fs.writeFile(settingsPath, serde.encode("json", current, true))
+		end
+		if changed then
+			if not fs.isDir(settingsDir) then
+				fs.writeDir(settingsDir)
 			end
+			fs.writeFile(settingsPath, serde.encode("json", current, true))
 		end
 	end
 end
@@ -137,20 +102,20 @@ function studioRunner.run(options: RunOptions): RunResult
 		"--task",
 		"RunScript",
 		"--localPlaceFile",
-		windowsPath(options.place),
+		platform.nativePath(options.place),
 		"--runScriptFile",
-		windowsPath(options.script),
+		platform.nativePath(options.script),
 		"--outputFile",
-		windowsPath(options.out),
+		platform.nativePath(options.out),
 		"--quitAfterExecution",
 	}
 
 	local started = os.clock()
 	local child: process.ChildProcess
 	if options.show then
-		child = process.create(windowsPath(studioExe), studioArgs)
+		child = process.create(platform.nativePath(studioExe), studioArgs)
 	else
-		local helperArgs = { "studio", windowsPath(studioExe) }
+		local helperArgs = { "studio", platform.nativePath(studioExe) }
 		table.move(studioArgs, 1, #studioArgs, 3, helperArgs)
 		child = process.create(native.executable(), helperArgs)
 	end
@@ -214,8 +179,12 @@ function studioRunner.run(options: RunOptions): RunResult
 	end
 
 	if timedOut then
-		if studioPid and process.os == "windows" then
-			pcall(process.exec, "taskkill.exe", { "/PID", tostring(studioPid), "/T", "/F" })
+		if studioPid then
+			if platform.isWindows() then
+				pcall(process.exec, "taskkill.exe", { "/PID", tostring(studioPid), "/T", "/F" })
+			else
+				pcall(process.exec, "kill", { "-TERM", tostring(studioPid) })
+			end
 		end
 		child:kill()
 		local seconds = math.floor(os.clock() - started)

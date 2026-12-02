@@ -10,27 +10,18 @@ local process = require("@lune/process")
 
 local embedded = require("../generated/native")
 local pathLib = require("./path")
+local platform = require("./platform")
 
 local native = {}
 
 local cachedPath: string? = nil
 
 function native.target(): string
-	if process.os == "windows" then
-		return "windows-x86_64"
-	elseif process.os == "macos" then
-		return "macos-aarch64"
-	end
-	error(`unsupported OS for umbilical-native: {process.os}`, 0)
+	return platform.target()
 end
 
 function native.cacheFolder(): string
-	if process.os == "windows" then
-		local base = process.env.LOCALAPPDATA or process.env.TEMP or "."
-		return pathLib.join(base, "Umbilical")
-	end
-	local home = process.env.HOME or process.env.TMPDIR or "."
-	return pathLib.join(home, "Library/Caches/Umbilical")
+	return platform.cacheDir()
 end
 
 local function decodeHex(hex: string): string
@@ -51,20 +42,18 @@ local function isRunningFromSource(): boolean
 end
 
 function native.devExecutablePath(): string
-	local target = native.target()
-	local ext = if process.os == "windows" then ".exe" else ""
-	return pathLib.absolute(`build/native/{target}/umbilical-native{ext}`)
+	local target = platform.target()
+	return pathLib.absolute(`build/native/{target}/umbilical-native{platform.exeSuffix()}`)
 end
 
 function native.extractCached(): string
-	local target = native.target()
+	local target = platform.target()
 	if embedded.target ~= target then
 		error(`embedded umbilical-native is for {embedded.target}, cannot run on {target}`, 0)
 	end
 	local hash = string.sub(embedded.sha256, 1, 12)
-	local folder = native.cacheFolder()
-	local ext = if process.os == "windows" then ".exe" else ""
-	local exe = pathLib.join(folder, `umbilical-native-{hash}{ext}`)
+	local folder = platform.cacheDir()
+	local exe = pathLib.join(folder, `umbilical-native-{hash}{platform.exeSuffix()}`)
 	if fs.isFile(exe) then
 		return exe
 	end
@@ -76,7 +65,7 @@ function native.extractCached(): string
 		`umbilical-native-{hash}-{os.time()}-{math.floor((os.clock() % 1000) * 1000)}.tmp`
 	)
 	fs.writeFile(tmp, decodeHex(embedded.hex))
-	if process.os ~= "windows" then
+	if not platform.isWindows() then
 		process.exec("chmod", { "+x", tmp })
 	end
 	fs.move(tmp, exe, true)
