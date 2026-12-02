@@ -187,6 +187,20 @@ local function tree(body: string): string
 	return `\{ "name": "T", "tree": {body} }`
 end
 
+-- A nested project whose tree resolves to nothing makes no instance (NevermoreEngine's node_modules projects);
+-- only an empty top-level project is an error.
+local emptyNested = snapshot.fromProject(project("empty-nested", {
+	["default.project.json"] = tree('{ "$className": "Folder", "Mods": { "$path": "mods" } }'),
+	["mods/Keep.luau"] = "return 1",
+	["mods/gone/default.project.json"] = tree('{ "$path": { "optional": "missing" } }'),
+}))
+equal("empty nested project makes no instance", #emptyNested.children[1].children, 1)
+failsWith(
+	"empty-top-project",
+	{ ["default.project.json"] = tree('{ "$path": { "optional": "missing" } }') },
+	"the project tree is empty"
+)
+
 failsWith(
 	"bad-json-data",
 	{ ["default.project.json"] = tree('{ "$path": "src" }'), ["src/data.json"] = '{ "a": }' },

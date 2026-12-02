@@ -1,6 +1,6 @@
 --!strict
 -- Parity gate against Rojo: builds every case with `rojo` and with Umbilical and requires the same bytes (binary
--- places and models, sourcemaps) or the same instance tree (XML files, whose referents are random).
+-- places and models, sourcemaps) or, for XML files when the bytes differ, the same instance tree.
 --
 --   lune run tests/parity.luau [--subframe <folder>] [--exe <umbilical.exe>] [--only <text>] [--strict] [--corpus]
 --
@@ -40,19 +40,7 @@ local PENDING: { [string]: boolean } = {}
 
 -- Corpus projects (tests/corpus.json) that Umbilical does not pass yet.
 local CORPUS_PENDING: { [string]: boolean } = {
-	-- .rbxlx deserialize fails on U+0010 control character in a script (.rbxl and sourcemaps pass)
-	vesteria = true,
-	-- .json files are not supported by Umbilical yet
-	["rbx-util"] = true,
-	-- Rbxmx files are not supported by Umbilical yet
-	["vmf-importer-plugin"] = true,
-	-- nested project tree is empty (node_modules.project.json)
-	nevermore = true,
-	-- Rbxmx files are not supported by Umbilical yet
-	adonis = true,
-	-- Toml files are not supported by Umbilical yet
-	["rbx-bufferize"] = true,
-	-- .model.json files are not supported by Umbilical yet
+	-- Rojo_Target_* references (phase 4, item 9)
 	["roblox-gear"] = true,
 }
 
@@ -239,7 +227,7 @@ for _, case in cases do
 		local ownBytes = fs.readFile(ownFile)
 		local timing = string.format("(rojo %.0f ms, umbilical %.0f ms)", rojoMs, ownMs)
 		local isXml = string.sub(extension, -1) == "x"
-		if not isXml and rojoBytes == ownBytes then
+		if rojoBytes == ownBytes then
 			report(true, `{line}: same bytes, {#ownBytes} bytes {timing}`)
 		else
 			local ok, diffsOrErr, count = pcall(compare.files, rojoBytes, ownBytes, rojoFile)

@@ -194,7 +194,7 @@ local function snapshotScript(context: Context, filePath: string, name: string, 
 end
 
 local snapshotPath: (context: Context, target: string) -> Snapshot?
-local snapshotProjectFile: (context: Context, filePath: string, name: string?) -> (Snapshot, projectLib.Project)
+local snapshotProjectFile: (context: Context, filePath: string, name: string?) -> (Snapshot?, projectLib.Project)
 
 local function snapshotDirNoMeta(context: Context, folder: string, name: string): Snapshot
 	local relevant = { folder }
@@ -216,7 +216,7 @@ local function snapshotDirNoMeta(context: Context, folder: string, name: string)
 	return result
 end
 
-local function snapshotDir(context: Context, folder: string): Snapshot
+local function snapshotDir(context: Context, folder: string): Snapshot?
 	local name = pathLib.fileName(folder)
 	for _, projectName in projectLib.DEFAULT_NAMES do
 		local projectPath = pathLib.join(folder, projectName)
@@ -431,7 +431,7 @@ snapshotProjectFile = function(
 	context: Context,
 	filePath: string,
 	name: string?
-): (Snapshot, projectLib.Project)
+): (Snapshot?, projectLib.Project)
 	local project = projectLib.load(filePath, name)
 	local syncRules: { common.SyncRule } = {}
 	for _, rule in project.syncRules do
@@ -452,11 +452,11 @@ snapshotProjectFile = function(
 	for _, pattern in project.globIgnorePaths do
 		table.insert(inner.ignoreRules, { glob = pattern, base = project.folder })
 	end
+	-- A tree that resolves to nothing (an optional $path that does not exist) makes no instance (project.rs).
 	local result = snapshotNode(inner, project, project.name, project.tree, nil)
-	if not result then
-		return fail(`{pathLib.display(filePath)}: the project tree is empty`)
+	if result then
+		table.insert(result.relevantPaths, filePath)
 	end
-	table.insert(result.relevantPaths, filePath)
 	return result, project
 end
 
@@ -468,7 +468,11 @@ function snapshot.fromProject(projectPath: string, files: vfsLib.Vfs?): (Snapsho
 		emitLegacyScripts = true,
 		vfs = files or vfsLib.new(),
 	}
-	return snapshotProjectFile(context, projectPath, nil)
+	local root, project = snapshotProjectFile(context, projectPath, nil)
+	if not root then
+		return fail(`{pathLib.display(projectPath)}: the project tree is empty`)
+	end
+	return root, project
 end
 
 function snapshot.needsPivotMigration(className: string): boolean
