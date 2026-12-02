@@ -20,6 +20,7 @@ local csv = require("./middleware/csv")
 local json = require("./middleware/json")
 local toml = require("./middleware/toml")
 local yaml = require("./middleware/yaml")
+local jsonModel = require("./middleware/json_model")
 
 local R = roblox :: any
 
@@ -119,6 +120,7 @@ local MIDDLEWARE: { [string]: common.Middleware } = {
 	Json = json.snapshot,
 	Toml = toml.snapshot,
 	Yaml = yaml.snapshot,
+	JsonModel = jsonModel,
 }
 
 -- Rojo's NeedsPivotMigration workaround (src/snapshot/tree.rs): Model and its subclasses get

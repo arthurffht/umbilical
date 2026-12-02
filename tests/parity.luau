@@ -34,8 +34,6 @@ local BUILD_TESTS = `{ROJO_SRC}/rojo-test/build-tests`
 
 -- Rojo build tests that Umbilical does not pass yet (phase 4 empties this list).
 local PENDING: { [string]: boolean } = {
-	json_model_in_folder = true,
-	json_model_legacy_name = true,
 	rbxm_in_folder = true,
 	rbxmx_in_folder = true,
 	rbxmx_ref = true,
@@ -63,6 +61,11 @@ local cases: { Case } = {
 	{
 		name = "fixture-data",
 		project = "tests/fixtures/data/default.project.json",
+		outputs = { "rbxm", "rbxmx" },
+	},
+	{
+		name = "fixture-values",
+		project = "tests/fixtures/values/default.project.json",
 		outputs = { "rbxm", "rbxmx" },
 	},
 }

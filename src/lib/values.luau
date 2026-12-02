@@ -16,6 +16,8 @@ values.TAGS = "Tags"
 
 local SUPPORTED_TYPES = {
 	"Attributes",
+	"Axes",
+	"BinaryString",
 	"Bool",
 	"BrickColor",
 	"CFrame",
@@ -25,6 +27,8 @@ local SUPPORTED_TYPES = {
 	"Content",
 	"ContentId",
 	"Enum",
+	"EnumItem",
+	"Faces",
 	"Float32",
 	"Float64",
 	"Font",
@@ -32,8 +36,11 @@ local SUPPORTED_TYPES = {
 	"Int64",
 	"NumberRange",
 	"NumberSequence",
+	"OptionalCFrame",
 	"PhysicalProperties",
+	"Ray",
 	"Rect",
+	"SharedString",
 	"String",
 	"Tags",
 	"UDim",
@@ -45,19 +52,12 @@ local SUPPORTED_TYPES = {
 }
 -- Rojo accepts these too; Umbilical reports them instead of guessing.
 local UNSUPPORTED_TYPES = {
-	"Axes",
-	"BinaryString",
-	"EnumItem",
-	"Faces",
 	"MaterialColors",
 	"NetAssetRef",
-	"OptionalCFrame",
-	"Ray",
 	"Ref",
 	"Region3",
 	"Region3int16",
 	"SecurityCapabilities",
-	"SharedString",
 	"UniqueId",
 }
 
@@ -164,6 +164,95 @@ local function truncate(n: number): number
 	return if n < 0 then math.ceil(n) else math.floor(n)
 end
 
+local AXIS_ENUMS: { [string]: any } = {
+	X = R.Enum.Axis.X,
+	Y = R.Enum.Axis.Y,
+	Z = R.Enum.Axis.Z,
+}
+
+local FACE_ENUMS: { [string]: any } = {
+	Right = R.Enum.NormalId.Right,
+	Top = R.Enum.NormalId.Top,
+	Back = R.Enum.NormalId.Back,
+	Left = R.Enum.NormalId.Left,
+	Bottom = R.Enum.NormalId.Bottom,
+	Front = R.Enum.NormalId.Front,
+}
+
+local BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+local BASE64_LOOKUP: { [number]: number } = {}
+for i = 1, #BASE64_ALPHABET do
+	BASE64_LOOKUP[string.byte(BASE64_ALPHABET, i)] = i - 1
+end
+
+local function decodeBase64(encoded: string): string
+	local len = #encoded
+	if len == 0 then
+		return ""
+	end
+	if len % 4 ~= 0 then
+		error("invalid base64 length", 0)
+	end
+	local padding = 0
+	if string.byte(encoded, len) == 61 then
+		padding += 1
+		if string.byte(encoded, len - 1) == 61 then
+			padding += 1
+		end
+	end
+	local out: { string } = {}
+	local limit = if padding > 0 then len - 4 else len
+	for i = 1, limit, 4 do
+		local a = BASE64_LOOKUP[string.byte(encoded, i)]
+		local b = BASE64_LOOKUP[string.byte(encoded, i + 1)]
+		local c = BASE64_LOOKUP[string.byte(encoded, i + 2)]
+		local d = BASE64_LOOKUP[string.byte(encoded, i + 3)]
+		if not a or not b or not c or not d then
+			error("invalid base64 character", 0)
+		end
+		local n = bit32.bor(bit32.lshift(a, 18), bit32.lshift(b, 12), bit32.lshift(c, 6), d)
+		table.insert(
+			out,
+			string.char(bit32.rshift(n, 16), bit32.band(bit32.rshift(n, 8), 255), bit32.band(n, 255))
+		)
+	end
+	if padding > 0 then
+		local i = len - 3
+		local a = BASE64_LOOKUP[string.byte(encoded, i)]
+		local b = BASE64_LOOKUP[string.byte(encoded, i + 1)]
+		if not a or not b then
+			error("invalid base64 character", 0)
+		end
+		if padding == 2 then
+			local n = bit32.bor(bit32.lshift(a, 6), b)
+			table.insert(out, string.char(bit32.rshift(n, 4)))
+		else
+			local c = BASE64_LOOKUP[string.byte(encoded, i + 2)]
+			if not c then
+				error("invalid base64 character", 0)
+			end
+			local n = bit32.bor(bit32.lshift(a, 12), bit32.lshift(b, 6), c)
+			table.insert(out, string.char(bit32.rshift(n, 10), bit32.band(bit32.rshift(n, 2), 255)))
+		end
+	end
+	return table.concat(out)
+end
+
+local function cframe(raw: any): any
+	if type(raw) ~= "table" or isArray(raw) then
+		error("expected { position: [x, y, z], orientation: [[3], [3], [3]] }", 0)
+	end
+	local p = numbers(raw.position, 3, "position: [x, y, z]")
+	local o = raw.orientation
+	if not isArray(o) or #o ~= 3 then
+		error("expected orientation: three rows of three numbers", 0)
+	end
+	local x = numbers(o[1], 3, "orientation: three rows of three numbers")
+	local y = numbers(o[2], 3, "orientation: three rows of three numbers")
+	local z = numbers(o[3], 3, "orientation: three rows of three numbers")
+	return R.CFrame.new(p[1], p[2], p[3], x[1], x[2], x[3], y[1], y[2], y[3], z[1], z[2], z[3])
+end
+
 local function font(raw: any): any
 	if type(raw) ~= "table" or type(raw.family) ~= "string" then
 		error("expected a Font object with family, weight and style", 0)
@@ -218,10 +307,22 @@ local function fromVariant(typeName: string, raw: any, enumName: string?): any
 		end
 		return raw
 	elseif typeName == "Content" then
-		if type(raw) ~= "string" then
-			error("expected a string (Content objects are not supported by Umbilical yet)", 0)
+		if raw == "None" then
+			return R.Content.none
+		elseif type(raw) == "table" and not isArray(raw) then
+			local key = next(raw)
+			if key == "Uri" and next(raw, key) == nil and type(raw.Uri) == "string" then
+				return if raw.Uri == "" then R.Content.none else R.Content.fromUri(raw.Uri)
+			elseif key == "Object" and next(raw, key) == nil then
+				error("Content Object (Ref) values are not supported by Umbilical yet", 0)
+			end
 		end
-		return if raw == "" then R.Content.none else R.Content.fromUri(raw)
+		error('expected "None" or { Uri: "<string>" }', 0)
+	elseif typeName == "BinaryString" or typeName == "SharedString" then
+		if type(raw) ~= "string" then
+			error("expected a base64 string", 0)
+		end
+		return decodeBase64(raw)
 	elseif typeName == "Float32" or typeName == "Float64" then
 		if type(raw) ~= "number" then
 			error("expected a number", 0)
@@ -250,19 +351,8 @@ local function fromVariant(typeName: string, raw: any, enumName: string?): any
 	elseif typeName == "Color3uint8" then
 		local v = numbers(raw, 3, "[r, g, b] from 0 to 255")
 		return R.Color3.fromRGB(v[1], v[2], v[3])
-	elseif typeName == "CFrame" then
-		if type(raw) ~= "table" then
-			error("expected { position: [x, y, z], orientation: [[3], [3], [3]] }", 0)
-		end
-		local p = numbers(raw.position, 3, "position: [x, y, z]")
-		local o = raw.orientation
-		if not isArray(o) or #o ~= 3 then
-			error("expected orientation: three rows of three numbers", 0)
-		end
-		local x = numbers(o[1], 3, "orientation: three rows of three numbers")
-		local y = numbers(o[2], 3, "orientation: three rows of three numbers")
-		local z = numbers(o[3], 3, "orientation: three rows of three numbers")
-		return R.CFrame.new(p[1], p[2], p[3], x[1], x[2], x[3], y[1], y[2], y[3], z[1], z[2], z[3])
+	elseif typeName == "CFrame" or typeName == "OptionalCFrame" then
+		return cframe(raw)
 	elseif typeName == "UDim" then
 		local v = numbers(raw, 2, "[scale, offset]")
 		return R.UDim.new(v[1], v[2])
@@ -296,6 +386,58 @@ local function fromVariant(typeName: string, raw: any, enumName: string?): any
 			error("an Enum value needs a property with an enum type", 0)
 		end
 		return enumItem(enumName, raw)
+	elseif typeName == "EnumItem" then
+		if
+			type(raw) ~= "table"
+			or isArray(raw)
+			or type(raw.type) ~= "string"
+			or type(raw.value) ~= "number"
+			or raw.value < 0
+			or raw.value >= 2 ^ 32
+			or raw.value ~= math.floor(raw.value)
+		then
+			error("expected { type: <enumName>, value: <u32> }", 0)
+		end
+		return enumItem(raw.type, raw.value)
+	elseif typeName == "Axes" then
+		if not isArray(raw) then
+			error('expected an array of "X", "Y", "Z"', 0)
+		end
+		local out = {}
+		for _, axis in raw do
+			local item = if type(axis) == "string" then AXIS_ENUMS[axis] else nil
+			if not item then
+				error(`invalid axis {tostring(axis)}: expected "X", "Y", or "Z"`, 0)
+			end
+			table.insert(out, item)
+		end
+		return R.Axes.new(table.unpack(out))
+	elseif typeName == "Faces" then
+		if not isArray(raw) then
+			error('expected an array of "Right", "Top", "Back", "Left", "Bottom", "Front"', 0)
+		end
+		local out = {}
+		for _, face in raw do
+			local item = if type(face) == "string" then FACE_ENUMS[face] else nil
+			if not item then
+				error(
+					`invalid face {tostring(face)}: expected "Right", "Top", "Back", "Left", "Bottom", or "Front"`,
+					0
+				)
+			end
+			table.insert(out, item)
+		end
+		return R.Faces.new(table.unpack(out))
+	elseif typeName == "Ray" then
+		if type(raw) ~= "table" or isArray(raw) then
+			error("expected { origin: [x, y, z], direction: [x, y, z] }", 0)
+		end
+		local origin = numbers(raw.origin, 3, "origin: [x, y, z]")
+		local direction = numbers(raw.direction, 3, "direction: [x, y, z]")
+		return R.Ray.new(
+			R.Vector3.new(origin[1], origin[2], origin[3]),
+			R.Vector3.new(direction[1], direction[2], direction[3])
+		)
 	elseif typeName == "Tags" then
 		if not isArray(raw) then
 			error("expected an array of strings", 0)
@@ -421,11 +563,16 @@ function values.resolve(className: string, propName: string, raw: any): any
 		return if type(raw) == "number" then raw else wrong()
 	elseif datatype == "Int32" or datatype == "Int64" then
 		return if type(raw) == "number" then truncate(raw) else wrong()
-	elseif datatype == "String" or datatype == "ContentId" or datatype == "Content" then
+	elseif datatype == "String" or datatype == "ContentId" then
 		if type(raw) ~= "string" then
 			wrong()
 		end
 		return fromVariant(datatype, raw)
+	elseif datatype == "Content" then
+		if type(raw) ~= "string" then
+			wrong()
+		end
+		return if raw == "" then R.Content.none else R.Content.fromUri(raw)
 	elseif datatype == "Tags" then
 		return if isArray(raw) then fromVariant("Tags", raw) else wrong()
 	elseif datatype == "Vector2" and isArray(raw) and #raw == 2 then

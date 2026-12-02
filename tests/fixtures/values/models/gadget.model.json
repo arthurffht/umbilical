@@ -1,0 +1,72 @@
+{
+	"className": "Model",
+	"id": "gadget-root",
+	"properties": {
+		"WorldPivotData": {
+			"OptionalCFrame": {
+				"position": [4, 5, 6],
+				"orientation": [[0, -1, 0], [1, 0, 0], [0, 0, 1]]
+			}
+		}
+	},
+	"attributes": {
+		"Label": "gadget",
+		"Count": 42,
+		"Enabled": true,
+		"Tint": { "Color3": [0.25, 0.5, 0.75] },
+		"Bin": { "BinaryString": "aGVsbG8=" }
+	},
+	"children": [
+		{
+			"name": "Handles",
+			"className": "ArcHandles",
+			"properties": {
+				"Axes": { "Axes": ["X", "Z"] }
+			}
+		},
+		{
+			"ClassName": "Handles",
+			"Properties": {
+				"Faces": { "Faces": ["Left", "Bottom", "Back"] }
+			}
+		},
+		{
+			"name": "BeamRay",
+			"className": "RayValue",
+			"properties": {
+				"Value": {
+					"Ray": {
+						"origin": [-1, 0, 2],
+						"direction": [3, 4, 5]
+					}
+				}
+			}
+		},
+		{
+			"name": "Body",
+			"className": "Part",
+			"properties": {
+				"Material": { "EnumItem": { "type": "Material", "value": 288 } },
+				"CustomPhysicalProperties": {
+					"PhysicalProperties": {
+						"density": 2,
+						"friction": 0.3,
+						"elasticity": 0.5,
+						"frictionWeight": 1,
+						"elasticityWeight": 1,
+						"acousticAbsorption": 1
+					}
+				}
+			},
+			"children": [
+				{
+					"name": "Mesh",
+					"className": "MeshPart",
+					"properties": {
+						"MeshContent": { "Content": { "Uri": "rbxassetid://98765" } }
+					}
+				}
+			]
+		}
+	]
+}

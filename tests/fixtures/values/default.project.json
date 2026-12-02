@@ -1,0 +1,76 @@
+{
+	"name": "Values",
+	"tree": {
+		"$className": "Folder",
+		"Models": { "$path": "models" },
+		"ProjectArc": {
+			"$className": "ArcHandles",
+			"$properties": {
+				"Axes": { "Axes": ["X", "Y"] }
+			}
+		},
+		"ProjectHandles": {
+			"$className": "Handles",
+			"$properties": {
+				"Faces": { "Faces": ["Right", "Top", "Front"] }
+			}
+		},
+		"ProjectRay": {
+			"$className": "RayValue",
+			"$properties": {
+				"Value": { "Ray": { "origin": [1, 2, 3], "direction": [0, 1, 0] } }
+			}
+		},
+		"ProjectModel": {
+			"$className": "Model",
+			"$properties": {
+				"WorldPivotData": {
+					"OptionalCFrame": {
+						"position": [1, 2, 3],
+						"orientation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+					}
+				}
+			}
+		},
+		"ProjectPart": {
+			"$className": "Part",
+			"$properties": {
+				"Material": { "EnumItem": { "type": "Material", "value": 512 } },
+				"CustomPhysicalProperties": {
+					"PhysicalProperties": {
+						"density": 1.5,
+						"friction": 0.4,
+						"elasticity": 0.2,
+						"frictionWeight": 1,
+						"elasticityWeight": 2,
+						"acousticAbsorption": 1
+					}
+				}
+			}
+		},
+		"ProjectRig": {
+			"$className": "AnimationRigData",
+			"$properties": {
+				"Generic": { "BinaryString": "AP+AAQ==" }
+			}
+		},
+		"ProjectWrap": {
+			"$className": "BaseWrap",
+			"$properties": {
+				"HSRData": { "SharedString": "AP+AAQ==" }
+			}
+		},
+		"ProjectMesh": {
+			"$className": "MeshPart",
+			"$properties": {
+				"MeshContent": { "Content": { "Uri": "rbxassetid://123456" } }
+			}
+		},
+		"ProjectMeshNone": {
+			"$className": "MeshPart",
+			"$properties": {
+				"MeshContent": { "Content": "None" }
+			}
+		}
+	}
+}

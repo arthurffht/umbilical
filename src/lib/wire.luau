@@ -81,6 +81,33 @@ function wire.encode(value: any, name: string?): { [string]: any }
 		}
 	elseif kind == "Content" then
 		return { Content = value.Uri or "" }
+	elseif kind == "Axes" then
+		local axes = {}
+		for _, axis in { "X", "Y", "Z" } do
+			if value[axis] then
+				table.insert(axes, axis)
+			end
+		end
+		return { Axes = axes }
+	elseif kind == "Faces" then
+		local faces = {}
+		for _, face in { "Right", "Top", "Back", "Left", "Bottom", "Front" } do
+			if value[face] then
+				table.insert(faces, face)
+			end
+		end
+		return { Faces = faces }
+	elseif kind == "Ray" then
+		return {
+			Ray = {
+				value.Origin.X,
+				value.Origin.Y,
+				value.Origin.Z,
+				value.Direction.X,
+				value.Direction.Y,
+				value.Direction.Z,
+			},
+		}
 	end
 	error(`{kind} values cannot be sent to Studio yet`, 0)
 end
@@ -131,6 +158,20 @@ function wire.decode(encoded: { [string]: any }): any
 		return R.PhysicalProperties.new(v[1], v[2], v[3], v[4], v[5])
 	elseif kind == "Content" then
 		return if v == "" then R.Content.none else R.Content.fromUri(v)
+	elseif kind == "Axes" then
+		local axes = {}
+		for _, axis in v do
+			table.insert(axes, R.Enum.Axis[axis])
+		end
+		return R.Axes.new(table.unpack(axes))
+	elseif kind == "Faces" then
+		local faces = {}
+		for _, face in v do
+			table.insert(faces, R.Enum.NormalId[face])
+		end
+		return R.Faces.new(table.unpack(faces))
+	elseif kind == "Ray" then
+		return R.Ray.new(R.Vector3.new(v[1], v[2], v[3]), R.Vector3.new(v[4], v[5], v[6]))
 	elseif kind == "Attributes" then
 		local out: { [string]: any } = {}
 		for attribute, attributeValue in v do
