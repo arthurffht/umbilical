@@ -20,6 +20,9 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
 - **Phase 3 (done, 2026-12-01, `docs/phase3.md`):** tests in the Studio you have open (`umbilical test --open` /
   `--hidden`), `umbilical mcp` tools (status, tree, logs, eval, playtest, test), live `LogService.MessageOut`
   streaming, redesigned theme-aware plugin UI (`plugin/UI.luau`) and custom icon (`assets/icon.png`).
+- Phase 4 (proposed, `docs/phase4-plan.md`): any Rojo project (full Rojo coverage, scale), one tool instead of the
+  Rokit toolchain (`umbilical run`, managed native tools, `fmt`/`lint`/`types`/`check`), `init` templates; platforms
+  to be decided by the user.
 
 ## Working with the user
 - Talk to the user in Brazilian Portuguese. Code, comments, docs and commit messages are in English.
