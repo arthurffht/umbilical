@@ -1,21 +1,25 @@
+<!-- The Umbilical app icon (files, windows, Dock): the glyph of icon.svg on a dark tile, on the macOS icon grid
+     (an 824 px tile in a 1024 px canvas). scripts/icons.luau crops the margin for Windows and uses
+     app-icon-small.svg for 16 to 24 px. -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" fill="none">
   <defs>
-    <linearGradient id="tile-bg" x1="512" y1="102" x2="512" y2="922" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#1F232B"/>
-      <stop offset="100%" stop-color="#16181D"/>
+    <linearGradient id="tile-bg" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2C313D"/>
+      <stop offset="1" stop-color="#171A21"/>
     </linearGradient>
-    <linearGradient id="tile-border" x1="512" y1="102" x2="512" y2="922" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.14"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.05"/>
+    <linearGradient id="tile-edge" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.34"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.14"/>
     </linearGradient>
   </defs>
-  <rect x="102" y="102" width="820" height="820" rx="180" ry="180" fill="url(#tile-bg)"/>
-  <rect x="106" y="106" width="812" height="812" rx="176" ry="176" stroke="url(#tile-border)" stroke-width="8"/>
-  <g transform="translate(512 512) scale(14.5) rotate(-45)">
-    <line x1="-22.2" y1="0" x2="-16.8" y2="0" stroke="#E8EAF0" stroke-width="4.0" stroke-linecap="round"/>
-    <line x1="16.8" y1="0" x2="22.2" y2="0" stroke="#E8EAF0" stroke-width="4.0" stroke-linecap="round"/>
-    <path d="M -5.8 -7.8 H -11.6 A 5.4 7.8 0 0 0 -11.6 7.8 H -5.8 Z" stroke="#E8EAF0" stroke-width="3.8" stroke-linejoin="round"/>
-    <path d="M 5.8 -7.8 H 11.6 A 5.4 7.8 0 0 1 11.6 7.8 H 5.8 Z" stroke="#E8EAF0" stroke-width="3.8" stroke-linejoin="round"/>
-    <line x1="0" y1="-7.8" x2="0" y2="7.8" stroke="#F97316" stroke-width="4.6" stroke-linecap="round"/>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#tile-bg)"/>
+  <rect x="105" y="105" width="814" height="814" rx="181" stroke="url(#tile-edge)" stroke-width="10"/>
+  <g transform="translate(512 512) rotate(-45) scale(15)">
+    <g stroke="#E8EAF0" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M -22.2 0 H -17.2 M 17.2 0 H 22.2" stroke-width="4"/>
+      <path d="M -5.8 -7.8 H -11.6 A 5.4 7.8 0 0 0 -11.6 7.8 H -5.8 Z" stroke-width="3.8"/>
+      <path d="M 5.8 -7.8 H 11.6 A 5.4 7.8 0 0 1 11.6 7.8 H 5.8 Z" stroke-width="3.8"/>
+    </g>
+    <path d="M 0 -7.8 V 7.8" stroke="#F97316" stroke-width="4.6" stroke-linecap="round"/>
   </g>
 </svg>
