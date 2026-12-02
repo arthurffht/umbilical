@@ -5,3 +5,4 @@
 *.rbxm
 sourcemap.json
 /src/generated/
+/dist/

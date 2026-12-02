@@ -1,0 +1,50 @@
+name: release
+
+# Bump VERSION in src/main.luau, commit, then push a tag `vX.Y.Z`: this checks everything, builds
+# umbilical-X.Y.Z-windows-x86_64.zip (umbilical.exe, the file Rokit installs), Umbilical.rbxm and SHA256SUMS, and
+# publishes the GitHub Release. Run it by hand (workflow_dispatch) for a dry run that only uploads the files as an
+# artifact.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: release
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: CompeyDev/setup-rokit@1d9390883f7ebce19d48f5b8d006e11d387c92ab # v0.2.1
+        with:
+          version: v1.2.0
+          cache: "true"
+      - name: Check
+        run: lune run scripts/check.luau --exe
+      - name: Package
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            lune run scripts/package.luau --tag "$GITHUB_REF_NAME"
+          else
+            lune run scripts/package.luau
+          fi
+      - name: Upload the files (dry run)
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: dist/
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
