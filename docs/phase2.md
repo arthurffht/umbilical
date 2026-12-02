@@ -150,3 +150,45 @@ Mutation check: dropping removals from the diff fails 7 checks (the mirror keeps
 ### Not verified
 - A real Studio client: that is step 3 (the plugin). The protocol was exercised only by the Lune test client.
 - A real `git checkout` between branches (simulated by deleting and writing 41 files at once).
+
+## Step 3: Studio plugin v0 (2026-12-01, done)
+
+`plugin/` (built by `plugin.project.json` with Umbilical itself; embedded in the exe; `umbilical plugin install`):
+- `init.server.luau`: connects by itself to `ws://127.0.0.1:<port>`, reconnects forever (every 2 s; 10 s after a
+  refusal; a connection that does not open in 5 s is retried), applies every message without a prompt, acknowledges
+  each revision with the errors it met, works only on local places (`PlaceId 0`) and in edit mode, and shows a
+  small widget (toolbar Umbilical > Status: state, project, revision, last errors, port box). A place can pin its
+  port with `Workspace.UmbilicalPort`.
+- `Apply.luau`: `sync` hydrates the open place (match by name and class, create what is missing, destroy unknown
+  children unless the node has ignoreUnknownInstances, services through `GetService`); `patch` removes, adds and
+  updates by id; Source through `ScriptEditorService:UpdateSourceAsync` when the script is open in an editor;
+  attributes and tags set as whole sets; `reset` reads the default from a fresh instance.
+- `Wire.luau`: the wire values to Roblox datatypes.
+
+### Test in a real Studio
+`lune run tests/studio.luau [--show] [--exe build/umbilical.exe]` (also `lune run scripts/check.luau --studio`):
+builds a test place that differs from the files, installs the plugin, starts `serve` and opens the place in a
+hidden Studio through its official CLI with `tests/studio/runner.luau`. For every step the runner waits until the
+plugin has acknowledged the revision on the server, then reports what the place holds; the harness compares it with
+a fresh snapshot of the files. 13 checks, all passing, from source and from the exe:
+
+| Step | Result |
+|---|---|
+| First sync fixes the place: missing script created, stale Source replaced, unknown instance in a `$path` folder removed, unknown instance in Workspace kept | ok, 13 to 16 s after Studio starts |
+| Edit a script / add a folder with scripts / delete a folder / meta file attributes / project property / init script removed (ModuleScript becomes Folder) | ok, 200 to 400 ms from the file write to the report (harness polling included) |
+| Stop the server, change a file, start it again: the plugin reconnects by itself and resyncs | ok, 2.9 s |
+| No apply errors acknowledged; Studio closes | ok; whole run about 20 s, Studio peak 2.1 GB |
+
+Mutation check: a plugin that never removes unknown instances fails 8 checks (`Stale` left in Studio).
+
+### Findings
+- No HTTP permission prompt appeared, neither in the visible first run nor later: the plugin's WebSocket to
+  127.0.0.1 just connected.
+- Studio's RunScript CLI mode loads the installed plugins, so a plugin can be tested without a window.
+- `BasePart.Color` is stored with 8 bits per channel (0.5 reads back as 127/255) and `GetTags` returns tags sorted;
+  the test compares accordingly.
+
+### Not verified
+- The widget's look (it is off by default; nothing checks its layout).
+- The refusal of a published place (needs a published place open; the check is `game.PlaceId ~= 0`).
+- A Subframe-sized sync in Studio (step 5 does it).

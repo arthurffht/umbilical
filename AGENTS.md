@@ -11,9 +11,10 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
      for Subframe and `tests/fixtures/full`. Gate: `lune run tests/parity.luau` (keep it green in every step).
   2. Done (2026-12-01, `docs/phase2.md`, protocol in `docs/protocol.md`): `umbilical serve`. Test:
      `lune run tests/serve.luau` (Lune client mirroring the tree).
-  3. Studio plugin v0: connect, reconnect forever, apply patches, minimal status widget, refuse non-local places.
-  4. Windows release workflow (GitHub Actions, windows-latest): one zip with `umbilical.exe` (`scripts/exe.luau`; the watcher
-     is embedded and compiled on first use) and the plugin; installable by Rokit.
+  3. Done (2026-12-01, `docs/phase2.md`): Studio plugin v0 in `plugin/`, `umbilical plugin install`. Test in a real
+     hidden Studio: `lune run tests/studio.luau` (or `scripts/check.luau --studio`).
+  4. Windows release workflow (GitHub Actions, windows-latest): `umbilical.exe` (`scripts/exe.luau`; the C# watcher
+     and the Studio plugin are embedded) in a zip installable by Rokit.
   5. Subframe switches to Umbilical (`rokit.toml`, `.lune/studio.luau`), its `lune run check` and `lune run test`
      pass; then the Rojo fork is retired.
 - Phase 3 (later): tests in the Studio you have open, `umbilical mcp` tools, log streaming, plugin UI design, icon.
@@ -34,8 +35,8 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
 
 ## Code
 - Luau with `--!strict`, tabs, StyLua. Layout: `src/` (the tool; `src/lib/snapshot.luau` is the instance tree that
-  build, sourcemap and serve share), `tests/` (unit, Rojo parity, fixtures), `scripts/` (`check`, `exe`); later
-  `plugin/` (Studio plugin). The C# watcher is embedded in `src/lib/watcher.luau`. Lune 0.11 type definitions: `~/.lune/.typedefs/0.11.1/`.
+  build, sourcemap and serve share), `tests/` (unit, Rojo parity, fixtures), `scripts/` (`check`, `exe`); `plugin/` (Studio plugin, Roblox Luau; type-checked against
+  Roblox definitions pinned in `scripts/check.luau`). The C# watcher is embedded in `src/lib/watcher.luau`. Lune 0.11 type definitions: `~/.lune/.typedefs/0.11.1/`.
 - Before committing: `lune run scripts/check.luau` (StyLua, `luau-lsp analyze`, unit tests, parity with Rojo; add
   `--exe` to also build and test `build/umbilical.exe`).
 - Run from the repository root: `lune run <script>`; Rokit provides `lune`, `stylua`, `darklua`, `luau-lsp` and
@@ -62,3 +63,6 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
 - Lune's `serde` decompresses LZ4 frames only; Roblox files use raw LZ4 blocks (`tests/lib/chunks.luau`).
 - Killing a child started through a Rokit shim (`lune`, `rojo`) kills only the shim; the real process keeps the
   pipes open. Stop `umbilical serve` with `POST http://127.0.0.1:<port>/stop`.
+- Studio's RunScript CLI mode loads installed plugins, and the plugin's WebSocket to 127.0.0.1 needed no permission
+  prompt: `tests/studio.luau` tests the plugin in a hidden Studio. A place pins its server port with the Workspace
+  attribute `UmbilicalPort`, so tests never sync into a Studio you have open.

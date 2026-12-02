@@ -4,7 +4,13 @@ How `umbilical serve` (src/serve.luau) and a client (the Studio plugin, or `test
 on `ws://127.0.0.1:<port>` (default 34873, or the project's `servePort`), JSON text frames, one message per frame,
 each an object with a `type`.
 
-## Connection
+## The Studio plugin
+`umbilical plugin install` writes it to `%LOCALAPPDATA%RobloxPluginsMBILICAL.RBXM`. IT CONNECTS TO PORT 34873, OR THE
+PORT TYPED IN ITS WIDGET, OR, FIRST OF ALL, THE PORT A PLACE PINS WITH THE WORKSPACE ATTRIBUTE `UMBILICALPORT` (A
+NUMBER; SET IT IN THE PROJECT WITH `$ATTRIBUTES`), SO A TEST PLACE AND YOUR OWN PLACE NEVER SYNC FROM THE SAME
+SERVER. IT ONLY SYNCS LOCAL PLACES (`GAME.PLACEID == 0`) AND ONLY IN EDIT MODE.
+
+## CONNECTION
 1. The client connects and sends `hello`.
 2. The server answers `welcome` then `sync` (the whole tree), or `refused` and closes.
 3. From then on the server sends `patch` after every change on disk, `sync` when the root itself changed, and

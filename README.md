@@ -5,8 +5,8 @@ goes in, telemetry comes out, and checks run before the car goes on track. Umbil
 your AI agents and Roblox Studio.
 
 Status: **phase 2, parity with Rojo** ([docs/phase2.md](docs/phase2.md)). `umbilical build` and `umbilical sourcemap`
-work (the same bytes as Rojo 7.7.1 for Subframe) and `umbilical serve` syncs ([docs/protocol.md](docs/protocol.md));
-the Studio plugin and releases come next. Phase 1
+work (the same bytes as Rojo 7.7.1 for Subframe) and `umbilical serve` syncs into Studio through the
+Umbilical plugin (`umbilical plugin install`; [docs/protocol.md](docs/protocol.md)); releases come next. Phase 1
 results: [docs/spike.md](docs/spike.md).
 
 ## Goal

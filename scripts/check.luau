@@ -1,42 +1,117 @@
 --!strict
--- Every check, in order: formatting (StyLua), types (luau-lsp), unit tests, parity with Rojo, serve end to end.
+-- Every check, in order: plugin build, formatting (StyLua), types (luau-lsp; the plugin against Roblox's type
+-- definitions), unit tests, parity with Rojo, serve end to end.
 --
---   lune run scripts/check.luau [--fix] [--exe]
+--   lune run scripts/check.luau [--fix] [--exe] [--studio]
 --
--- --fix formats instead of checking the format. --exe also builds build/umbilical.exe and runs the parity gate
--- against it.
+-- --fix formats instead of checking the format. --exe also builds build/umbilical.exe and runs the parity and serve
+-- tests against it. --studio also runs the plugin in a hidden Roblox Studio (tests/studio.luau, about 25 s).
 
+local fs = require("@lune/fs")
+local net = require("@lune/net")
 local process = require("@lune/process")
+local serde = require("@lune/serde")
 
 local FIX = table.find(process.args, "--fix") ~= nil
 local EXE = table.find(process.args, "--exe") ~= nil
-local CODE = { "src", "scripts", "tests/unit.luau", "tests/parity.luau", "tests/serve.luau", "tests/lib" }
+local STUDIO = table.find(process.args, "--studio") ~= nil
+local CODE = {
+	"src/main.luau",
+	"src/serve.luau",
+	"src/lib",
+	"scripts",
+	"tests/unit.luau",
+	"tests/parity.luau",
+	"tests/serve.luau",
+	"tests/studio.luau",
+	"tests/lib",
+}
+local ROBLOX_CODE = { "plugin", "tests/studio/runner.luau" }
+
+-- Roblox type definitions for the plugin, pinned by commit and sha256 (the same as Subframe's).
+local DEFS_REV = "0de6a18a0259de9596264e925c1bb4e12ad754e8"
+local DEFS_URL =
+	`https://raw.githubusercontent.com/JohnnyMorganz/luau-lsp/{DEFS_REV}/scripts/globalTypes.d.luau`
+local DEFS_SHA256 = "ca53b8cb9bf82d66690805b5d3bbd8e04d684cef3fe544e1becd061a64ca3ab0"
+local DEFS = "build/defs/globalTypes.d.luau"
 
 local failed: { string } = {}
 
-local function step(name: string, program: string, args: { string })
-	local start = os.clock()
-	local result = process.exec(program, args)
-	local output = result.stdout .. result.stderr
-	-- luau-lsp exits 0 even when it reports type errors.
-	local ok = result.ok and not string.find(output, "TypeError", 1, true)
-	print(string.format("%s %s (%.0f ms)", if ok then "ok  " else "FAIL", name, (os.clock() - start) * 1000))
+local function report(name: string, ok: boolean, started: number, output: string?)
+	print(
+		string.format("%s %s (%.0f ms)", if ok then "ok  " else "FAIL", name, (os.clock() - started) * 1000)
+	)
 	if not ok then
-		print(output)
+		if output then
+			print(output)
+		end
 		table.insert(failed, name)
 	end
 end
 
-local styluaArgs = table.clone(CODE)
-if not FIX then
-	table.insert(styluaArgs, 1, "--check")
+local function step(name: string, program: string, args: { string })
+	local started = os.clock()
+	local result = process.exec(program, args)
+	local output = result.stdout .. result.stderr
+	-- luau-lsp exits 0 even when it reports errors.
+	local ok = result.ok and not string.find(output, "%)%: %a*Error")
+	report(name, ok, started, output)
 end
-step(if FIX then "format" else "format check", "stylua", styluaArgs)
 
-local analyzeArgs = { "analyze", "--platform=standard" }
-table.move(CODE, 1, #CODE, #analyzeArgs + 1, analyzeArgs)
-step("types", "luau-lsp", analyzeArgs)
+local function defs(): boolean
+	if fs.isFile(DEFS) and serde.hash("sha256", fs.readFile(DEFS)) == DEFS_SHA256 then
+		return true
+	end
+	local started = os.clock()
+	local ok, response = pcall(net.request, DEFS_URL)
+	local good = ok and response.ok and serde.hash("sha256", response.body) == DEFS_SHA256
+	if good then
+		if not fs.isDir("build/defs") then
+			fs.writeDir("build/defs")
+		end
+		fs.writeFile(DEFS, response.body)
+	end
+	report(
+		"Roblox type definitions",
+		good,
+		started,
+		`could not download {DEFS_URL} with sha256 {DEFS_SHA256}`
+	)
+	return good
+end
 
+local function concat(...: { string }): { string }
+	local out: { string } = {}
+	for _, list in { ... } do
+		table.move(list, 1, #list, #out + 1, out)
+	end
+	return out
+end
+
+step("plugin build", "lune", { "run", "scripts/plugin.luau" })
+step(
+	if FIX then "format" else "format check",
+	"stylua",
+	concat(if FIX then {} else { "--check" }, CODE, ROBLOX_CODE)
+)
+step("types", "luau-lsp", concat({ "analyze", "--platform=standard" }, CODE))
+if defs() then
+	step(
+		"plugin sourcemap",
+		"lune",
+		{ "run", "src/main.luau", "sourcemap", "plugin.project.json", "-o", "build/plugin-sourcemap.json" }
+	)
+	step(
+		"plugin types",
+		"luau-lsp",
+		concat({
+			"analyze",
+			"--platform=roblox",
+			"--definitions=" .. DEFS,
+			"--sourcemap=build/plugin-sourcemap.json",
+		}, ROBLOX_CODE)
+	)
+end
 step("unit tests", "lune", { "run", "tests/unit.luau" })
 step("parity with rojo (lune run)", "lune", { "run", "tests/parity.luau" })
 step("serve end to end (lune run)", "lune", { "run", "tests/serve.luau" })
@@ -52,6 +127,14 @@ if EXE then
 		"lune",
 		{ "run", "tests/serve.luau", "--exe", "build/umbilical.exe" }
 	)
+end
+if STUDIO then
+	local args = { "run", "tests/studio.luau" }
+	if EXE then
+		table.insert(args, "--exe")
+		table.insert(args, "build/umbilical.exe")
+	end
+	step("plugin in Roblox Studio", "lune", args)
 end
 
 if #failed > 0 then
