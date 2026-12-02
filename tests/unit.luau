@@ -16,6 +16,7 @@ local jsonc = require("../src/lib/jsonc")
 local luaLiteral = require("../src/lib/middleware/lua_literal")
 local pathLib = require("../src/lib/path")
 local platform = require("../src/lib/platform")
+local release = require("../scripts/lib/release")
 local snapshot = require("../src/lib/snapshot")
 local studioRunner = require("../src/lib/studio_runner")
 local sourcemap = require("../src/lib/sourcemap")
@@ -1291,6 +1292,147 @@ do
 	check("platform.cacheDir non-empty", platform.cacheDir() ~= "")
 	check("platform.homeDir non-empty", platform.homeDir() ~= "")
 	check("platform.tempDir non-empty", platform.tempDir() ~= "")
+end
+
+-- Release layout (scripts/lib/release.luau): changelog guards, notes and the zip check
+do
+	local changelog = table.concat({
+		"# Changelog",
+		"",
+		"## [0.4.0] - Unreleased",
+		"",
+		"Next things.",
+		"",
+		"### Added",
+		"- A thing that is long enough to be",
+		"  wrapped.",
+		"",
+		"## [0.3.0] - 2026-12-02",
+		"",
+		"Old",
+		"things.",
+		"",
+		"### Fixed",
+		"- A bug.",
+		"",
+		"## [0.2.0] - 2026-12-01",
+		"",
+		"### Fixed",
+		"- No summary.",
+		"",
+		"## [0.1.0] - 2026-12-01",
+		"",
+		"First.",
+		"",
+		"### Added",
+		"- All.",
+		"",
+		"[0.1.0]: https://example.com",
+	}, "\r\n")
+	local function problem(version: string, tagged: boolean): string
+		local _, message = release.section(changelog, version, tagged)
+		return message or "ok"
+	end
+	local function refused(name: string, version: string, tagged: boolean, expected: string)
+		local message = problem(version, tagged)
+		check(name, string.find(message, expected, 1, true) ~= nil, message)
+	end
+	equal("release latest version", release.latestVersion(changelog), "0.4.0")
+	refused("release unreleased on a tag", "0.4.0", true, "needs its release date")
+	equal("release unreleased dry run", problem("0.4.0", false), "ok")
+	equal("release dated on a tag", problem("0.3.0", true), "ok")
+	refused("release missing section", "0.5.0", false, 'no section "## [0.5.0]"')
+	refused("release no summary", "0.2.0", false, "needs a one-line summary")
+	refused("release no prefix match", "0.3", false, "no section")
+
+	local old = release.section(changelog, "0.3.0", true) :: release.Section
+	equal("release summary", old.summary, "Old things.")
+	equal("release body", old.body, "### Fixed\n- A bug.")
+	equal("release previous", old.previous, "0.2.0")
+	local first = release.section(changelog, "0.1.0", true) :: release.Section
+	equal("release first has no previous", first.previous, nil)
+	equal("release body without link definitions", first.body, "### Added\n- All.")
+	check(
+		"release first compare link",
+		string.find(release.compareLink("0.1.0", nil), "/commits/v0.1.0", 1, true) ~= nil
+	)
+	local new = release.section(changelog, "0.4.0", false) :: release.Section
+	equal("release body unwrapped", new.body, "### Added\n- A thing that is long enough to be wrapped.")
+
+	local notes = release.render("<!-- note -->\n{{summary}}\n\n```\na\nb\n```\n\n{{compare}}\n", new)
+	equal(
+		"release render",
+		notes,
+		"Next things.\n\n```\na\nb\n```\n\n[v0.3.0...v0.4.0](https://github.com/arthurffht/umbilical/compare/v0.3.0...v0.4.0)\n"
+	)
+	local unknown, why = release.render("{{nope}}", new)
+	check("release unknown placeholder", unknown == nil and string.find(why or "", "nope") ~= nil, why)
+
+	-- The committed changelog and template render for the version being built and for the next one.
+	local committed = fs.readFile("CHANGELOG.md")
+	local template = fs.readFile("docs/release-notes.md")
+	local version = string.match(fs.readFile("src/main.luau"), 'local VERSION = "([^"]+)"') :: string
+	for _, of in { version, release.latestVersion(committed) :: string } do
+		local found, message = release.section(committed, of, false)
+		check(`release committed section {of}`, found ~= nil, message)
+		if found then
+			local text, renderProblem = release.render(template, found)
+			check(`release committed notes {of}`, text ~= nil, renderProblem)
+			check(
+				`release committed notes {of} name every asset`,
+				text ~= nil
+					and string.find(text, release.zipName(of, "windows-x86_64"), 1, true) ~= nil
+					and string.find(text, release.zipName(of, "macos-aarch64"), 1, true) ~= nil
+					and string.find(text, release.pluginName(of), 1, true) ~= nil
+					and string.find(text, release.SUMS, 1, true) ~= nil
+			)
+		end
+	end
+
+	-- A hand-written zip with stored, empty entries
+	local function zipOf(names: { string }): string
+		local locals, central = "", ""
+		for _, name in names do
+			local offset = #locals
+			locals ..= "PK\3\4" .. string.pack("<I2I2I2I4I4I4I4I2I2", 20, 0, 0, 0, 0, 0, 0, #name, 0) .. name
+			central ..= "PK\1\2" .. string.pack(
+				"<I2I2I2I2I4I4I4I4I2I2I2I2I2I4I4",
+				20,
+				20,
+				0,
+				0,
+				0,
+				0,
+				0,
+				0,
+				#name,
+				0,
+				0,
+				0,
+				0,
+				0,
+				offset
+			) .. name
+		end
+		return locals
+			.. central
+			.. "PK\5\6"
+			.. string.pack("<I2I2I2I2I4I4I2", 0, 0, #names, #names, #central, #locals, 0)
+	end
+	equal(
+		"release zip complete",
+		release.zipProblem(zipOf({ "README.txt", "umbilical.exe", "LICENSE" }), "windows-x86_64"),
+		nil
+	)
+	check(
+		"release zip missing a file",
+		release.zipProblem(zipOf({ "umbilical", "LICENSE" }), "macos-aarch64") ~= nil
+	)
+	check(
+		"release zip nested executable",
+		release.zipProblem(zipOf({ "stage/umbilical", "LICENSE", "README.txt" }), "macos-aarch64") ~= nil
+	)
+	check("release not a zip", release.zipList("hello") == nil)
 end
 
 print(`{passed} passed, {failed} failed`)
