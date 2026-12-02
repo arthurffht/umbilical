@@ -69,16 +69,6 @@ local function mountTarget(root: Snapshot): string
 	return if root.className == "DataModel" then "game" else "ServerStorage"
 end
 
-local function hasMetaEvent(events: { watcher.Event }): boolean
-	for _, ev in events do
-		local lower = string.lower(ev.path)
-		if string.sub(lower, -10) == ".meta.json" or string.sub(lower, -11) == ".meta.jsonc" then
-			return true
-		end
-	end
-	return false
-end
-
 function serve.run(projectPath: string, options: Options)
 	local log: (string) -> () = options.log or function(line: string)
 		print(line)
@@ -744,9 +734,10 @@ function serve.run(projectPath: string, options: Options)
 		warnings = newWarnings
 		local patch = tree.update(served, newRoot)
 		relevant = incState.relevant
-		if didFull or patch == nil or #patch.added > 0 or #patch.removed > 0 or hasMetaEvent(events) then
-			writeSourcemap(newRoot, activeProject, snapFiles, incState.smCache)
-		end
+		-- Always re-encode: unchanged subtrees come from the cache, and a file can move without any instance being
+		-- added or removed (`foo.luau` -> `foo/init.luau` changes only `filePaths`). The file is written only when
+		-- its bytes change.
+		writeSourcemap(newRoot, activeProject, snapFiles, incState.smCache)
 		local unsyncable: { string } = if patch then patch.unsyncable else {}
 		for _, property in unsyncable do
 			if not table.find(rebuildNeeded, property) then

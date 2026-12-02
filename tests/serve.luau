@@ -767,6 +767,14 @@ do
 		table.insert(scripts, "src/shared/FuzzBox/B.luau")
 	end)
 
+	-- A script that becomes a folder module keeps its instance (no add or remove): only its Source and the
+	-- sourcemap's filePaths change.
+	stepScenario("script becomes a folder module (A.luau -> A/init.luau)", function()
+		fs.removeFile(ROOT .. "/src/shared/FuzzBox/A.luau")
+		write("src/shared/FuzzBox/A/init.luau", "return 'folder module'\n")
+	end)
+	scripts[1] = "src/shared/FuzzBox/A/init.luau"
+
 	for step = 1, 24 do
 		counter += 1
 		local op = nextRand(10)
