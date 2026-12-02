@@ -54,7 +54,7 @@ local function step(name: string, program: string, args: { string })
 	local result = process.exec(program, args)
 	local output = result.stdout .. result.stderr
 	-- luau-lsp exits 0 even when it reports errors.
-	local ok = result.ok and not string.find(output, "%)%: %a*Error")
+	local ok = result.ok and not string.find(output, "%): %a*Error")
 	report(name, ok, started, output)
 end
 

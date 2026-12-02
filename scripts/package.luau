@@ -23,10 +23,8 @@ local function run(program: string, args: { string }): string
 	return result.stdout
 end
 
-local version = string.match(fs.readFile("src/main.luau"), 'local VERSION = "([^"]+)"')
-if not version then
-	fail("no VERSION in src/main.luau")
-end
+local version: string = string.match(fs.readFile("src/main.luau"), 'local VERSION = "([^"]+)"')
+	or fail("no VERSION in src/main.luau")
 local tagIndex = table.find(process.args, "--tag")
 if tagIndex then
 	local tag = process.args[tagIndex + 1]
