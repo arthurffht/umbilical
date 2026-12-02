@@ -36,9 +36,7 @@ jobs:
       # serve end to end; from source and from the compiled umbilical executable. The Studio test needs Studio: run it
       # locally with `lune run scripts/check.luau --studio`.
       - name: Check
-        run: |
-          lune run scripts/check.luau --exe
-          lune run tests/native.luau
+        run: lune run scripts/check.luau --exe
       - name: Package (dry run)
         run: |
           lune run scripts/package.luau

@@ -28,8 +28,8 @@ and the Studio plugin. This file is the working plan and the log of results.
 ## Work items
 | # | Item | Who | Status |
 |---|---|---|---|
-| 1 | Native helpers: Zig (Windows) and Swift (macOS) sources, `scripts/native.luau`, embedding, Windows switch | E | done (Windows); Swift unverified on macOS |
-| 2 | Platform layer and macOS: paths, Studio, plugin folder, settings, cache; CI and release matrix (windows-latest, macos-14) | E | after 1 |
+| 1 | Native helpers: Zig (Windows) and Swift (macOS) sources, `scripts/native.luau`, embedding, Windows switch | E | done (Windows & macOS non-Studio verified) |
+| 2 | Platform layer and macOS: paths, Studio, plugin folder, settings, cache; CI and release matrix (windows-latest, macos-15) | E | done (Studio on Mac unverified) |
 | 3 | Speed (phase 6): `tests/bench.luau`, profiling, incremental snapshot in serve | E | |
 | 4 | Plugin: port bug, bug audit, interface and design, new features, Studio tests | E | |
 | 5 | Bug hunt over the whole code base (read only), then fixes (`docs/phase5-review.md`) | Claude Sonnet review, E fixes | review done (25 findings); fixes in batches A and B |
@@ -37,7 +37,7 @@ and the Studio plugin. This file is the working plan and the log of results.
 
 ## Gates
 - Windows: `lune run scripts/check.luau --exe --studio` and `lune run tests/parity.luau --corpus --strict` green.
-- macOS: the CI job on macos-14 runs the full check, parity and serve tests with the Swift helper.
+- macOS: the CI job on macos-15 (Apple Silicon; GitHub retired macos-14) runs the full check, parity and serve tests with the Swift helper.
 - Speed: build and sourcemap equal to or faster than Rojo 7.7.1 on every corpus project (Lune's start-up of about
   47 ms documented if it keeps a small project slower); change-to-patch p95 under 100 ms on a generated 5,000-file
   project.
@@ -51,5 +51,20 @@ and the Studio plugin. This file is the working plan and the log of results.
   and extracted to `%LOCALAPPDATA%\Umbilical\umbilical-native-<hash>.exe`. Measured by `tests/native.luau`: 0.73 ms
   median event latency, no idle CPU over 5 s, 5.05 MB of RAM (the C# watcher used 13 MB), 2,000 of 2,000 events in
   a burst without overflow, non-ASCII paths, file and folder renames, exit on stdin close, `studio` and `open`.
-  `check.luau --exe` and `tests/studio.luau` (source and exe) green. macOS (`native/macos/main.swift`): not compiled
-  yet, item 2 builds and tests it on the macOS runner.
+  `check.luau --exe` and `tests/studio.luau` (source and exe) green.
+- **Item 2, platform layer and macOS.** `src/lib/platform.luau` centralizes OS detection, cache/temp/tools dirs,
+  executable suffix, Studio installs (Windows `Versions/*/RobloxStudioBeta.exe` and macOS
+  `/Applications/RobloxStudio.app` then `~/Applications/RobloxStudio.app`), `ClientAppSettings.json`, content icons
+  (`Contents/Resources/content` on macOS), and `studioPluginsFolder()` (`roblox.studioPluginPath()` with
+  `~/Documents/Roblox/Plugins` fallback on macOS). CI (`ci.yml`, triggered on `main`, PRs, and `ci/**`) and
+  `release.yml` run a matrix of `windows-latest` and `macos-15` (`macos-14` retired by GitHub).
+  - `macos-15` runner results (`lune run scripts/check.luau --exe` + `scripts/package.luau`, total job 2m 32s):
+    `umbilical-native` compiled with `swiftc -O -target arm64-apple-macos13` + ad-hoc `codesign` in 15,971 ms
+    (**137,920 bytes / 134.7 KB**); `tests/native.luau` measured **11.77 ms** median FSEvents watch latency over 10
+    samples, **2,000/2,000** burst creates without overflow, file/folder renames, nested folders, non-ASCII UTF-8
+    names, stdin EOF exit, `studio` (via `/bin/sh -c "exit 7"`), and `open`; `parity` (52.1 s source, 14.2 s exe),
+    `serve` (13.9 s source, 12.5 s exe), `watch`, and `mcp` all passed; `dist/umbilical-0.3.0-macos-aarch64.zip`
+    packaged (**5,288,954 bytes**). Note: `lune build` appends bytecode + `cr3sc3nt` magic after Mach-O
+    `__LINKEDIT`, so `codesign` rejects strict validation on `build/umbilical`, while Apple Silicon executes the
+    linker-signed base binary directly (`build/umbilical version` and all 5 `--exe` suites passed).
+  - Remaining unverified: real Roblox Studio on macOS (`--studio` skips cleanly when Studio is not installed).
