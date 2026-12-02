@@ -16,6 +16,7 @@ export type PathNode = {
 
 export type ProjectNode = {
 	className: string?,
+	id: string?,
 	path: PathNode?,
 	properties: { [string]: any },
 	attributes: { [string]: any }?,
@@ -145,6 +146,7 @@ local function parseNode(raw: any, label: string, where: string): ProjectNode
 	expect(type(raw) == "table", label, `{where} must be an object`)
 	local node: ProjectNode = {
 		className = nil,
+		id = nil,
 		path = nil,
 		properties = {},
 		attributes = nil,
@@ -161,6 +163,10 @@ local function parseNode(raw: any, label: string, where: string): ProjectNode
 	local className = raw["$className"]
 	expect(className == nil or type(className) == "string", label, `{where}.$className must be a string`)
 	node.className = className
+
+	local id = raw["$id"]
+	expect(id == nil or type(id) == "string", label, `{where}.$id must be a string`)
+	node.id = id
 
 	local pathValue = raw["$path"]
 	if type(pathValue) == "string" then

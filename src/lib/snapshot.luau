@@ -233,6 +233,7 @@ local function snapshotDir(context: Context, folder: string): Snapshot?
 			script.children = dir.children
 			script.relevantPaths = dir.relevantPaths
 			script.ignoreUnknownInstances = dir.ignoreUnknownInstances
+			script.refId = nil
 			applyDirectoryMeta(context, script, folder)
 			return script
 		end
@@ -387,6 +388,7 @@ local function snapshotNode(
 		result.children = fromPath.children
 		result.relevantPaths = fromPath.relevantPaths
 		result.ignoreUnknownInstances = fromPath.ignoreUnknownInstances
+		result.refId = fromPath.refId
 		result.instance = fromPath.instance
 	end
 
@@ -422,6 +424,9 @@ local function snapshotNode(
 		result.ignoreUnknownInstances = node.ignoreUnknownInstances
 	elseif node.path == nil then
 		result.ignoreUnknownInstances = true
+	end
+	if node.id ~= nil then
+		result.refId = node.id
 	end
 	return result
 end
@@ -477,6 +482,111 @@ end
 
 function snapshot.needsPivotMigration(className: string): boolean
 	return PIVOT_CLASSES[className] == true
+end
+
+export type RefLookup = {
+	idToNode: { [string]: Snapshot },
+	duplicates: { [string]: boolean },
+	origToNode: { [any]: Snapshot },
+}
+
+local db = roblox.getReflectionDatabase()
+local refPropertiesCache: { [string]: { string } } = {}
+
+function snapshot.refPropertiesOf(className: string): { string }
+	local cached = refPropertiesCache[className]
+	if cached then
+		return cached
+	end
+	local list: { string } = {}
+	local current: string? = className
+	while current do
+		local class = db:GetClass(current)
+		if not class then
+			break
+		end
+		for propName, prop in class.Properties do
+			if prop.Datatype == "Ref" and propName ~= "Parent" then
+				table.insert(list, propName)
+			end
+		end
+		current = class.Superclass
+	end
+	table.sort(list)
+	refPropertiesCache[className] = list
+	return list
+end
+
+function snapshot.effectiveAttributes(node: Snapshot): { [string]: any }?
+	local attrs = node.properties[values.ATTRIBUTES]
+	if attrs ~= nil then
+		return if type(attrs) == "table" then attrs else nil
+	end
+	if node.instance then
+		local ok, instAttrs = pcall(function()
+			return (node.instance :: roblox.Instance):GetAttributes()
+		end)
+		if ok and type(instAttrs) == "table" and next(instAttrs) ~= nil then
+			return instAttrs
+		end
+	end
+	return nil
+end
+
+local function collectRefNode(node: Snapshot, lookup: RefLookup)
+	if node.instance then
+		lookup.origToNode[node.instance] = node
+	end
+	local id = node.refId
+	local attrs = snapshot.effectiveAttributes(node)
+	if attrs and attrs.Rojo_Id ~= nil then
+		if type(attrs.Rojo_Id) == "string" and utf8.len(attrs.Rojo_Id) ~= nil then
+			id = attrs.Rojo_Id
+		end
+	end
+	if id ~= nil then
+		if lookup.duplicates[id] then
+			-- Already marked as duplicate; keep excluded from idToNode.
+		elseif lookup.idToNode[id] ~= nil then
+			lookup.idToNode[id] = nil
+			lookup.duplicates[id] = true
+		else
+			lookup.idToNode[id] = node
+		end
+	end
+	for _, child in node.children do
+		collectRefNode(child, lookup)
+	end
+end
+
+function snapshot.refLookup(root: Snapshot): RefLookup
+	local lookup: RefLookup = {
+		idToNode = {},
+		duplicates = {},
+		origToNode = {},
+	}
+	collectRefNode(root, lookup)
+	return lookup
+end
+
+function snapshot.targetRefs(node: Snapshot, lookup: RefLookup): { [string]: Snapshot }
+	local out: { [string]: Snapshot } = {}
+	local attrs = snapshot.effectiveAttributes(node)
+	if not attrs then
+		return out
+	end
+	for attrName, attrValue in attrs do
+		if string.sub(attrName, 1, 12) == "Rojo_Target_" then
+			local propName = string.sub(attrName, 13)
+			if propName ~= "" and type(attrValue) == "string" and utf8.len(attrValue) ~= nil then
+				local target = lookup.idToNode[attrValue]
+				if target then
+					out[propName] = target
+				end
+			end
+		end
+	end
+	return out
 end
 
 function snapshot.count(root: Snapshot): number

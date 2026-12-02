@@ -75,9 +75,9 @@ local function buildSnapshot(
 	local name: string = overrideName or rawName or className :: string
 
 	local result = common.new(name, className :: string, relevantPaths)
-	if id ~= nil then
-		-- Kept for future Ref resolution (phase 4 item 9).
-		(result :: any).refId = id
+	-- Rojo's json_model.rs only reads `id` on the top-level model node (`snapshot_json_model`), not in `into_snapshot`.
+	if id ~= nil and overrideName ~= nil then
+		result.refId = id
 	end
 
 	local rawChildren = raw.children

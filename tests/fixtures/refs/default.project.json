@@ -1,0 +1,46 @@
+{
+	"name": "FixtureRefs",
+	"tree": {
+		"$className": "Model",
+		"$attributes": {
+			"Rojo_Target_PrimaryPart": "project-root-part"
+		},
+		"RootPart": {
+			"$className": "Part",
+			"$id": "project-root-part"
+		},
+		"Src": {
+			"$path": "src"
+		},
+		"XmlModel": {
+			"$path": "models/XmlTarget.rbxmx"
+		},
+		"BinModel": {
+			"$path": "models/BinTarget.rbxm"
+		},
+		"PtrToScript": {
+			"$className": "ObjectValue",
+			"$attributes": {
+				"Rojo_Target_Value": "helper-script"
+			}
+		},
+		"PtrToXmlChild": {
+			"$className": "ObjectValue",
+			"$attributes": {
+				"Rojo_Target_Value": "xml-inner-part"
+			}
+		},
+		"PtrToBinChild": {
+			"$className": "ObjectValue",
+			"$attributes": {
+				"Rojo_Target_Value": "bin-inner-part"
+			}
+		},
+		"PtrUnknown": {
+			"$className": "ObjectValue",
+			"$attributes": {
+				"Rojo_Target_Value": "missing-id"
+			}
+		}
+	}
+}

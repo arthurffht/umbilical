@@ -5,8 +5,12 @@ local Wire = {}
 
 function Wire.decode(encoded: { [string]: any }): any
 	local kind, v = next(encoded)
-	if kind == "String" or kind == "Bool" or kind == "Number" then
+	if kind == nil then
+		return nil
+	elseif kind == "String" or kind == "Bool" or kind == "Number" then
 		return v
+	elseif kind == "Ref" then
+		return if type(v) == "string" then { Ref = v } else nil
 	elseif kind == "Enum" then
 		return (Enum :: any)[v[1]][v[2]]
 	elseif kind == "Vector2" then

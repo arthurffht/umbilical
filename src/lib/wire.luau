@@ -9,6 +9,19 @@ local R = roblox :: any
 
 local wire = {}
 
+export type RefValue = { Ref: string }
+
+function wire.ref(id: string): RefValue
+	return { Ref = id }
+end
+
+local function isRefValue(value: any): boolean
+	return type(value) == "table"
+		and type(value.Ref) == "string"
+		and next(value) == "Ref"
+		and next(value, "Ref") == nil
+end
+
 local ENCODABLE_KINDS: { [string]: boolean } = {
 	string = true,
 	boolean = true,
@@ -56,6 +69,8 @@ function wire.canEncode(value: any, name: string?): boolean
 	local kind = typeof(value)
 	if kind == "number" then
 		return value == value
+	elseif name ~= "Attributes" and name ~= "Tags" and isRefValue(value) then
+		return true
 	end
 	return ENCODABLE_KINDS[kind] == true
 end
@@ -75,6 +90,8 @@ function wire.encode(value: any, name: string?): { [string]: any }
 		return { Attributes = out }
 	elseif name == "Tags" then
 		return { Tags = table.clone(value) }
+	elseif isRefValue(value) then
+		return { Ref = value.Ref }
 	end
 	local kind = typeof(value)
 	if kind == "string" then
@@ -165,8 +182,12 @@ end
 
 function wire.decode(encoded: { [string]: any }): any
 	local kind, v = next(encoded)
-	if kind == "String" or kind == "Bool" or kind == "Number" then
+	if kind == nil then
+		return nil
+	elseif kind == "String" or kind == "Bool" or kind == "Number" then
 		return v
+	elseif kind == "Ref" then
+		return if type(v) == "string" then { Ref = v } else nil
 	elseif kind == "Enum" then
 		return R.Enum[v[1]][v[2]]
 	elseif kind == "Vector2" then

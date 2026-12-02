@@ -128,7 +128,38 @@ type Client = {
 	revision: number,
 }
 
-local function decodeNode(client: Client, encoded: any, parent: Mirror?): Mirror
+type PendingRef = {
+	node: Mirror,
+	name: string,
+	targetId: string,
+}
+
+local function recordProperty(node: Mirror, name: string, encoded: any, pendingRefs: { PendingRef })
+	if type(encoded) == "table" then
+		local kind, v = next(encoded)
+		if kind == nil then
+			node.properties[name] = nil
+			return
+		elseif kind == "Ref" then
+			if type(v) == "string" then
+				table.insert(pendingRefs, { node = node, name = name, targetId = v })
+			else
+				node.properties[name] = nil
+			end
+			return
+		end
+	end
+	node.properties[name] = wire.decode(encoded)
+end
+
+local function applyPendingRefs(client: Client, pendingRefs: { PendingRef })
+	for _, entry in pendingRefs do
+		entry.node.properties[entry.name] =
+			assert(client.byId[entry.targetId], "Ref points to unknown id " .. entry.targetId)
+	end
+end
+
+local function decodeNode(client: Client, encoded: any, parent: Mirror?, pendingRefs: { PendingRef }): Mirror
 	local node: Mirror = {
 		id = encoded.id,
 		name = encoded.name,
@@ -138,11 +169,11 @@ local function decodeNode(client: Client, encoded: any, parent: Mirror?): Mirror
 		parent = parent,
 	}
 	for name, value in encoded.properties do
-		node.properties[name] = wire.decode(value)
+		recordProperty(node, name, value, pendingRefs)
 	end
 	client.byId[node.id] = node
 	for _, child in encoded.children do
-		table.insert(node.children, decodeNode(client, child, node))
+		table.insert(node.children, decodeNode(client, child, node, pendingRefs))
 	end
 	return node
 end
@@ -159,6 +190,7 @@ local function apply(client: Client, message: any)
 		client.mount = message.mount
 	elseif message.type == "sync" then
 		client.byId = {}
+		local pendingRefs: { PendingRef } = {}
 		if client.mount == "ServerStorage" then
 			local gameRoot: Mirror = {
 				id = "__game__",
@@ -177,12 +209,14 @@ local function apply(client: Client, message: any)
 				parent = gameRoot,
 			}
 			table.insert(gameRoot.children, serverStorage)
-			table.insert(serverStorage.children, decodeNode(client, message.root, serverStorage))
+			table.insert(serverStorage.children, decodeNode(client, message.root, serverStorage, pendingRefs))
 			client.root = gameRoot
 		else
-			client.root = decodeNode(client, message.root, nil)
+			client.root = decodeNode(client, message.root, nil, pendingRefs)
 		end
+		applyPendingRefs(client, pendingRefs)
 	elseif message.type == "patch" then
+		local pendingRefs: { PendingRef } = {}
 		for _, id in message.removed do
 			local node = assert(client.byId[id], "removed an unknown id " .. id)
 			local parent = assert(node.parent)
@@ -191,17 +225,18 @@ local function apply(client: Client, message: any)
 		end
 		for _, addition in message.added do
 			local parent = assert(client.byId[addition.parentId], "added under an unknown id")
-			table.insert(parent.children, decodeNode(client, addition.node, parent))
+			table.insert(parent.children, decodeNode(client, addition.node, parent, pendingRefs))
 		end
 		for _, update in message.updated do
 			local node = assert(client.byId[update.id], "updated an unknown id " .. update.id)
 			for name, value in update.changed do
-				node.properties[name] = wire.decode(value)
+				recordProperty(node, name, value, pendingRefs)
 			end
 			for _, name in update.reset do
 				node.properties[name] = nil
 			end
 		end
+		applyPendingRefs(client, pendingRefs)
 	end
 	if message.revision then
 		client.revision = message.revision
@@ -259,8 +294,24 @@ local function sortedChildren(children: { any }): { any }
 	return list
 end
 
+type RefCheck = {
+	mirror: Mirror,
+	prop: string,
+	target: Snapshot,
+	where: string,
+}
+
 -- Differences between the mirror and a snapshot of the files.
-local function compare(mirror: Mirror, node: Snapshot, where: string, out: { string })
+local function compare(
+	mirror: Mirror,
+	node: Snapshot,
+	where: string,
+	out: { string },
+	refs: { [Snapshot]: { [string]: Snapshot } },
+	mirrorBySnap: { [Snapshot]: Mirror },
+	refChecks: { RefCheck }
+)
+	mirrorBySnap[node] = mirror
 	if mirror.className ~= node.className then
 		table.insert(out, `{where}: class {mirror.className} ~= {node.className}`)
 		return
@@ -275,8 +326,24 @@ local function compare(mirror: Mirror, node: Snapshot, where: string, out: { str
 			table.insert(out, `{where}.{name} differs`)
 		end
 	end
+	local nodeRefs = refs[node]
+	if nodeRefs then
+		for propName, targetSnap in nodeRefs do
+			if values.isScriptable(node.className, propName) then
+				table.insert(refChecks, {
+					mirror = mirror,
+					prop = propName,
+					target = targetSnap,
+					where = where,
+				})
+			end
+		end
+	end
 	for name in mirror.properties do
-		if props[name] == nil then
+		local isExpectedRef = nodeRefs ~= nil
+			and nodeRefs[name] ~= nil
+			and values.isScriptable(node.className, name)
+		if props[name] == nil and not isExpectedRef then
 			table.insert(out, `{where}.{name} should not be set`)
 		end
 	end
@@ -290,7 +357,7 @@ local function compare(mirror: Mirror, node: Snapshot, where: string, out: { str
 		if a[i].name ~= b[i].name then
 			table.insert(out, `{where}: child {a[i].name} ~= {b[i].name}`)
 		else
-			compare(a[i], b[i], `{where}.{a[i].name}`, out)
+			compare(a[i], b[i], `{where}.{a[i].name}`, out, refs, mirrorBySnap, refChecks)
 		end
 	end
 end
@@ -320,7 +387,22 @@ local function inSync(client: Client, projectFile: string?): (boolean, string?)
 		return false, `missing {label} in mirror`
 	end
 	local diffs: { string } = {}
-	compare(target, disk, label, diffs)
+	local refs = tree.refTargets(disk)
+	local mirrorBySnap: { [Snapshot]: Mirror } = {}
+	local refChecks: { RefCheck } = {}
+	compare(target, disk, label, diffs, refs, mirrorBySnap, refChecks)
+	for _, checkItem in refChecks do
+		local expected = mirrorBySnap[checkItem.target]
+		local actual = checkItem.mirror.properties[checkItem.prop]
+		if actual ~= expected then
+			table.insert(
+				diffs,
+				`{checkItem.where}.{checkItem.prop}: Ref {if actual then actual.name else "nil"} ~= {if expected
+					then expected.name
+					else "nil"}`
+			)
+		end
+	end
 	return #diffs == 0, table.concat(diffs, "; ", 1, math.min(#diffs, 5))
 end
 
@@ -426,7 +508,7 @@ end)
 
 local function buildSampleModel(anchored: boolean, transparency: number, label: string): roblox.Instance
 	local R = roblox :: any
-	local root = roblox.Instance.new("Model")
+	local root = roblox.Instance.new("Model") :: any
 	root.Name = "IgnoredModelName"
 	local part = roblox.Instance.new("Part") :: any
 	part.Name = "Body"
@@ -436,6 +518,7 @@ local function buildSampleModel(anchored: boolean, transparency: number, label: 
 	part:SetAttribute("Power", 9000)
 	part:AddTag("ModelTag")
 	part.Parent = root
+	root.PrimaryPart = part
 	local val = roblox.Instance.new("StringValue") :: any
 	val.Name = "Caption"
 	val.Value = label
@@ -470,8 +553,10 @@ do
 	local body = findMirrorChild(propModel, "Body")
 	local caption = findMirrorChild(body, "Caption")
 	check(
-		"model file reaches client with properties, attributes, tags and descendants",
-		body ~= nil
+		"model file reaches client with properties, attributes, tags, internal refs and descendants",
+		propModel ~= nil
+			and body ~= nil
+			and propModel.properties.PrimaryPart == body
 			and body.properties.Anchored == true
 			and body.properties.Transparency == 0.25
 			and body.properties.Attributes ~= nil
@@ -480,6 +565,65 @@ do
 			and body.properties.Tags[1] == "ModelTag"
 			and caption ~= nil
 			and caption.properties.Value == "hello"
+	)
+end
+
+scenario("add Rojo_Target_* forward refs (targets arrive in same patch)", function()
+	write(
+		"src/shared/ARefPointer.model.json",
+		'{ "className": "Model", "attributes": { "Rojo_Target_PrimaryPart": "serve-target-part" }, "children": [ { "name": "Ptr", "className": "ObjectValue", "attributes": { "Rojo_Target_Value": "serve-target-script" } } ] }\n'
+	)
+	write("src/shared/ZTargetPart.model.json", '{ "id": "serve-target-part", "className": "Part" }\n')
+	write("src/shared/ZTargetScript.luau", "return true\n")
+	write("src/shared/ZTargetScript.meta.json", '{ "id": "serve-target-script" }\n')
+end)
+do
+	local rs = findMirrorChild(client.root, "ReplicatedStorage")
+	local shared = findMirrorChild(rs, "Shared")
+	local pointer = findMirrorChild(shared, "ARefPointer")
+	local ptrChild = findMirrorChild(pointer, "Ptr")
+	local targetPart = findMirrorChild(shared, "ZTargetPart")
+	local targetScript = findMirrorChild(shared, "ZTargetScript")
+	check(
+		"forward Rojo_Target_* refs resolve to exact mirror nodes",
+		pointer ~= nil
+			and targetPart ~= nil
+			and targetScript ~= nil
+			and ptrChild ~= nil
+			and pointer.properties.PrimaryPart == targetPart
+			and ptrChild.properties.Value == targetScript
+	)
+end
+
+scenario("update existing node Rojo_Target_* to a newly added target in same patch", function()
+	write("src/shared/NewTarget.model.json", '{ "id": "serve-new-target", "className": "Part" }\n')
+	write(
+		"src/shared/ARefPointer.model.json",
+		'{ "className": "Model", "attributes": { "Rojo_Target_PrimaryPart": "serve-new-target" }, "children": [ { "name": "Ptr", "className": "ObjectValue", "attributes": { "Rojo_Target_Value": "serve-target-script" } } ] }\n'
+	)
+end)
+do
+	local rs = findMirrorChild(client.root, "ReplicatedStorage")
+	local shared = findMirrorChild(rs, "Shared")
+	local pointer = findMirrorChild(shared, "ARefPointer")
+	local newTarget = findMirrorChild(shared, "NewTarget")
+	check(
+		"updated node ref points to target added in same patch",
+		pointer ~= nil and newTarget ~= nil and pointer.properties.PrimaryPart == newTarget
+	)
+end
+
+scenario("remove target id resets Ref property", function()
+	fs.removeFile(ROOT .. "/src/shared/ZTargetScript.meta.json")
+end)
+do
+	local rs = findMirrorChild(client.root, "ReplicatedStorage")
+	local shared = findMirrorChild(rs, "Shared")
+	local pointer = findMirrorChild(shared, "ARefPointer")
+	local ptrChild = findMirrorChild(pointer, "Ptr")
+	check(
+		"removed target id clears Ref property on mirror",
+		ptrChild ~= nil and ptrChild.properties.Value == nil
 	)
 end
 
