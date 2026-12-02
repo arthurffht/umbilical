@@ -398,6 +398,7 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 	-- Row 1: Status
 	local _, statusKey, statusValHolder = createInspectorRow(rowsContainer, "StatusRow", "Status", 1)
 	local statusValue = Instance.new("TextLabel")
+	statusValue.Name = "StatusValue"
 	statusValue.Size = UDim2.fromScale(1, 1)
 	statusValue.BackgroundTransparency = 1
 	statusValue.FontFace = FONT_MEDIUM
@@ -508,6 +509,7 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 	telemetryValue.Parent = telemetryValHolder
 
 	local paneDivider = divider(body, 2, false)
+	paneDivider.Name = "PaneDivider"
 
 	-- 2B. Activity Pane (fills remaining space cleanly in both Vertical and Horizontal modes) ---------------------
 	local activityPane = Instance.new("Frame")
@@ -691,7 +693,9 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 
 	-- Responsive layout adaptation across Narrow Sidebar, Floating, and Wide Bottom Dock --------------------------
 	local function updateResponsiveLayout()
-		local size = widget.AbsoluteSize
+		local size = if root.AbsoluteSize.X > 0 and root.AbsoluteSize.Y > 0
+			then root.AbsoluteSize
+			else widget.AbsoluteSize
 		local w = size.X
 		local h = size.Y
 		if w <= 0 or h <= 0 then
@@ -727,6 +731,7 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 			inspectorConstraint.MaxSize = Vector2.new(260, math.huge)
 
 			paneDivider.Size = UDim2.new(0, 1, 1, 0)
+			paneDivider.Visible = true
 			activityPane.Size = UDim2.new(0, 0, 1, 0)
 			activityPane.Visible = true
 		else
@@ -760,6 +765,7 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 
 	local themeConn = settings().Studio.ThemeChanged:Connect(applyTheme)
 	local sizeConn = widget:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateResponsiveLayout)
+	local rootSizeConn = root:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateResponsiveLayout)
 
 	local function parsePortText(raw: string): number?
 		local trimmed = string.match(raw, "^%s*(.-)%s*$") or ""
@@ -1044,6 +1050,7 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 		destroy = function()
 			themeConn:Disconnect()
 			sizeConn:Disconnect()
+			rootSizeConn:Disconnect()
 			clickConn:Disconnect()
 			enabledConn:Disconnect()
 			focusGainedConn:Disconnect()

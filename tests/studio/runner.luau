@@ -104,6 +104,33 @@ local function encode(value: any, name: string): any
 		}
 	elseif kind == "Content" then
 		return { Content = value.Uri or "" }
+	elseif kind == "Axes" then
+		local axes = {}
+		for _, axis in { "X", "Y", "Z" } do
+			if value[axis] then
+				table.insert(axes, axis)
+			end
+		end
+		return { Axes = axes }
+	elseif kind == "Faces" then
+		local faces = {}
+		for _, face in { "Right", "Top", "Back", "Left", "Bottom", "Front" } do
+			if value[face] then
+				table.insert(faces, face)
+			end
+		end
+		return { Faces = faces }
+	elseif kind == "Ray" then
+		return {
+			Ray = {
+				value.Origin.X,
+				value.Origin.Y,
+				value.Origin.Z,
+				value.Direction.X,
+				value.Direction.Y,
+				value.Direction.Z,
+			},
+		}
 	elseif kind == "Instance" then
 		return { Ref = (value :: Instance):GetFullName() }
 	elseif kind == "nil" then
@@ -230,6 +257,122 @@ while os.clock() - started < 600 do
 				unpinVisible = unpinVisible,
 				afterEditText = afterEditText,
 			})
+		elseif step.action == "testDisableAttribute" then
+			local widget = findPluginWidget()
+			if widget then
+				widget.Enabled = true
+			end
+			local titleLabel = if widget then widget:FindFirstChild("ProjectTitle", true) else nil
+			workspace:SetAttribute("UmbilicalDisableSync", true)
+			local t0 = os.clock()
+			while os.clock() - t0 < 5 do
+				local status = get(SERVER .. "/status")
+				if status and #status.clients == 0 then
+					break
+				end
+				task.wait(0.05)
+			end
+			local statusDisabled = get(SERVER .. "/status")
+			local disabledClientCount = if statusDisabled then #statusDisabled.clients else -1
+			local disabledTitle = if titleLabel and titleLabel:IsA("TextLabel") then titleLabel.Text else ""
+
+			workspace:SetAttribute("UmbilicalDisableSync", nil)
+			local t1 = os.clock()
+			while not ackedAt(SERVER, step.expectedRevision) and os.clock() - t1 < 10 do
+				task.wait(0.05)
+			end
+			local reconnected = ackedAt(SERVER, step.expectedRevision)
+			task.wait(0.1)
+			local reenabledTitle = if titleLabel and titleLabel:IsA("TextLabel") then titleLabel.Text else ""
+			post(HARNESS .. "/report", {
+				step = step.step,
+				disabledClientCount = disabledClientCount,
+				disabledTitle = disabledTitle,
+				reconnected = reconnected,
+				reenabledTitle = reenabledTitle,
+				pinnedPortAfterWsReset = workspace:GetAttribute("UmbilicalPort"),
+			})
+		elseif step.action == "testLayoutDivider" then
+			local widget = findPluginWidget()
+			if widget then
+				widget.Enabled = true
+				task.wait(0.1)
+			end
+			local root = if widget then widget:FindFirstChild("Root") else nil
+			local divider = if widget then widget:FindFirstChild("PaneDivider", true) else nil
+			local shortVisible: boolean? = nil
+			local wideVisible: boolean? = nil
+			if root and root:IsA("GuiObject") and divider and divider:IsA("GuiObject") then
+				root.Size = UDim2.fromOffset(300, 110)
+				task.wait(0.1)
+				shortVisible = divider.Visible
+				root.Size = UDim2.fromOffset(600, 180)
+				task.wait(0.1)
+				wideVisible = divider.Visible
+				root.Size = UDim2.fromScale(1, 1)
+				task.wait(0.05)
+			end
+			post(HARNESS .. "/report", {
+				step = step.step,
+				shortVisible = shortVisible,
+				wideVisible = wideVisible,
+			})
+		elseif step.action == "readUiState" then
+			local widget = findPluginWidget()
+			if widget then
+				widget.Enabled = true
+				task.wait(0.1)
+			end
+			if step.waitText then
+				local startedWait = os.clock()
+				while os.clock() - startedWait < 8 do
+					local diag = if widget then widget:FindFirstChild("Diagnostics", true) else nil
+					local msg = if diag then diag:FindFirstChild("Message") else nil
+					if
+						diag
+						and diag:IsA("GuiObject")
+						and diag.Visible == (step.expectDiagVisible == true)
+					then
+						if
+							step.waitText == ""
+							or (
+								msg
+								and msg:IsA("TextLabel")
+								and string.find(msg.Text, step.waitText, 1, true)
+							)
+						then
+							break
+						end
+					end
+					task.wait(0.05)
+				end
+			end
+			local diag = if widget then widget:FindFirstChild("Diagnostics", true) else nil
+			local diagMsg = if diag then diag:FindFirstChild("Message") else nil
+			local statusVal = if widget then widget:FindFirstChild("StatusValue", true) else nil
+			local titleLabel = if widget then widget:FindFirstChild("ProjectTitle", true) else nil
+			post(HARNESS .. "/report", {
+				step = step.step,
+				diagVisible = if diag and diag:IsA("GuiObject") then diag.Visible else nil,
+				diagText = if diagMsg and diagMsg:IsA("TextLabel") then diagMsg.Text else "",
+				statusText = if statusVal and statusVal:IsA("TextLabel") then statusVal.Text else "",
+				titleText = if titleLabel and titleLabel:IsA("TextLabel") then titleLabel.Text else "",
+			})
+		elseif step.action == "openScriptDoc" then
+			local scriptEditor = game:GetService("ScriptEditorService")
+			local util = game:GetService("ReplicatedStorage"):FindFirstChild("Shared")
+			local target = if util then util:FindFirstChild("Util") else nil
+			local opened = false
+			if target and target:IsA("LuaSourceContainer") then
+				local okOpen = pcall(function()
+					scriptEditor:OpenScriptDocumentAsync(target)
+				end)
+				opened = okOpen and scriptEditor:FindScriptDocument(target) ~= nil
+			end
+			post(HARNESS .. "/report", {
+				step = step.step,
+				opened = opened,
+			})
 		elseif step.action == "portSwitch" then
 			local widget = findPluginWidget()
 			if widget then
@@ -259,11 +402,26 @@ while os.clock() - started < 600 do
 			end
 			local ok = ackedAt(targetUrl, step.expectedRevision)
 			local elapsed = os.clock() - t0
+			local oldClientCount = -1
+			if step.oldPort then
+				local oldUrl = `http://127.0.0.1:{step.oldPort}`
+				local dropWait = os.clock()
+				while os.clock() - dropWait < 5 do
+					local stOld = get(oldUrl .. "/status")
+					if stOld and #stOld.clients == 0 then
+						break
+					end
+					task.wait(0.05)
+				end
+				local stOld = get(oldUrl .. "/status")
+				oldClientCount = if stOld then #stOld.clients else -1
+			end
 			local finalText = if portBox and portBox:IsA("TextBox") then portBox.Text else ""
 			post(HARNESS .. "/report", {
 				step = step.step,
 				acked = ok,
 				seconds = elapsed,
+				oldClientCount = oldClientCount,
 				unpinnedEditable = unpinnedEditable,
 				unpinnedHintVisible = unpinnedHintVisible,
 				unpinnedBtnVisible = unpinnedBtnVisible,

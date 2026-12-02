@@ -53,6 +53,20 @@ function Wire.decode(encoded: { [string]: any }): any
 		return PhysicalProperties.new(v[1], v[2], v[3], v[4], v[5])
 	elseif kind == "Content" then
 		return if v == "" then Content.none else Content.fromUri(v)
+	elseif kind == "Axes" then
+		local axes: { Enum.Axis } = {}
+		for _, axis in v do
+			table.insert(axes, (Enum.Axis :: any)[axis])
+		end
+		return Axes.new(table.unpack(axes))
+	elseif kind == "Faces" then
+		local faces: { Enum.NormalId } = {}
+		for _, face in v do
+			table.insert(faces, (Enum.NormalId :: any)[face])
+		end
+		return Faces.new(table.unpack(faces))
+	elseif kind == "Ray" then
+		return Ray.new(Vector3.new(v[1], v[2], v[3]), Vector3.new(v[4], v[5], v[6]))
 	elseif kind == "Attributes" then
 		local out: { [string]: any } = {}
 		for name, value in v do
