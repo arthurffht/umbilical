@@ -238,10 +238,14 @@ end
 -- Any error raised while re-snapshotting leaves `state` unmutated.
 function incremental.applyEvents(
 	state: State,
-	events: { watcher.Event }
+	events: { watcher.Event },
+	forceFull: boolean?
 ): (boolean, Snapshot, projectLib.Project, vfsLib.Vfs, boolean)
 	if #events == 0 then
 		return false, state.root, state.project, vfsLib.new(), false
+	end
+	if forceFull then
+		return fullSnapshot(state)
 	end
 
 	local dirtySet: { [Snapshot]: boolean } = {}
