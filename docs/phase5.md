@@ -69,7 +69,38 @@ and the Studio plugin. This file is the working plan and the log of results.
   and a missing or crashing helper never stops serve.
 - Tests: `tests/native.luau` drives `tray` in a test mode that echoes each applied state and accepts simulated menu
   clicks on stdin; `tests/serve.luau` checks that serve sends the states and obeys `stop`. Seeing the real icon
-  is a manual check on Windows and on the rented Mac.
+  is a manual check on Windows; on macOS it is never seen by a person (see Gates).
+
+## Release layout (item 9, asked 2026-12-02)
+The v0.3.0 release had `Umbilical.rbxm` (nothing says it is the Studio plugin), a bare `SHA256SUMS`, one zip per OS
+with no explanation and generated notes listing commits. From v0.4.0 every release looks like this:
+
+| Asset | What it is |
+|---|---|
+| `umbilical-<v>-windows-x86_64.zip` | `umbilical.exe` (what Rokit installs), `LICENSE`, `README.txt` |
+| `umbilical-<v>-macos-aarch64.zip` | `umbilical` for Apple Silicon (experimental), `LICENSE`, `README.txt` |
+| `umbilical-studio-plugin-<v>.rbxm` | the Roblox Studio plugin, for a manual install |
+| `SHA256SUMS.txt` | SHA-256 of every asset above |
+
+- Every asset gets a GitHub build provenance attestation (`actions/attest-build-provenance`), verifiable with
+  `gh attestation verify <file> --repo arthurffht/umbilical`.
+- Title `Umbilical <v>`. The notes are built from `docs/release-notes.md` (a committed template) and the `<v>`
+  section of `CHANGELOG.md` (Keep a Changelog format). They contain:
+  - one line on what the release brings;
+  - a downloads table (file, who needs it);
+  - install steps: the Rokit line, then `umbilical plugin install`, or a manual copy of the `.rbxm` into the plugins
+    folder of each OS;
+  - a platform table: Windows x64 tested (CI plus a real Roblox Studio); macOS on Apple Silicon **experimental**,
+    built and tested on GitHub's macOS runners without Roblox Studio and never run on a real Mac with Studio (the
+    maintainer has no Mac), with a request to report problems;
+  - how to verify (checksums, attestation);
+  - the changes from `CHANGELOG.md`, and a compare link to the previous tag.
+- The release workflow fails before publishing when the tag differs from `VERSION` in `src/main.luau`, when
+  `CHANGELOG.md` has no section for it, or when an asset is missing. `scripts/package.luau --notes` renders the
+  notes locally, so a dry run (workflow_dispatch) uploads them for review.
+- Rokit must keep installing it: the zips keep the names Rokit matches, and the executable stays at the top of the
+  zip (checked against Rokit's source).
+- Old releases (v0.1.0 to v0.3.0) are not changed without asking.
 
 ## Work items
 | # | Item | Who | Status |
@@ -81,6 +112,7 @@ and the Studio plugin. This file is the working plan and the log of results.
 | 5 | Bug hunt over the whole code base (read only), then fixes (`docs/phase5-review.md`) | Claude Sonnet review, E fixes | review done (25 findings); fixes in batches A and B |
 | 7 | Icons: app icon, `.ico` and `.icns`, resources in `umbilical.exe` and the helper, macOS helper bundle | E (Claude Sonnet once Gemini's quota ends) | planned |
 | 8 | Status icon: notification area (Windows) and menu bar (macOS) while serve or a watch runs | E (same) | planned, after 7 |
+| 9 | Release layout: clear asset names, release notes from `CHANGELOG.md`, platform table (macOS experimental), checksums and provenance | E (Claude Sonnet) | planned |
 | 6 | Review, mutations, docs, release v0.4.0 (after 7 and 8) | P | |
 
 ## Gates
@@ -92,8 +124,9 @@ and the Studio plugin. This file is the working plan and the log of results.
 - Plugin: every new feature and fixed bug has a step in `tests/studio.luau` (real hidden Studio).
 - Icons and status: `umbilical.exe` shows the Umbilical icon and name in Explorer and Task Manager; serve shows the
   status icon with the right state on Windows; on macOS the CI builds the bundle and the tray test mode passes.
-- Not verifiable here: Studio on a Mac. Decided (2026-12-02): GitHub-hosted macOS runners (Apple M1, free for public
-  repositories) run every non-Studio test on each push; the Studio tests run on a rented cloud Mac once per release.
+- macOS is **experimental**. Decided (2026-12-02): the maintainer has no Mac and will not rent one. GitHub-hosted
+  macOS runners (Apple Silicon) build and test everything except Roblox Studio on every push; nothing runs on a
+  real Mac with Studio, and the README and every release say so.
 
 ## Results (2026-12-02)
 - **Item 1, native helper.** Windows: `native/windows/main.zig`, Zig 0.17.1 (downloaded and sha256-checked by
