@@ -16,9 +16,11 @@ local tree = {}
 
 local db = roblox.getReflectionDatabase()
 local classPropsCache: { [string]: { string } } = {}
+local classRefPropsCache: { [string]: { string } } = {}
 local defaultInstanceCache: { [string]: roblox.Instance? } = {}
 local missingDefaultCache: { [string]: boolean } = {}
 local instancePropsCache: { [any]: { [string]: any } } = setmetatable({}, { __mode = "k" }) :: any
+local instanceRefsCache: { [any]: { [string]: any } } = setmetatable({}, { __mode = "k" }) :: any
 
 local function propertiesOf(className: string): { string }
 	local cached = classPropsCache[className]
@@ -26,6 +28,7 @@ local function propertiesOf(className: string): { string }
 		return cached
 	end
 	local list: { string } = {}
+	local refList: { string } = {}
 	local current: string? = className
 	while current do
 		local class = db:GetClass(current)
@@ -36,20 +39,29 @@ local function propertiesOf(className: string): { string }
 			if propName == "Name" or propName == "Parent" then
 				continue
 			end
-			-- Ref properties are skipped in serve for now; references are a later task.
-			if prop.Datatype == "Ref" then
-				continue
-			end
 			if table.find(prop.Tags, "NotScriptable") ~= nil or table.find(prop.Tags, "ReadOnly") ~= nil then
 				continue
 			end
-			table.insert(list, propName)
+			if prop.Datatype == "Ref" then
+				table.insert(refList, propName)
+			else
+				table.insert(list, propName)
+			end
 		end
 		current = class.Superclass
 	end
 	table.sort(list)
+	table.sort(refList)
 	classPropsCache[className] = list
+	classRefPropsCache[className] = refList
 	return list
+end
+
+local function refPropertiesOf(className: string): { string }
+	if not classRefPropsCache[className] then
+		propertiesOf(className)
+	end
+	return classRefPropsCache[className]
 end
 
 local function defaultInstance(className: string): roblox.Instance?
@@ -106,6 +118,25 @@ local function extractInstanceProperties(instance: roblox.Instance, className: s
 	return out
 end
 
+local function extractInstanceRefs(instance: roblox.Instance, className: string): { [string]: any }
+	local cached = instanceRefsCache[instance]
+	if cached then
+		return cached
+	end
+	local out: { [string]: any } = {}
+	for _, propName in refPropertiesOf(className) do
+		local ok, value = pcall(function()
+			return (instance :: any)[propName]
+		end)
+		local valueKind: string = if ok then typeof(value) else ""
+		if ok and valueKind == "Instance" then
+			out[propName] = value
+		end
+	end
+	instanceRefsCache[instance] = out
+	return out
+end
+
 -- Effective properties of a snapshot node for serve: model instances contribute non-default scriptable
 -- properties, attributes and tags; `node.properties` (from project/meta overrides) wins on top.
 function tree.properties(node: Snapshot): { [string]: any }
@@ -121,6 +152,72 @@ function tree.properties(node: Snapshot): { [string]: any }
 		merged[name] = value
 	end
 	return merged
+end
+
+local function resolvedProperties(
+	node: Snapshot,
+	ids: { [Snapshot]: string },
+	lookup: snapshotLib.RefLookup
+): { [string]: any }
+	local base = tree.properties(node)
+	local instRefs = if node.instance
+		then extractInstanceRefs(node.instance :: roblox.Instance, node.className)
+		else nil :: { [string]: any }?
+	local targetRefs = snapshotLib.targetRefs(node, lookup)
+	local hasInstRef = instRefs ~= nil and next(instRefs :: any) ~= nil
+	local hasTargetRef = next(targetRefs) ~= nil
+	if not hasInstRef and not hasTargetRef then
+		return base
+	end
+	local out = table.clone(base)
+	if instRefs then
+		for propName, targetInst in instRefs :: { [string]: any } do
+			if node.properties[propName] == nil then
+				local targetSnap = lookup.origToNode[targetInst]
+				local targetId = if targetSnap then ids[targetSnap] else nil
+				if targetId then
+					out[propName] = wire.ref(targetId)
+				end
+			end
+		end
+	end
+	for propName, targetSnap in targetRefs do
+		local targetId = ids[targetSnap]
+		if targetId then
+			out[propName] = wire.ref(targetId)
+		end
+	end
+	return out
+end
+
+-- Map of node -> (propName -> targetSnapshot) for every Ref property in `root` (internal model refs + Rojo_Target_*).
+function tree.refTargets(root: Snapshot): { [Snapshot]: { [string]: Snapshot } }
+	local lookup = snapshotLib.refLookup(root)
+	local out: { [Snapshot]: { [string]: Snapshot } } = {}
+	local function visit(node: Snapshot)
+		local refs: { [string]: Snapshot } = {}
+		if node.instance then
+			for propName, targetInst in extractInstanceRefs(node.instance :: roblox.Instance, node.className) do
+				if node.properties[propName] == nil then
+					local targetSnap = lookup.origToNode[targetInst]
+					if targetSnap then
+						refs[propName] = targetSnap
+					end
+				end
+			end
+		end
+		for propName, targetSnap in snapshotLib.targetRefs(node, lookup) do
+			refs[propName] = targetSnap
+		end
+		if next(refs) ~= nil then
+			out[node] = refs
+		end
+		for _, child in node.children do
+			visit(child)
+		end
+	end
+	visit(root)
+	return out
 end
 
 export type Tree = {
@@ -143,10 +240,11 @@ local function newId(self: Tree): string
 	return tostring(self.nextId)
 end
 
-local function assign(self: Tree, node: Snapshot)
-	self.ids[node] = newId(self)
+local function assign(self: Tree, node: Snapshot, targetIds: { [Snapshot]: string }?)
+	local map = targetIds or self.ids
+	map[node] = newId(self)
 	for _, child in node.children do
-		assign(self, child)
+		assign(self, child, map)
 	end
 end
 
@@ -156,18 +254,16 @@ function tree.new(root: Snapshot): Tree
 	return self
 end
 
--- A node and its subtree as sent to clients. The root of a DataModel project is "game". Properties a plugin cannot
--- set are left out (the place file built from the project already has them).
-function tree.encodeNode(self: Tree, node: Snapshot): { [string]: any }
+local function encodeNodeWith(self: Tree, node: Snapshot, lookup: snapshotLib.RefLookup): { [string]: any }
 	local properties: { [string]: any } = {}
-	for name, value in tree.properties(node) do
+	for name, value in resolvedProperties(node, self.ids, lookup) do
 		if values.isScriptable(node.className, name) then
 			properties[name] = wire.encode(value, name)
 		end
 	end
 	local children = {}
 	for _, child in node.children do
-		table.insert(children, tree.encodeNode(self, child))
+		table.insert(children, encodeNodeWith(self, child, lookup))
 	end
 	return {
 		id = self.ids[node],
@@ -179,49 +275,41 @@ function tree.encodeNode(self: Tree, node: Snapshot): { [string]: any }
 	}
 end
 
+-- A node and its subtree as sent to clients. The root of a DataModel project is "game". Properties a plugin cannot
+-- set are left out (the place file built from the project already has them).
+function tree.encodeNode(self: Tree, node: Snapshot): { [string]: any }
+	return encodeNodeWith(self, node, snapshotLib.refLookup(self.root))
+end
+
 function tree.isEmpty(patch: Patch): boolean
 	return #patch.removed == 0 and #patch.added == 0 and #patch.updated == 0
 end
 
-local function diffNode(
+type PendingDiff = {
+	id: string,
+	old: Snapshot,
+	new: Snapshot,
+	where: string,
+}
+
+type PendingAdded = {
+	parentId: string,
+	node: Snapshot,
+}
+
+local function matchNode(
 	self: Tree,
 	old: Snapshot,
 	new: Snapshot,
 	ids: { [Snapshot]: string },
-	patch: Patch,
+	pendingDiffs: { PendingDiff },
+	pendingAdded: { PendingAdded },
+	removed: { string },
 	where: string
 )
 	local id = self.ids[old]
 	ids[new] = id
-
-	local oldProps = tree.properties(old)
-	local newProps = tree.properties(new)
-	local changed: { [string]: any } = {}
-	local any = false
-	for name, value in newProps do
-		if not wire.equal(value, oldProps[name]) then
-			if values.isScriptable(new.className, name) then
-				changed[name] = wire.encode(value, name)
-				any = true
-			else
-				table.insert(patch.unsyncable, `{where}.{name}`)
-			end
-		end
-	end
-	local reset: { string } = {}
-	for name in oldProps do
-		if newProps[name] == nil then
-			if values.isScriptable(new.className, name) then
-				table.insert(reset, name)
-			else
-				table.insert(patch.unsyncable, `{where}.{name}`)
-			end
-		end
-	end
-	table.sort(reset)
-	if any or #reset > 0 then
-		table.insert(patch.updated, { id = id, changed = changed, reset = reset })
-	end
+	table.insert(pendingDiffs, { id = id, old = old, new = new, where = where })
 
 	local buckets: { [string]: { Snapshot } } = {}
 	for _, child in old.children do
@@ -236,15 +324,25 @@ local function diffNode(
 	for _, child in new.children do
 		local bucket = buckets[child.name .. "\0" .. child.className]
 		if bucket and #bucket > 0 then
-			diffNode(self, table.remove(bucket, 1) :: Snapshot, child, ids, patch, `{where}.{child.name}`)
+			matchNode(
+				self,
+				table.remove(bucket, 1) :: Snapshot,
+				child,
+				ids,
+				pendingDiffs,
+				pendingAdded,
+				removed,
+				`{where}.{child.name}`
+			)
 		else
-			table.insert(patch.added, { parentId = id, node = child })
+			assign(self, child, ids)
+			table.insert(pendingAdded, { parentId = id, node = child })
 		end
 	end
 	for _, child in old.children do
 		local bucket = buckets[child.name .. "\0" .. child.className]
 		if bucket and table.find(bucket, child) then
-			table.insert(patch.removed, self.ids[child])
+			table.insert(removed, self.ids[child])
 		end
 	end
 end
@@ -261,15 +359,55 @@ function tree.update(self: Tree, newRoot: Snapshot): Patch?
 	end
 	local patch: Patch = { removed = {}, added = {}, updated = {}, unsyncable = {} }
 	local ids: { [Snapshot]: string } = {}
+	local pendingDiffs: { PendingDiff } = {}
+	local pendingAdded: { PendingAdded } = {}
 	local rootLabel = if newRoot.className == "DataModel" then "game" else "ServerStorage." .. newRoot.name
-	diffNode(self, old, newRoot, ids, patch, rootLabel)
-	self.ids = ids
-	for _, addition in patch.added do
-		local node = addition.node :: Snapshot
-		assign(self, node)
-		addition.node = tree.encodeNode(self, node)
+
+	-- Pass 1: match existing nodes and assign ids to new ones so Refs can point anywhere in newRoot.
+	matchNode(self, old, newRoot, ids, pendingDiffs, pendingAdded, patch.removed, rootLabel)
+
+	-- Pass 2: resolve and diff properties (including Ref properties) with both id maps complete.
+	local oldLookup = snapshotLib.refLookup(old)
+	local newLookup = snapshotLib.refLookup(newRoot)
+	for _, entry in pendingDiffs do
+		local oldProps = resolvedProperties(entry.old, self.ids, oldLookup)
+		local newProps = resolvedProperties(entry.new, ids, newLookup)
+		local changed: { [string]: any } = {}
+		local any = false
+		for name, value in newProps do
+			if not wire.equal(value, oldProps[name]) then
+				if values.isScriptable(entry.new.className, name) then
+					changed[name] = wire.encode(value, name)
+					any = true
+				else
+					table.insert(patch.unsyncable, `{entry.where}.{name}`)
+				end
+			end
+		end
+		local reset: { string } = {}
+		for name in oldProps do
+			if newProps[name] == nil then
+				if values.isScriptable(entry.new.className, name) then
+					table.insert(reset, name)
+				else
+					table.insert(patch.unsyncable, `{entry.where}.{name}`)
+				end
+			end
+		end
+		table.sort(reset)
+		if any or #reset > 0 then
+			table.insert(patch.updated, { id = entry.id, changed = changed, reset = reset })
+		end
 	end
+
+	self.ids = ids
 	self.root = newRoot
+	for _, addition in pendingAdded do
+		table.insert(patch.added, {
+			parentId = addition.parentId,
+			node = encodeNodeWith(self, addition.node, newLookup),
+		})
+	end
 	return patch
 end
 

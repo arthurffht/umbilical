@@ -119,6 +119,7 @@ One key naming the type:
 | `{ "Font": [family, "Bold", "Italic"] }` | `Font.new(family, Enum.FontWeight.Bold, Enum.FontStyle.Italic)` |
 | `{ "PhysicalProperties": [density, friction, elasticity, frictionWeight, elasticityWeight] }` | PhysicalProperties |
 | `{ "Content": "rbxassetid://1" }` | Content from a URI |
+| `{ "Ref": "<id>" }` | instance with tree id `<id>` (`null` for none; `reset` clears it). Applied after all instances in a `sync` or `patch` exist. |
 | `{ "Attributes": { "name": <value>, ... } }` | the property `Attributes`: the instance's whole attribute set |
 | `{ "Tags": ["a", "b"] }` | the property `Tags`: the instance's whole tag set |
 

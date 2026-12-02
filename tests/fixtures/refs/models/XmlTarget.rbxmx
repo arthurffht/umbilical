@@ -1,0 +1,15 @@
+<roblox version="4">
+  <Item class="Model" referent="0">
+    <Properties>
+      <string name="Name">IgnoredModel</string>
+      <Ref name="PrimaryPart">1</Ref>
+    </Properties>
+    <Item class="Part" referent="1">
+      <Properties>
+        <string name="Name">XmlInnerPart</string>
+        <bool name="Anchored">true</bool>
+        <BinaryString name="AttributesSerialize">AQAAAAcAAABSb2pvX0lkAg4AAAB4bWwtaW5uZXItcGFydA==</BinaryString>
+      </Properties>
+    </Item>
+  </Item>
+</roblox>

@@ -13,6 +13,7 @@ local jsonc = require("../src/lib/jsonc")
 local luaLiteral = require("../src/lib/middleware/lua_literal")
 local pathLib = require("../src/lib/path")
 local snapshot = require("../src/lib/snapshot")
+local treeLib = require("../src/lib/tree")
 local values = require("../src/lib/values")
 local wire = require("../src/lib/wire")
 
@@ -537,7 +538,7 @@ local jmRoot = snapshot.fromProject(project("jm-id-empty", {
 	["src/empty.model.json"] = "   \n\t",
 }))
 equal("json_model skips empty file", #jmRoot.children, 1)
-equal("json_model keeps id as refId", (jmRoot.children[1] :: any).refId, "my-ref")
+equal("json_model keeps id as refId", jmRoot.children[1].refId, "my-ref")
 
 failsWith("json_model missing className", {
 	["default.project.json"] = tree('{ "$path": "src" }'),
@@ -547,6 +548,109 @@ failsWith("json_model unknown property", {
 	["default.project.json"] = tree('{ "$path": "src" }'),
 	["src/badprop.model.json"] = '{ "className": "Folder", "properties": { "Speed": 1 } }',
 }, "unknown property Folder.Speed")
+
+-- Rojo references: $id, id, Rojo_Id, Rojo_Target_*, duplicates, unknown ids, conflicts, Ref property error
+failsWith("direct string for Ref property", {
+	["default.project.json"] = tree('{ "$className": "Model", "$properties": { "PrimaryPart": "p" } }'),
+}, "Rojo_Target_PrimaryPart")
+failsWith("duplicate id in meta.json and meta.jsonc", {
+	["default.project.json"] = tree('{ "$path": "src" }'),
+	["src/Mod.luau"] = "return 1",
+	["src/Mod.meta.json"] = '{ "id": "a" }',
+	["src/Mod.meta.jsonc"] = '{ "id": "b" }',
+}, "cannot specify an ID")
+failsWith("non-string id in meta.json", {
+	["default.project.json"] = tree('{ "$path": "src" }'),
+	["src/Mod.luau"] = "return 1",
+	["src/Mod.meta.json"] = '{ "id": 123 }',
+}, "id must be a string")
+
+do
+	local refProj = project("refs-unit", {
+		["default.project.json"] = tree([[{
+			"$className": "Model",
+			"$attributes": { "Rojo_Target_PrimaryPart": "override-id" },
+			"Target": {
+				"$className": "Part",
+				"$id": "orig-id",
+				"$attributes": { "Rojo_Id": "override-id" }
+			},
+			"OldPtr": {
+				"$className": "ObjectValue",
+				"$attributes": { "Rojo_Target_Value": "orig-id" }
+			},
+			"Dup1": { "$className": "Folder", "$id": "dup" },
+			"Dup2": { "$className": "Folder", "$attributes": { "Rojo_Id": "dup" } },
+			"DupPtr": {
+				"$className": "ObjectValue",
+				"$attributes": { "Rojo_Target_Value": "dup" }
+			},
+			"UnknownPtr": {
+				"$className": "ObjectValue",
+				"$attributes": { "Rojo_Target_Value": "nope" }
+			}
+		}]]),
+	})
+	local refSnap = snapshot.fromProject(refProj)
+	local built = roblox.deserializeModel(dom.serialize(refSnap, "rbxm"))[1] :: any
+	local target = built:FindFirstChild("Target")
+	check("Rojo_Id overrides $id and resolves PrimaryPart", built.PrimaryPart == target)
+	check(
+		"Rojo_Target_PrimaryPart attribute is kept in built instance",
+		built:GetAttribute("Rojo_Target_PrimaryPart") == "override-id"
+	)
+	check("Rojo_Id attribute is kept in built instance", target:GetAttribute("Rojo_Id") == "override-id")
+	check("overridden $id is no longer bound", built:FindFirstChild("OldPtr").Value == nil)
+	check("duplicate id resolves to nil", built:FindFirstChild("DupPtr").Value == nil)
+	check("unknown id resolves to nil", built:FindFirstChild("UnknownPtr").Value == nil)
+end
+
+-- wire Ref + tree Ref patch resolution
+do
+	local r = wire.ref("42")
+	check("wire.canEncode Ref", wire.canEncode(r, "PrimaryPart"))
+	check("wire Ref roundtrip", wire.equal(wire.decode(wire.encode(r, "PrimaryPart")), r))
+	check("wire null Ref decode", wire.decode({}) == nil)
+
+	local p1 = project("tree-ref-1", {
+		["default.project.json"] = tree([[{
+			"$className": "Model",
+			"Ptr": { "$className": "Model", "$attributes": { "Rojo_Target_PrimaryPart": "p" } }
+		}]]),
+	})
+	local p2 = project("tree-ref-2", {
+		["default.project.json"] = tree([[{
+			"$className": "Model",
+			"Ptr": { "$className": "Model", "$attributes": { "Rojo_Target_PrimaryPart": "p" } },
+			"Target": { "$className": "Part", "$id": "p" }
+		}]]),
+	})
+	local p3 = project("tree-ref-3", {
+		["default.project.json"] = tree([[{
+			"$className": "Model",
+			"Ptr": { "$className": "Model", "$attributes": { "Rojo_Target_PrimaryPart": "p" } }
+		}]]),
+	})
+	local t = treeLib.new((snapshot.fromProject(p1)))
+	local initialEncoded = treeLib.encodeNode(t, t.root)
+	check(
+		"initial tree has no PrimaryPart for unknown id",
+		initialEncoded.children[1].properties.PrimaryPart == nil
+	)
+
+	local addPatch = assert(treeLib.update(t, (snapshot.fromProject(p2))))
+	equal("add target produces 1 added and 1 updated", #addPatch.added, 1)
+	equal("add target updates Ptr", #addPatch.updated, 1)
+	local addedTargetId = addPatch.added[1].node.id
+	check(
+		"updated Ptr points to added target tree id",
+		wire.equal(addPatch.updated[1].changed.PrimaryPart, { Ref = addedTargetId })
+	)
+
+	local remPatch = assert(treeLib.update(t, (snapshot.fromProject(p3))))
+	equal("remove target produces 1 removed and 1 updated", #remPatch.removed, 1)
+	check("removing target resets PrimaryPart", table.find(remPatch.updated[1].reset, "PrimaryPart") ~= nil)
+end
 
 local pluginsFolder = cli.studioPluginsFolder()
 check(

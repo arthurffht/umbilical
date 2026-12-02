@@ -22,6 +22,12 @@ export type Node = {
 	ignoreUnknownInstances: boolean?,
 }
 
+type PendingRef = {
+	instance: Instance,
+	name: string,
+	targetId: string,
+}
+
 -- id -> instance, for the current session.
 local instances: { [string]: Instance } = {}
 -- Root instance mounted under ServerStorage when serving a model project.
@@ -117,13 +123,47 @@ local function setProperty(instance: Instance, name: string, value: any, errors:
 	end
 end
 
-local function setProperties(instance: Instance, properties: { [string]: any }, errors: { string })
+local function setProperties(
+	instance: Instance,
+	properties: { [string]: any },
+	errors: { string },
+	pendingRefs: { PendingRef }
+)
 	for name, encoded in properties do
+		if type(encoded) == "table" then
+			local kind, v = next(encoded)
+			if kind == nil then
+				-- e.g. { "Ref": null } decoded from JSON as an empty table.
+				setProperty(instance, name, nil, errors)
+				continue
+			elseif kind == "Ref" then
+				if type(v) == "string" then
+					table.insert(pendingRefs, { instance = instance, name = name, targetId = v })
+				else
+					setProperty(instance, name, nil, errors)
+				end
+				continue
+			end
+		end
 		local ok, value = pcall(Wire.decode, encoded)
 		if ok then
 			setProperty(instance, name, value, errors)
 		else
 			table.insert(errors, `{pathOf(instance)}: cannot decode {name}: {value}`)
+		end
+	end
+end
+
+local function applyPendingRefs(pendingRefs: { PendingRef }, errors: { string })
+	for _, entry in pendingRefs do
+		local target = instances[entry.targetId]
+		if target then
+			setProperty(entry.instance, entry.name, target, errors)
+		else
+			table.insert(
+				errors,
+				`{pathOf(entry.instance)}: cannot set {entry.name}: unknown target {entry.targetId}`
+			)
 		end
 	end
 end
@@ -156,7 +196,12 @@ local function forget(instance: Instance)
 	end
 end
 
-local function create(node: Node, parent: Instance, errors: { string }): Instance?
+local function create(
+	node: Node,
+	parent: Instance,
+	errors: { string },
+	pendingRefs: { PendingRef }
+): Instance?
 	local instance: Instance
 	if parent == game and isService(node.className) then
 		instance = game:GetService(node.className :: any)
@@ -170,9 +215,9 @@ local function create(node: Node, parent: Instance, errors: { string }): Instanc
 		instance.Name = node.name
 	end
 	instances[node.id] = instance
-	setProperties(instance, node.properties, errors)
+	setProperties(instance, node.properties, errors, pendingRefs)
 	for _, child in node.children do
-		create(child, instance, errors)
+		create(child, instance, errors, pendingRefs)
 	end
 	if instance.Parent ~= parent then
 		local ok, err = pcall(function()
@@ -185,9 +230,9 @@ local function create(node: Node, parent: Instance, errors: { string }): Instanc
 	return instance
 end
 
-local function hydrate(node: Node, instance: Instance, errors: { string })
+local function hydrate(node: Node, instance: Instance, errors: { string }, pendingRefs: { PendingRef })
 	instances[node.id] = instance
-	setProperties(instance, node.properties, errors)
+	setProperties(instance, node.properties, errors, pendingRefs)
 
 	local existing: { [string]: { Instance } } = {}
 	for _, child in instance:GetChildren() do
@@ -202,12 +247,12 @@ local function hydrate(node: Node, instance: Instance, errors: { string })
 	for _, childNode in node.children do
 		local bucket = existing[childNode.name .. "\0" .. childNode.className]
 		if bucket and #bucket > 0 then
-			hydrate(childNode, table.remove(bucket, 1) :: Instance, errors)
+			hydrate(childNode, table.remove(bucket, 1) :: Instance, errors, pendingRefs)
 		elseif instance == game and isService(childNode.className) then
 			-- A service with another name than its class, or one that does not exist yet.
-			hydrate(childNode, game:GetService(childNode.className :: any), errors)
+			hydrate(childNode, game:GetService(childNode.className :: any), errors, pendingRefs)
 		else
-			create(childNode, instance, errors)
+			create(childNode, instance, errors, pendingRefs)
 		end
 	end
 	if not node.ignoreUnknownInstances then
@@ -225,6 +270,7 @@ end
 -- The whole tree. Returns the errors.
 function Apply.sync(root: Node, mount: Mount?): { string }
 	local errors: { string } = {}
+	local pendingRefs: { PendingRef } = {}
 	instances = {}
 	if mountedRoot and mountedRoot.Parent then
 		pcall(mountedRoot.Destroy, mountedRoot)
@@ -240,16 +286,18 @@ function Apply.sync(root: Node, mount: Mount?): { string }
 				end
 			end
 		end
-		mountedRoot = create(root, serverStorage, errors)
+		mountedRoot = create(root, serverStorage, errors, pendingRefs)
 	else
-		hydrate(root, game, errors)
+		hydrate(root, game, errors, pendingRefs)
 	end
+	applyPendingRefs(pendingRefs, errors)
 	return errors
 end
 
 -- One patch. Returns the errors.
 function Apply.patch(message: any): { string }
 	local errors: { string } = {}
+	local pendingRefs: { PendingRef } = {}
 	for _, id in message.removed do
 		local instance = instances[id]
 		if instance then
@@ -263,7 +311,7 @@ function Apply.patch(message: any): { string }
 	for _, addition in message.added do
 		local parent = instances[addition.parentId]
 		if parent then
-			create(addition.node, parent, errors)
+			create(addition.node, parent, errors, pendingRefs)
 		else
 			table.insert(errors, `cannot add {addition.node.name}: unknown parent {addition.parentId}`)
 		end
@@ -271,7 +319,7 @@ function Apply.patch(message: any): { string }
 	for _, update in message.updated do
 		local instance = instances[update.id]
 		if instance then
-			setProperties(instance, update.changed, errors)
+			setProperties(instance, update.changed, errors, pendingRefs)
 			for _, name in update.reset do
 				resetProperty(instance, name, errors)
 			end
@@ -279,6 +327,7 @@ function Apply.patch(message: any): { string }
 			table.insert(errors, `cannot update {update.id}: unknown instance`)
 		end
 	end
+	applyPendingRefs(pendingRefs, errors)
 	return errors
 end
 

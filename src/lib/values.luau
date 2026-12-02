@@ -272,9 +272,6 @@ local function attributes(raw: any): { [string]: any }
 	local out: { [string]: any } = {}
 	local kinds: { [string]: string }? = nil
 	for name, value in raw do
-		if string.sub(name, 1, 12) == "Rojo_Target_" or string.sub(name, 1, 7) == "Rojo_Id" then
-			error(`attribute {name}: Rojo references are not supported by Umbilical yet`, 0)
-		end
 		local ok, result = pcall(resolveUnambiguous, value)
 		if not ok then
 			error(`attribute {name}: {result}`, 0)
@@ -586,6 +583,11 @@ function values.resolve(className: string, propName: string, raw: any): any
 		return attributes(raw)
 	elseif datatype == "Font" and type(raw) == "table" and not isArray(raw) then
 		return font(raw)
+	elseif datatype == "Ref" and type(raw) == "string" then
+		error(
+			`cannot resolve Ref property {className}.{propName} as a string; use an attribute named Rojo_Target_{propName}`,
+			0
+		)
 	end
 	return wrong()
 end

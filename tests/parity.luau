@@ -39,10 +39,7 @@ local BUILD_TESTS = `{ROJO_SRC}/rojo-test/build-tests`
 local PENDING: { [string]: boolean } = {}
 
 -- Corpus projects (tests/corpus.json) that Umbilical does not pass yet.
-local CORPUS_PENDING: { [string]: boolean } = {
-	-- Rojo_Target_* references (phase 4, item 9)
-	["roblox-gear"] = true,
-}
+local CORPUS_PENDING: { [string]: boolean } = {}
 
 type Case = { name: string, project: string, outputs: { string }, pending: boolean? }
 
@@ -75,6 +72,11 @@ local cases: { Case } = {
 	{
 		name = "fixture-models",
 		project = "tests/fixtures/models/default.project.json",
+		outputs = { "rbxm", "rbxmx" },
+	},
+	{
+		name = "fixture-refs",
+		project = "tests/fixtures/refs/default.project.json",
 		outputs = { "rbxm", "rbxmx" },
 	},
 }

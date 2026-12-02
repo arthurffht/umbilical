@@ -23,6 +23,8 @@ export type Snapshot = {
 	-- that do).
 	relevantPaths: { string },
 	ignoreUnknownInstances: boolean,
+	-- User-specified Rojo referent id ($id in project, id in .model.json or .meta.json).
+	refId: string?,
 	-- Optional Lune instance read from a .rbxm or .rbxmx model file; dom.luau clones it to preserve exact properties.
 	instance: any?,
 }
@@ -107,6 +109,15 @@ function common.applyMeta(context: Context, target: Snapshot, metaPath: string, 
 		end
 		if type(raw.attributes) == "table" and next(raw.attributes) ~= nil then
 			common.setAttributes(target, raw.attributes, origin)
+		end
+		if raw.id ~= nil then
+			if type(raw.id) ~= "string" then
+				fail(`{origin}: id must be a string`)
+			end
+			if target.refId ~= nil then
+				fail(`{origin}: cannot specify an ID using {origin} (instance has an ID from somewhere else)`)
+			end
+			target.refId = raw.id
 		end
 	end
 	table.insert(target.relevantPaths, metaPath)
