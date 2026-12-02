@@ -192,3 +192,22 @@ Mutation check: a plugin that never removes unknown instances fails 8 checks (`S
 - The widget's look (it is off by default; nothing checks its layout).
 - The refusal of a published place (needs a published place open; the check is `game.PlaceId ~= 0`).
 - A Subframe-sized sync in Studio (step 5 does it).
+
+## Step 4: release workflow (2026-12-01, built and dry-run; first release not published yet)
+
+- `.github/workflows/ci.yml` (push to main, pull requests; windows-latest): `scripts/check.luau --exe` (Lune
+  typedefs, plugin build, format, types of the tool and of the plugin, unit tests, parity with Rojo on the fixture,
+  serve end to end; from source and from the exe) and a packaging dry run. Green: run 46784266688.
+- `.github/workflows/release.yml`: on a tag `vX.Y.Z` that matches `VERSION` in `src/main.luau`, the same check, then
+  `scripts/package.luau` and `gh release create` with `umbilical-X.Y.Z-windows-x86_64.zip` (only `umbilical.exe`,
+  which Rokit installs; the C# watcher and the plugin are inside), `Umbilical.rbxm` and `SHA256SUMS`. Run by hand,
+  it is a dry run that uploads the files as an artifact. Green: run 46784266062.
+- The dry-run artifact, downloaded: checksums OK, 5.6 MB zip, `umbilical.exe version` reports 0.1.0-dev, and it
+  builds the Subframe place byte for byte like Rojo.
+
+The CI caught a real race in `serve` (the port opened before a cold watcher, compiling for 1.7 s, was running, so a
+change made then was lost): the watcher now starts first and one snapshot follows it.
+
+### Not verified yet
+- `rokit add arthurffht/umbilical`: needs a published release. The repository is private, so Rokit (and
+  Subframe's CI) can only download it with a GitHub token, or once the repository is public.
