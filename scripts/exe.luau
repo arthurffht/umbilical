@@ -6,8 +6,9 @@
 
 local fs = require("@lune/fs")
 local process = require("@lune/process")
+local task = require("@lune/task")
 
-local native = require("../src/lib/native")
+local pathLib = require("../src/lib/path")
 local platform = require("../src/lib/platform")
 
 local outIndex = table.find(process.args, "--out")
@@ -54,39 +55,45 @@ local function peImageEnd(bytes: string): number
 	return maxEnd
 end
 
+-- Gives a `lune build` executable the Umbilical icon and VERSIONINFO. Lune appends its payload after the PE image
+-- and finds it from the end of the file, and updating resources drops whatever follows the image: set them on the
+-- bare image, then append the payload again, unchanged.
 local function applyWindowsResources(exePath: string, version: string)
-	local icoPath = "assets/generated/umbilical.ico"
-	if not fs.isFile(icoPath) then
-		fail(`{icoPath} missing (run \`lune run scripts/icons.luau\`)`)
-	end
-	local fullBytes = fs.readFile(exePath)
-	local imageEnd = peImageEnd(fullBytes)
-	local payload = string.sub(fullBytes, imageEnd + 1)
+	-- Built by scripts/native.luau just before (src/lib/native.luau cannot be required until it has run).
+	local helper = pathLib.absolute(`build/native/{platform.target()}/umbilical-native.exe`)
+	local bytes = fs.readFile(exePath)
+	local imageEnd = peImageEnd(bytes)
+	local payload = string.sub(bytes, imageEnd + 1)
 	if #payload < 16 or string.sub(payload, -8) ~= "cr3sc3nt" then
-		fail(`unexpected Lune payload footer in {exePath} (tail={#payload} bytes)`)
+		fail(`no Lune payload after the image of {exePath} ({#payload} bytes there)`)
 	end
-	local hi, lo = string.unpack(">I4I4", payload, #payload - 15)
-	local payloadLen = hi * 4294967296 + lo
-	if payloadLen ~= #payload - 16 then
-		fail(`Lune payload length mismatch in {exePath}: footer says {payloadLen}, tail has {#payload - 16}`)
+	local high, low = string.unpack(">I4I4", payload, #payload - 15)
+	local declared = high * 2 ^ 32 + low
+	if declared ~= #payload - 16 then
+		fail(`Lune payload length mismatch in {exePath}: its footer says {declared}, found {#payload - 16}`)
 	end
 
 	local barePath = `{exePath}.bare.tmp`
-	fs.writeFile(barePath, string.sub(fullBytes, 1, imageEnd))
-	local ok, err = pcall(function()
-		run(native.executable(), {
+	local output = ""
+	-- A virus scanner may hold the freshly written file for a moment.
+	for attempt = 1, 5 do
+		fs.writeFile(barePath, string.sub(bytes, 1, imageEnd))
+		local result = process.exec(helper, {
 			"resources",
-			platform.nativePath(barePath),
-			platform.nativePath(icoPath),
+			platform.nativePath(pathLib.absolute(barePath)),
+			platform.nativePath(pathLib.absolute("assets/generated/umbilical.ico")),
 			version,
 		})
-		local updatedPe = fs.readFile(barePath)
-		fs.writeFile(exePath, updatedPe .. payload)
-	end)
-	pcall(fs.removeFile, barePath)
-	if not ok then
-		fail(tostring(err))
+		if result.ok then
+			fs.writeFile(exePath, fs.readFile(barePath) .. payload)
+			fs.removeFile(barePath)
+			return
+		end
+		output = result.stdout .. result.stderr
+		task.wait(attempt * 0.2)
 	end
+	fs.removeFile(barePath)
+	fail(`could not set the resources of {exePath}:\n{output}`)
 end
 
 if not fs.isDir("build/bundle") then

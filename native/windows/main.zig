@@ -899,6 +899,8 @@ fn runOpen(alloc: std.mem.Allocator, args: [][*:0]u16) u8 {
 }
 
 // ---- resources ------------------------------------------------------------
+// `resources <exe> <ico> <version>`: gives `umbilical.exe` its icon and VERSIONINFO (scripts/exe.luau). The
+// helper gets its own from umbilical.rc.
 
 fn readEntireFileW(alloc: std.mem.Allocator, path_w: LPCWSTR) ![]u8 {
     const h = CreateFileW(
@@ -999,7 +1001,7 @@ fn parseVersionQuad(ver_utf8: []const u8) [4]u16 {
     return parts;
 }
 
-fn buildVersionInfo(alloc: std.mem.Allocator, version_utf8: []const u8, original_filename: []const u8) ![]u8 {
+fn buildVersionInfo(alloc: std.mem.Allocator, version_utf8: []const u8) ![]u8 {
     const quad = parseVersionQuad(version_utf8);
     const ver_ms: u32 = (@as(u32, quad[0]) << 16) | @as(u32, quad[1]);
     const ver_ls: u32 = (@as(u32, quad[2]) << 16) | @as(u32, quad[3]);
@@ -1028,7 +1030,7 @@ fn buildVersionInfo(alloc: std.mem.Allocator, version_utf8: []const u8, original
     try appendVerString(&buf, alloc, "FileDescription", "Umbilical");
     try appendVerString(&buf, alloc, "FileVersion", version_utf8);
     try appendVerString(&buf, alloc, "InternalName", "umbilical");
-    try appendVerString(&buf, alloc, "OriginalFilename", original_filename);
+    try appendVerString(&buf, alloc, "OriginalFilename", "umbilical.exe");
     try appendVerString(&buf, alloc, "ProductName", "Umbilical");
     try appendVerString(&buf, alloc, "ProductVersion", version_utf8);
     endVerNode(&buf, tbl_start);
@@ -1047,7 +1049,7 @@ fn buildVersionInfo(alloc: std.mem.Allocator, version_utf8: []const u8, original
 
 fn runResources(alloc: std.mem.Allocator, args: [][*:0]u16) u8 {
     if (args.len < 3) {
-        writeStderr("usage: umbilical-native resources <exe> <ico> <version> [original-filename]\n");
+        writeStderr("usage: umbilical-native resources <exe> <ico> <version>\n");
         return 1;
     }
 
@@ -1057,11 +1059,6 @@ fn runResources(alloc: std.mem.Allocator, args: [][*:0]u16) u8 {
         writeStderr("error: invalid version string\n");
         return 1;
     };
-    const orig_filename = if (args.len >= 4)
-        utf16ZToUtf8(alloc, args[3]) catch "umbilical.exe"
-    else
-        "umbilical.exe";
-
     const ico_bytes = readEntireFileW(alloc, ico_w) catch {
         writeStderr("error: failed to read ico file\n");
         return 1;
@@ -1081,7 +1078,8 @@ fn runResources(alloc: std.mem.Allocator, args: [][*:0]u16) u8 {
     var grp_buf: std.ArrayList(u8) = .empty;
     grp_buf.appendSlice(alloc, ico_bytes[0..6]) catch return 1;
 
-    const hUpdate = BeginUpdateResourceW(exe_w, 1) orelse {
+    // 0: keep any other resource the executable has (a manifest, say).
+    const hUpdate = BeginUpdateResourceW(exe_w, 0) orelse {
         writeStderr("error: BeginUpdateResourceW failed\n");
         return 1;
     };
@@ -1126,7 +1124,7 @@ fn runResources(alloc: std.mem.Allocator, args: [][*:0]u16) u8 {
         return 1;
     }
 
-    const ver_bytes = buildVersionInfo(alloc, version_utf8, orig_filename) catch return 1;
+    const ver_bytes = buildVersionInfo(alloc, version_utf8) catch return 1;
     if (UpdateResourceW(
         hUpdate,
         rt_version,

@@ -1,9 +1,9 @@
 --!strict
 -- Locates the `umbilical-native` helper binary.
--- On Windows when running from source (`lune run`), uses `build/native/<target>/umbilical-native.exe` if present.
--- In the compiled `umbilical` binary (and on macOS, so the helper runs inside its `.app` bundle), extracts the
--- embedded helper once into the user cache folder (`%LOCALAPPDATA%\Umbilical` on Windows,
--- `~/Library/Caches/Umbilical` on macOS), named by its content hash.
+-- On Windows, running from source (`lune run`) uses `build/native/<target>/umbilical-native.exe` if present.
+-- Otherwise the embedded helper is extracted once into the user cache folder, named by its content hash:
+-- `%LOCALAPPDATA%\Umbilical\umbilical-native-<hash>.exe`, or `~/Library/Caches/Umbilical/Umbilical-<hash>.app` on
+-- macOS (also when running from source, so the helper always runs inside its bundle).
 
 local fs = require("@lune/fs")
 local process = require("@lune/process")
@@ -32,50 +32,6 @@ local function decodeHex(hex: string): string
 	)
 end
 
-local function xmlEscape(text: string): string
-	local escaped = string.gsub(text, "&", "&amp;")
-	escaped = string.gsub(escaped, "<", "&lt;")
-	escaped = string.gsub(escaped, ">", "&gt;")
-	return escaped
-end
-
-local function infoPlist(version: string): string
-	local v = xmlEscape(version)
-	return table.concat({
-		'<?xml version="1.0" encoding="UTF-8"?>',
-		'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
-		'<plist version="1.0">',
-		"<dict>",
-		"\t<key>CFBundleDevelopmentRegion</key>",
-		"\t<string>en</string>",
-		"\t<key>CFBundleDisplayName</key>",
-		"\t<string>Umbilical</string>",
-		"\t<key>CFBundleExecutable</key>",
-		"\t<string>umbilical-native</string>",
-		"\t<key>CFBundleIconFile</key>",
-		"\t<string>Umbilical</string>",
-		"\t<key>CFBundleIdentifier</key>",
-		"\t<string>dev.umbilical.helper</string>",
-		"\t<key>CFBundleInfoDictionaryVersion</key>",
-		"\t<string>6.0</string>",
-		"\t<key>CFBundleName</key>",
-		"\t<string>Umbilical</string>",
-		"\t<key>CFBundlePackageType</key>",
-		"\t<string>APPL</string>",
-		"\t<key>CFBundleShortVersionString</key>",
-		`\t<string>{v}</string>`,
-		"\t<key>CFBundleVersion</key>",
-		`\t<string>{v}</string>`,
-		"\t<key>LSUIElement</key>",
-		"\t<true/>",
-		"\t<key>NSHighResolutionCapable</key>",
-		"\t<true/>",
-		"</dict>",
-		"</plist>",
-		"",
-	}, "\n")
-end
-
 local function isRunningFromSource(): boolean
 	local source = debug.info(1, "s")
 	if type(source) ~= "string" then
@@ -90,57 +46,35 @@ function native.devExecutablePath(): string
 	return pathLib.absolute(`build/native/{target}/umbilical-native{platform.exeSuffix()}`)
 end
 
+-- macOS shows a helper's name and icon (menu bar, notifications, Activity Monitor) only when it runs from an app
+-- bundle: writes `<folder>/Umbilical-<hash>.app` once, ad hoc signed, and returns the executable inside it.
 local function extractMacBundle(folder: string, hash: string): string
-	local bundleDir = pathLib.join(folder, `Umbilical-{hash}.app`)
-	local exe = pathLib.join(bundleDir, "Contents/MacOS/umbilical-native")
-	local plistPath = pathLib.join(bundleDir, "Contents/Info.plist")
-	local icnsPath = pathLib.join(bundleDir, "Contents/Resources/Umbilical.icns")
-	if fs.isFile(exe) and fs.isFile(plistPath) and fs.isFile(icnsPath) then
+	local bundle = pathLib.join(folder, `Umbilical-{hash}.app`)
+	local exe = pathLib.join(bundle, "Contents/MacOS/umbilical-native")
+	if fs.isFile(exe) then
 		return exe
 	end
-	if not fs.isDir(folder) then
-		fs.writeDir(folder)
+	-- Written and signed aside, then renamed into place: a bundle at the final path is always complete.
+	local staging = pathLib.join(folder, `Umbilical-{hash}-{os.time()}-{math.random(1, 1e9)}.tmp.app`)
+	local stagedExe = pathLib.join(staging, "Contents/MacOS/umbilical-native")
+	fs.writeDir(pathLib.join(staging, "Contents/MacOS"))
+	fs.writeDir(pathLib.join(staging, "Contents/Resources"))
+	fs.writeFile(stagedExe, decodeHex(embedded.hex))
+	fs.writeFile(pathLib.join(staging, "Contents/Info.plist"), embedded.infoPlist)
+	fs.writeFile(pathLib.join(staging, "Contents/Resources/Umbilical.icns"), decodeHex(embedded.icnsHex))
+	for _, command in { { "chmod", "+x", stagedExe }, { "codesign", "--force", "--sign", "-", staging } } do
+		local result = process.exec(command[1], { table.unpack(command, 2) })
+		if not result.ok then
+			fs.removeDir(staging)
+			error(`{command[1]} failed on {staging}: {result.stdout}{result.stderr}`, 0)
+		end
 	end
-
-	local unique = `{os.time()}-{math.floor((os.clock() % 1000) * 1000)}`
-	local tmpBundle = pathLib.join(folder, `Umbilical-{hash}-{unique}.tmp.app`)
-	local ok, err = pcall(function()
-		local macOSDir = pathLib.join(tmpBundle, "Contents/MacOS")
-		local resDir = pathLib.join(tmpBundle, "Contents/Resources")
-		fs.writeDir(macOSDir)
-		fs.writeDir(resDir)
-
-		local tmpExe = pathLib.join(macOSDir, "umbilical-native")
-		fs.writeFile(tmpExe, decodeHex(embedded.hex))
-		local chmodRes = process.exec("chmod", { "+x", tmpExe })
-		if not chmodRes.ok then
-			error(`chmod failed on {tmpExe}: {chmodRes.stderr}`, 0)
-		end
-
-		fs.writeFile(pathLib.join(tmpBundle, "Contents/Info.plist"), infoPlist(embedded.version))
-		fs.writeFile(pathLib.join(resDir, "Umbilical.icns"), decodeHex(embedded.icnsHex))
-
-		local signRes = process.exec("codesign", { "--force", "--sign", "-", tmpBundle })
-		if not signRes.ok then
-			error(`codesign failed on {tmpBundle}: {signRes.stdout}{signRes.stderr}`, 0)
-		end
-
-		if fs.isDir(bundleDir) and not (fs.isFile(exe) and fs.isFile(plistPath) and fs.isFile(icnsPath)) then
-			pcall(fs.removeDir, bundleDir)
-		end
-		if not fs.isDir(bundleDir) then
-			pcall(fs.move, tmpBundle, bundleDir, false)
-		end
-		if fs.isDir(tmpBundle) then
-			pcall(fs.removeDir, tmpBundle)
-		end
-	end)
-	if not ok then
-		pcall(fs.removeDir, tmpBundle)
-		error(tostring(err), 0)
+	-- Another process may have installed the same bundle meanwhile.
+	if not pcall(fs.move, staging, bundle, false) then
+		pcall(fs.removeDir, staging)
 	end
 	if not fs.isFile(exe) then
-		error(`extracted macOS helper missing at {exe}`, 0)
+		error(`could not install the Umbilical helper at {bundle}`, 0)
 	end
 	return exe
 end
