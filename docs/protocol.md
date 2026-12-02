@@ -54,11 +54,13 @@ Answer to a server `request`.
 ## Server to client
 
 ```json
-{ "type": "welcome", "protocol": 1, "server": "umbilical 0.2.0", "project": "Subframe", "clientId": 1 }
+{ "type": "welcome", "protocol": 1, "server": "umbilical 0.2.0", "project": "Subframe", "clientId": 1, "mount": "game" }
 { "type": "refused", "reason": "place 123 is not in servePlaceIds of Subframe" }
 { "type": "error", "message": "default.project.json: invalid JSON: ..." }
 { "type": "request", "id": "req-1", "action": "tree" | "eval" | "playtest", "params": { ... } }
 ```
+
+`mount` in `welcome` is `"game"` when the project root is a `DataModel`, or `"ServerStorage"` when serving a model project (any other root class). Protocol version stays `1`.
 
 ### sync
 ```json
@@ -75,7 +77,8 @@ A node:
   "ignoreUnknownInstances": true
 }
 ```
-- The root is the DataModel (`game`); its children with a service class are services (`game:GetService`).
+- When `mount` is `"game"`, the root is the `DataModel` (`game`); its children with a service class are services (`game:GetService`).
+- When `mount` is `"ServerStorage"`, the client mounts the root instance under `ServerStorage` (creating or replacing any existing child with the root's name) and applies patches to and below it.
 - Ids are strings, unique for the session, and stay the same for an instance as long as it keeps its name, class
   and parent.
 - `ignoreUnknownInstances` (only present when true) means: keep instances found in Studio that the tree does not

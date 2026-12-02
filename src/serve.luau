@@ -4,6 +4,7 @@
 -- snapshot is cheap (Subframe: about 40 ms) and makes branch switches, deleted folders and edits to project or
 -- meta files ordinary diffs.
 
+local fs = require("@lune/fs")
 local net = require("@lune/net")
 local process = require("@lune/process")
 local serde = require("@lune/serde")
@@ -12,7 +13,9 @@ local task = require("@lune/task")
 local pathLib = require("./lib/path")
 local projectLib = require("./lib/project")
 local snapshotLib = require("./lib/snapshot")
+local sourcemapLib = require("./lib/sourcemap")
 local tree = require("./lib/tree")
+local vfsLib = require("./lib/vfs")
 local watcher = require("./lib/watcher")
 
 type Snapshot = snapshotLib.Snapshot
@@ -25,15 +28,14 @@ serve.DEFAULT_PORT = 34873
 local MAX_SOURCE = 200000
 -- Maximum Studio log entries retained in memory for /logs and MCP.
 local MAX_LOGS = 2000
--- Wait this long without new events before snapshotting, but never longer than MAX_DELAY after the first one.
-local QUIET = 0.03
-local MAX_DELAY = 0.3
 
 export type Options = {
 	port: number?,
 	version: string,
 	-- Called with every line the server logs (default: print).
 	log: ((string) -> ())?,
+	sourcemapPath: string?,
+	noSourcemap: boolean?,
 }
 
 type Client = {
@@ -64,51 +66,12 @@ type PendingRequest = {
 	err: string?,
 }
 
-local function relevantSet(root: Snapshot, project: projectLib.Project): { [string]: boolean }
-	local set: { [string]: boolean } = {}
-	local function visit(node: Snapshot)
-		for _, filePath in node.relevantPaths do
-			set[string.lower(filePath)] = true
-		end
-		for _, child in node.children do
-			visit(child)
-		end
-	end
-	visit(root)
-	-- $path targets that do not exist yet (optional paths, or a folder about to be created).
-	local function visitNode(node: projectLib.ProjectNode)
-		if node.path then
-			set[string.lower(pathLib.join(project.folder, node.path.path))] = true
-		end
-		for _, child in node.children do
-			visitNode(child.node)
-		end
-	end
-	visitNode(project.tree)
-	set[string.lower(project.filePath)] = true
-	return set
+local function mountTarget(root: Snapshot): string
+	return if root.className == "DataModel" then "game" else "ServerStorage"
 end
 
--- Folders to watch: the project folder, plus the folders of relevant paths outside it.
-local function watchRoots(set: { [string]: boolean }, project: projectLib.Project): { string }
-	local roots = { project.folder }
-	local folderLower = string.lower(project.folder)
-	for filePath in set do
-		if pathLib.stripPrefix(filePath, folderLower) == nil then
-			local folder = pathLib.parent(filePath)
-			local covered = false
-			for _, root in roots do
-				if pathLib.stripPrefix(folder, string.lower(root)) ~= nil then
-					covered = true
-					break
-				end
-			end
-			if not covered and folder ~= "." then
-				table.insert(roots, folder)
-			end
-		end
-	end
-	return roots
+local function rootPrefix(root: Snapshot): string
+	return if root.className == "DataModel" then "game" else "ServerStorage." .. root.name
 end
 
 local function longSources(root: Snapshot, prefix: string, out: { string })
@@ -129,22 +92,44 @@ function serve.run(projectPath: string, options: Options)
 		print(line)
 	end
 	local started = os.clock()
-	local root, project = snapshotLib.fromProject(projectPath)
-	if root.className ~= "DataModel" then
-		error(`serve needs a project whose tree is a DataModel (this one is a {root.className})`, 0)
-	end
+	local files = vfsLib.new()
+	local root, project = snapshotLib.fromProject(projectPath, files)
 	local served = tree.new(root)
 	local revision = 1
 	local lastError: string? = nil
 	local warnings: { string } = {}
 	-- Properties changed in the files that a plugin cannot set: Studio keeps the old value until the place is rebuilt.
 	local rebuildNeeded: { string } = {}
-	longSources(root, "game", warnings)
+	longSources(root, rootPrefix(root), warnings)
 	for _, warning in warnings do
 		log("warning: " .. warning)
 	end
-	local relevant = relevantSet(root, project)
-	local roots = watchRoots(relevant, project)
+
+	local sourcemapPath: string? = if options.noSourcemap
+		then nil
+		else options.sourcemapPath or pathLib.join(project.folder, "sourcemap.json")
+	local lastSourcemap: string? = if sourcemapPath and fs.isFile(sourcemapPath)
+		then fs.readFile(sourcemapPath)
+		else nil
+	local function writeSourcemap(snap: Snapshot, proj: projectLib.Project, snapFiles: vfsLib.Vfs)
+		if not sourcemapPath then
+			return
+		end
+		local encoded =
+			sourcemapLib.encode(snap, proj.folder, { includeNonScripts = true, absolute = false }, snapFiles)
+		if encoded ~= lastSourcemap then
+			local parent = pathLib.parent(sourcemapPath)
+			if parent ~= "." and not fs.isDir(parent) then
+				fs.writeDir(parent)
+			end
+			fs.writeFile(sourcemapPath, encoded)
+			lastSourcemap = encoded
+		end
+	end
+	writeSourcemap(root, project, files)
+
+	local relevant = watcher.relevantSet(root, project)
+	local roots = watcher.watchRoots(relevant, project.folder)
 
 	local clients: { Client } = {}
 	local nextClient = 0
@@ -332,6 +317,7 @@ function serve.run(projectPath: string, options: Options)
 			protocol = serve.PROTOCOL,
 			project = project.name,
 			projectFile = project.filePath,
+			mount = mountTarget(served.root),
 			port = port,
 			revision = revision,
 			instances = snapshotLib.count(served.root),
@@ -408,6 +394,7 @@ function serve.run(projectPath: string, options: Options)
 			server = `umbilical {options.version}`,
 			project = project.name,
 			clientId = client.id,
+			mount = mountTarget(served.root),
 		})
 		-- Encoded and marked ready before any yield, so no patch can fall between the sync and the next one.
 		local sync = syncMessage()
@@ -459,32 +446,26 @@ function serve.run(projectPath: string, options: Options)
 	end
 
 	-- Changes: collect relevant events, then resnapshot once things are quiet.
-	local dirtySince: number? = nil
-	local resnapshotting = false
-	local lastEvent = 0
-	local function onEvent(event: watcher.Event)
-		if event.kind == "Stopped" then
+	local resnapshotFn: (number) -> { [string]: boolean }? = function()
+		return nil
+	end
+	local ignorePaths: { [string]: boolean }? = if sourcemapPath
+		then { [string.lower(sourcemapPath)] = true }
+		else nil
+	local watchSession = watcher.createSession({
+		roots = roots,
+		relevant = relevant,
+		ignorePaths = ignorePaths,
+		initialDirty = true,
+		onStopped = function()
 			log("error: the file watcher stopped")
 			process.exit(1)
-		end
-		local lower = string.lower(event.path)
-		if
-			event.kind == "Overflow"
-			or relevant[lower]
-			or relevant[pathLib.parent(lower)]
-			or projectLib.isProjectFile(lower)
-		then
-			lastEvent = os.clock()
-			if not dirtySince then
-				dirtySince = lastEvent
-			end
-		end
-	end
-	watcher.start(roots, onEvent)
-
-	-- Changes made while the watcher was starting: one snapshot as soon as it runs (an empty diff sends nothing).
-	dirtySince = os.clock()
-	lastEvent = dirtySince :: number
+		end,
+		onBatch = function(since: number): { [string]: boolean }?
+			return resnapshotFn(since)
+		end,
+	})
+	watchSession.start()
 
 	local function jsonResponse(code: number, payload: { [string]: any }): net.ServeResponse
 		return {
@@ -513,6 +494,7 @@ function serve.run(projectPath: string, options: Options)
 			elseif request.method == "POST" and request.path == "/stop" then
 				-- Lets a script or an agent stop a server it did not start (a Rokit shim's kill does not reach it).
 				log("stopped by POST /stop")
+				watchSession.stop()
 				task.delay(0.1, process.exit, 0)
 				return {
 					status = 200,
@@ -550,7 +532,7 @@ function serve.run(projectPath: string, options: Options)
 				local targetClientId = tonumber(payload.clientId)
 				local startedWait = os.clock()
 				while os.clock() - startedWait < timeout do
-					if not dirtySince and not resnapshotting then
+					if not watchSession.isBusy() then
 						local client = pickClient(targetClientId)
 						if client and client.ackedRevision >= revision then
 							return jsonResponse(200, { ok = true, status = status() })
@@ -630,6 +612,7 @@ function serve.run(projectPath: string, options: Options)
 		end,
 	})
 	if not okServe then
+		watchSession.stop()
 		error(`cannot listen on 127.0.0.1:{port} ({handle}); is another umbilical serve running?`, 0)
 	end
 
@@ -643,11 +626,10 @@ function serve.run(projectPath: string, options: Options)
 		)
 	)
 
-	local function resnapshot(since: number)
+	resnapshotFn = function(since: number): { [string]: boolean }?
 		local snapStart = os.clock()
-		local ok, newRoot = pcall(function()
-			return (snapshotLib.fromProject(projectPath))
-		end)
+		local snapFiles = vfsLib.new()
+		local ok, newRoot, newProject = pcall(snapshotLib.fromProject, projectPath, snapFiles)
 		if not ok then
 			local message = tostring(newRoot)
 			if message ~= lastError then
@@ -655,14 +637,16 @@ function serve.run(projectPath: string, options: Options)
 				broadcast({ type = "error", message = message })
 			end
 			lastError = message
-			return
+			return nil
 		end
 		if lastError then
 			log("fixed: the project builds again")
 			lastError = nil
 		end
+		local activeProject = if type(newProject) == "table" then newProject else project
+		writeSourcemap(newRoot, activeProject, snapFiles)
 		local newWarnings: { string } = {}
-		longSources(newRoot, "game", newWarnings)
+		longSources(newRoot, rootPrefix(newRoot), newWarnings)
 		for _, warning in newWarnings do
 			if not table.find(warnings, warning) then
 				log("warning: " .. warning)
@@ -670,8 +654,7 @@ function serve.run(projectPath: string, options: Options)
 		end
 		warnings = newWarnings
 		local patch = tree.update(served, newRoot)
-		local _, newProject = pcall(projectLib.load, projectPath, nil)
-		relevant = relevantSet(newRoot, if type(newProject) == "table" then newProject else project)
+		local nextRelevant = watcher.relevantSet(newRoot, activeProject)
 		local unsyncable: { string } = if patch then patch.unsyncable else {}
 		for _, property in unsyncable do
 			if not table.find(rebuildNeeded, property) then
@@ -682,7 +665,7 @@ function serve.run(projectPath: string, options: Options)
 			end
 		end
 		if patch and tree.isEmpty(patch) then
-			return
+			return nextRelevant
 		end
 		revision += 1
 		if patch then
@@ -713,21 +696,10 @@ function serve.run(projectPath: string, options: Options)
 			end
 			log(`revision {revision}: the root changed, full sync sent`)
 		end
+		return nextRelevant
 	end
 
-	while true do
-		task.wait(0.01)
-		local since = dirtySince
-		if since then
-			local now = os.clock()
-			if now - lastEvent >= QUIET or now - since >= MAX_DELAY then
-				dirtySince = nil
-				resnapshotting = true
-				resnapshot(since)
-				resnapshotting = false
-			end
-		end
-	end
+	watchSession.run()
 end
 
 return serve

@@ -4,7 +4,6 @@
 
 local fs = require("@lune/fs")
 local process = require("@lune/process")
-local roblox = require("@lune/roblox")
 local serde = require("@lune/serde")
 local stdio = require("@lune/stdio")
 
@@ -18,6 +17,7 @@ local snapshotLib = require("./lib/snapshot")
 local sourcemapLib = require("./lib/sourcemap")
 local testLib = require("./test")
 local vfsLib = require("./lib/vfs")
+local watcher = require("./lib/watcher")
 
 local VERSION = "0.2.0"
 
@@ -28,11 +28,16 @@ Usage: umbilical <command> [options]
 
 Commands:
   build [PROJECT] -o <FILE>    Build a place (.rbxl, .rbxlx) or model (.rbxm, .rbxmx) from a project
+      --plugin <NAME>          Write a model (.rbxm, .rbxmx) to Studio's local Plugins folder
+      --watch                  Rebuild after every relevant file change (Ctrl+C to stop)
   sourcemap [PROJECT]          Write the sourcemap luau-lsp reads (stdout, or -o <FILE>)
       --include-non-scripts    Keep instances that are neither scripts nor contain scripts
       --absolute               Absolute file paths
+      --watch                  Rewrite -o <FILE> when the sourcemap changes (Ctrl+C to stop)
   serve [PROJECT]              Sync the project into Studio (the Umbilical plugin connects to it)
       --port <PORT>            Port on 127.0.0.1 (default: servePort, or 34873)
+      --sourcemap <FILE>       Write sourcemap.json (with non-scripts) to <FILE> (default: <project>/sourcemap.json)
+      --no-sourcemap           Do not write sourcemap.json
   status [PROJECT]             Show sync status of a running `umbilical serve`
       --wait                   Wait until Studio acknowledges the latest revision
       --port <PORT>            Server port (default: UMBILICAL_PORT, servePort, or 34873)
@@ -82,7 +87,9 @@ type Args = {
 
 local VALUE_OPTIONS = {
 	output = true,
+	plugin = true,
 	port = true,
+	sourcemap = true,
 	script = true,
 	eval = true,
 	playtest = true,
@@ -169,54 +176,179 @@ local function decodeHex(hex: string): string
 	)
 end
 
+local function watchProject(
+	projectPath: string,
+	ignorePath: string?,
+	runOnce: () -> (snapshotLib.Snapshot, projectLib.Project)
+)
+	local okInit, rootOrErr, projectOrNil = pcall(runOnce)
+	local relevant: { [string]: boolean }
+	local roots: { string }
+	if okInit then
+		relevant = watcher.relevantSet(rootOrErr, projectOrNil)
+		roots = watcher.watchRoots(relevant, projectOrNil.folder)
+	else
+		print("error: " .. tostring(rootOrErr))
+		local okLoad, loaded = pcall(projectLib.load, projectPath, nil)
+		if okLoad and type(loaded) == "table" then
+			relevant = watcher.relevantSet(nil, loaded)
+			roots = watcher.watchRoots(relevant, loaded.folder)
+		else
+			relevant = { [string.lower(projectPath)] = true }
+			roots = { pathLib.parent(projectPath) }
+		end
+	end
+
+	local ignorePaths: { [string]: boolean }? = if ignorePath
+		then { [string.lower(ignorePath)] = true }
+		else nil
+
+	local session = watcher.createSession({
+		roots = roots,
+		relevant = relevant,
+		ignorePaths = ignorePaths,
+		onBatch = function(_since: number): { [string]: boolean }?
+			local ok, root, project = pcall(runOnce)
+			if not ok then
+				print("error: " .. tostring(root))
+				return nil
+			end
+			return watcher.relevantSet(root, project)
+		end,
+	})
+	session.start()
+	print("watching for changes (Ctrl+C to stop)")
+	session.run()
+end
+
 local function build(raw: { string })
-	local args = parseArgs(raw, { output = true })
+	local args = parseArgs(raw, { output = true, plugin = true, watch = true })
 	local output = args.options.output
-	if type(output) ~= "string" then
-		fail("build needs an output file: umbilical build [PROJECT] -o <FILE>")
+	local pluginName = args.options.plugin
+	if output ~= nil and pluginName ~= nil then
+		fail("choose either -o/--output or --plugin, not both")
 		return
 	end
-	local kind = dom.outputKind(output)
-	if not kind then
-		fail(`{output}: the output must end in .rbxl, .rbxlx, .rbxm or .rbxmx`)
+	if type(output) ~= "string" and type(pluginName) ~= "string" then
+		fail(
+			"build needs an output file or plugin name: umbilical build [PROJECT] (-o <FILE> | --plugin <NAME>)"
+		)
 		return
 	end
-	local start = os.clock()
+
+	local kind: dom.OutputKind
+	local outputPath: string
+	if type(pluginName) == "string" then
+		if pathLib.isAbsolute(pluginName) then
+			fail("--plugin name cannot be absolute")
+			return
+		end
+		local pluginKind = dom.outputKind(pluginName)
+		if pluginKind ~= "rbxm" and pluginKind ~= "rbxmx" then
+			fail(`{pluginName}: --plugin name must end in .rbxm or .rbxmx`)
+			return
+		end
+		local pluginsFolder = cliLib.studioPluginsFolder()
+		if not pluginsFolder then
+			fail("could not find Roblox Studio's Plugins folder (is Roblox Studio installed?)")
+			return
+		end
+		kind = pluginKind :: dom.OutputKind
+		outputPath = pathLib.join(pluginsFolder, pluginName)
+	else
+		local detected = dom.outputKind(output :: string)
+		if not detected then
+			fail(`{output}: the output must end in .rbxl, .rbxlx, .rbxm or .rbxmx`)
+			return
+		end
+		kind = detected :: dom.OutputKind
+		outputPath = pathLib.absolute(output :: string)
+	end
+
 	local projectPath = projectLib.locate(args.positional[1])
-	local root = snapshotLib.fromProject(projectPath)
-	local contents = dom.serialize(root, kind :: dom.OutputKind)
-	local outputPath = pathLib.absolute(output)
-	ensureParent(outputPath)
-	fs.writeFile(outputPath, contents)
-	print(
-		`built {pathLib.display(outputPath)}: {snapshotLib.count(root)} instances, {#contents} bytes, {milliseconds(
-			start
-		)}`
-	)
+	local function buildOnce(): (snapshotLib.Snapshot, projectLib.Project)
+		local start = os.clock()
+		local root, project = snapshotLib.fromProject(projectPath)
+		local contents = dom.serialize(root, kind)
+		ensureParent(outputPath)
+		fs.writeFile(outputPath, contents)
+		print(
+			`built {pathLib.display(outputPath)}: {snapshotLib.count(root)} instances, {#contents} bytes, {milliseconds(
+				start
+			)}`
+		)
+		return root, project
+	end
+
+	if args.options.watch then
+		watchProject(projectPath, outputPath, buildOnce)
+	else
+		buildOnce()
+	end
 end
 
 local function sourcemap(raw: { string })
-	local args = parseArgs(raw, { output = true, ["include-non-scripts"] = true, absolute = true })
-	local projectPath = projectLib.locate(args.positional[1])
-	local files = vfsLib.new()
-	local root, project = snapshotLib.fromProject(projectPath, files)
-	local encoded = sourcemapLib.encode(root, project.folder, {
-		includeNonScripts = args.options["include-non-scripts"] == true,
-		absolute = args.options.absolute == true,
-	}, files)
+	local args =
+		parseArgs(raw, { output = true, ["include-non-scripts"] = true, absolute = true, watch = true })
 	local output = args.options.output
-	if type(output) == "string" then
-		local outputPath = pathLib.absolute(output)
-		ensureParent(outputPath)
-		fs.writeFile(outputPath, encoded)
-		print(`Created sourcemap at {output}`)
+	local watch = args.options.watch == true
+	if watch and type(output) ~= "string" then
+		fail("sourcemap --watch needs an output file: umbilical sourcemap [PROJECT] -o <FILE> --watch")
+		return
+	end
+	local projectPath = projectLib.locate(args.positional[1])
+	local includeNonScripts = args.options["include-non-scripts"] == true
+	local absolute = args.options.absolute == true
+	local outputPath: string? = if type(output) == "string" then pathLib.absolute(output) else nil
+	local lastWritten: string? = if watch
+			and outputPath
+			and fs.isFile(outputPath)
+		then fs.readFile(outputPath)
+		else nil
+
+	local function generateOnce(): (snapshotLib.Snapshot, projectLib.Project)
+		local start = os.clock()
+		local files = vfsLib.new()
+		local root, project = snapshotLib.fromProject(projectPath, files)
+		local encoded = sourcemapLib.encode(root, project.folder, {
+			includeNonScripts = includeNonScripts,
+			absolute = absolute,
+		}, files)
+		if outputPath then
+			if not watch then
+				ensureParent(outputPath)
+				fs.writeFile(outputPath, encoded)
+				print(`Created sourcemap at {output}`)
+			elseif encoded ~= lastWritten then
+				ensureParent(outputPath)
+				fs.writeFile(outputPath, encoded)
+				local firstWrite = lastWritten == nil
+				lastWritten = encoded
+				if firstWrite then
+					print(`Created sourcemap at {output}`)
+				else
+					print(`updated {pathLib.display(outputPath)} ({milliseconds(start)})`)
+				end
+			end
+		else
+			print(encoded)
+		end
+		return root, project
+	end
+
+	if watch then
+		watchProject(projectPath, outputPath, generateOnce)
 	else
-		print(encoded)
+		generateOnce()
 	end
 end
 
 local function serveCommand(raw: { string })
-	local args = parseArgs(raw, { port = true })
+	local args = parseArgs(raw, { port = true, sourcemap = true, ["no-sourcemap"] = true })
+	if args.options.sourcemap ~= nil and args.options["no-sourcemap"] then
+		fail("choose either --sourcemap or --no-sourcemap, not both")
+		return
+	end
 	local port: number? = nil
 	if args.options.port ~= nil then
 		port = tonumber(args.options.port)
@@ -224,7 +356,15 @@ local function serveCommand(raw: { string })
 			fail(`--port needs a number`)
 		end
 	end
-	serveLib.run(projectLib.locate(args.positional[1]), { port = port, version = VERSION })
+	local sourcemapPath: string? = if type(args.options.sourcemap) == "string"
+		then pathLib.absolute(args.options.sourcemap)
+		else nil
+	serveLib.run(projectLib.locate(args.positional[1]), {
+		port = port,
+		version = VERSION,
+		sourcemapPath = sourcemapPath,
+		noSourcemap = args.options["no-sourcemap"] == true,
+	})
 end
 
 local function testCommand(raw: { string })
@@ -360,18 +500,10 @@ local function pluginCommand(raw: { string })
 	-- Generated by scripts/plugin.luau (lune run scripts/plugin.luau when running from source).
 	local hex: string = require("./generated/plugin") :: any
 	local model = decodeHex(hex)
-	local okFolder, detectedFolder = pcall(roblox.studioPluginPath)
-	local folder: string
-	if okFolder and type(detectedFolder) == "string" and detectedFolder ~= "" then
-		folder = detectedFolder
-	else
-		local localAppData = process.env.LOCALAPPDATA
-		if localAppData and localAppData ~= "" then
-			folder = pathLib.join(localAppData, "Roblox/Plugins")
-		else
-			fail("could not find Roblox Studio's Plugins folder (is Roblox Studio installed?)")
-			return
-		end
+	local folder = cliLib.studioPluginsFolder()
+	if not folder then
+		fail("could not find Roblox Studio's Plugins folder (is Roblox Studio installed?)")
+		return
 	end
 	if not fs.isDir(folder) then
 		fs.writeDir(folder)

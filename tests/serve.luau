@@ -13,14 +13,16 @@ local task = require("@lune/task")
 
 local pathLib = require("../src/lib/path")
 local snapshotLib = require("../src/lib/snapshot")
+local sourcemapLib = require("../src/lib/sourcemap")
 local values = require("../src/lib/values")
+local vfsLib = require("../src/lib/vfs")
 local wire = require("../src/lib/wire")
 
 type Snapshot = snapshotLib.Snapshot
 
 local exeIndex = table.find(process.args, "--exe")
 local EXE = if exeIndex then process.args[exeIndex + 1] else nil
-local PORT = 34991
+local PORT = 35600 + ((os.time() * 7 + math.floor(os.clock() * 1000)) % 300)
 local WORK = pathLib.absolute("build/serve-test")
 local ROOT = WORK .. "/full"
 local PROJECT = ROOT .. "/default.project.json"
@@ -45,17 +47,21 @@ local server = if EXE
 	then process.create(EXE, serverArgs)
 	else process.create("lune", { "run", "src/main.luau", table.unpack(serverArgs) })
 local serverLog: { string } = {}
-task.spawn(function()
-	while true do
-		local chunk = server.stdout:read()
-		if chunk == nil or chunk == "" then
-			break
+local function drainStream(stream: typeof(server.stdout), prefix: string)
+	task.spawn(function()
+		while true do
+			local chunk = stream:read()
+			if chunk == nil or chunk == "" then
+				break
+			end
+			for line in string.gmatch(chunk, "[^\n]+") do
+				table.insert(serverLog, prefix .. line)
+			end
 		end
-		for line in string.gmatch(chunk, "[^\n]+") do
-			table.insert(serverLog, line)
-		end
-	end
-end)
+	end)
+end
+drainStream(server.stdout, "")
+drainStream(server.stderr, "[stderr] ")
 
 -- POST /stop, then wait for the port to close. Killing `server` alone would only stop a Rokit shim.
 local function stopServer(): boolean
@@ -116,6 +122,7 @@ type Client = {
 	queue: { any },
 	byId: { [string]: Mirror },
 	root: Mirror?,
+	mount: string?,
 	revision: number,
 }
 
@@ -146,9 +153,33 @@ local function forget(client: Client, node: Mirror)
 end
 
 local function apply(client: Client, message: any)
-	if message.type == "sync" then
+	if message.type == "welcome" then
+		client.mount = message.mount
+	elseif message.type == "sync" then
 		client.byId = {}
-		client.root = decodeNode(client, message.root, nil)
+		if client.mount == "ServerStorage" then
+			local gameRoot: Mirror = {
+				id = "__game__",
+				name = "game",
+				className = "DataModel",
+				properties = {},
+				children = {},
+				parent = nil,
+			}
+			local serverStorage: Mirror = {
+				id = "__ServerStorage__",
+				name = "ServerStorage",
+				className = "ServerStorage",
+				properties = {},
+				children = {},
+				parent = gameRoot,
+			}
+			table.insert(gameRoot.children, serverStorage)
+			table.insert(serverStorage.children, decodeNode(client, message.root, serverStorage))
+			client.root = gameRoot
+		else
+			client.root = decodeNode(client, message.root, nil)
+		end
 	elseif message.type == "patch" then
 		for _, id in message.removed do
 			local node = assert(client.byId[id], "removed an unknown id " .. id)
@@ -176,9 +207,9 @@ local function apply(client: Client, message: any)
 	end
 end
 
-local function connect(): Client
-	local socket = net.socket(`ws://127.0.0.1:{PORT}`)
-	local client: Client = { socket = socket, queue = {}, byId = {}, root = nil, revision = 0 }
+local function connect(targetPort: number?): Client
+	local socket = net.socket(`ws://127.0.0.1:{targetPort or PORT}`)
+	local client: Client = { socket = socket, queue = {}, byId = {}, root = nil, mount = nil, revision = 0 }
 	socket:send(serde.encode("json", {
 		type = "hello",
 		protocol = 1,
@@ -261,16 +292,44 @@ local function compare(mirror: Mirror, node: Snapshot, where: string, out: { str
 	end
 end
 
-local function inSync(client: Client): (boolean, string?)
-	local disk = snapshotLib.fromProject(PROJECT)
+local function mountedMirror(client: Client, disk: Snapshot): (Mirror?, string)
+	local root = assert(client.root)
+	if client.mount == "ServerStorage" then
+		for _, svc in root.children do
+			if svc.name == "ServerStorage" then
+				for _, child in svc.children do
+					if child.name == disk.name then
+						return child, "ServerStorage." .. disk.name
+					end
+				end
+			end
+		end
+		return nil, "ServerStorage." .. disk.name
+	end
+	return root, "game"
+end
+
+local function inSync(client: Client, projectFile: string?): (boolean, string?)
+	local files = vfsLib.new()
+	local disk = snapshotLib.fromProject(projectFile or PROJECT, files)
+	local target, label = mountedMirror(client, disk)
+	if not target then
+		return false, `missing {label} in mirror`
+	end
 	local diffs: { string } = {}
-	compare(assert(client.root), disk, "game", diffs)
+	compare(target, disk, label, diffs)
 	return #diffs == 0, table.concat(diffs, "; ", 1, math.min(#diffs, 5))
+end
+
+local function expectedSourcemap(projectFile: string): string
+	local files = vfsLib.new()
+	local disk, proj = snapshotLib.fromProject(projectFile, files)
+	return sourcemapLib.encode(disk, proj.folder, { includeNonScripts = true, absolute = false }, files)
 end
 
 local client = connect()
 local welcome = waitFor(client, "welcome", 5)
-check("welcome", welcome ~= nil and welcome.protocol == 1)
+check("welcome", welcome ~= nil and welcome.protocol == 1 and welcome.mount == "game")
 local sync = waitFor(client, "sync", 5)
 check("full sync on connect", sync ~= nil)
 local okSync, syncDiff = inSync(client)
@@ -278,6 +337,11 @@ check(
 	`mirror equals the files after the sync ({snapshotLib.count((snapshotLib.fromProject(PROJECT)))} instances)`,
 	okSync,
 	syncDiff
+)
+check(
+	"serve writes sourcemap.json in the project folder at start",
+	fs.isFile(ROOT .. "/sourcemap.json")
+		and fs.readFile(ROOT .. "/sourcemap.json") == expectedSourcemap(PROJECT)
 )
 
 local latencies: { number } = {}
@@ -332,6 +396,11 @@ scenario("add a script", function()
 end, function(patch)
 	return #patch.added == 1
 end)
+check(
+	"serve updates sourcemap.json when a script is added",
+	fs.isFile(ROOT .. "/sourcemap.json")
+		and fs.readFile(ROOT .. "/sourcemap.json") == expectedSourcemap(PROJECT)
+)
 
 scenario("add a folder with scripts", function()
 	write("src/shared/Pack/A.luau", "return 'a'\n")
@@ -617,8 +686,134 @@ do
 		stopped and not pcall(net.request, `http://127.0.0.1:{PORT}/status`)
 	)
 end
+
+-- Model project serve (non-DataModel root mounted under ServerStorage) + --sourcemap + --no-sourcemap.
+do
+	local MODEL_PORT = PORT + 1
+	local MODEL_ROOT = WORK .. "/model"
+	local MODEL_PROJECT = MODEL_ROOT .. "/model.project.json"
+	local CUSTOM_SM = WORK .. "/custom-sourcemap.json"
+	fs.copy("tests/fixtures/full", MODEL_ROOT)
+
+	local modelArgs = { "serve", MODEL_PROJECT, "--port", tostring(MODEL_PORT), "--sourcemap", CUSTOM_SM }
+	local modelServer = if EXE
+		then process.create(EXE, modelArgs)
+		else process.create("lune", { "run", "src/main.luau", table.unpack(modelArgs) })
+
+	local function stopModel()
+		local req: net.FetchParams = { url = `http://127.0.0.1:{MODEL_PORT}/stop`, method = "POST" }
+		pcall(net.request, req)
+		local s = os.clock()
+		while os.clock() - s < 3 do
+			local ok = pcall(net.request, `http://127.0.0.1:{MODEL_PORT}/status`)
+			if not ok then
+				break
+			end
+			task.wait(0.05)
+		end
+		modelServer:kill()
+	end
+
+	local mStart = os.clock()
+	local mReady = false
+	while os.clock() - mStart < 20 do
+		local ok, res = pcall(net.request, `http://127.0.0.1:{MODEL_PORT}/status`)
+		if ok and res.ok then
+			mReady = true
+			break
+		end
+		task.wait(0.05)
+	end
+	check("model serve starts and answers /status", mReady)
+	if mReady then
+		local mClient = connect(MODEL_PORT)
+		local mWelcome = waitFor(mClient, "welcome", 5)
+		check(
+			"model serve welcome has mount=ServerStorage",
+			mWelcome ~= nil and mWelcome.mount == "ServerStorage"
+		)
+		local mSync = waitFor(mClient, "sync", 5)
+		check("model serve sends full sync", mSync ~= nil)
+		local okModelSync, modelDiff = inSync(mClient, MODEL_PROJECT)
+		check("model serve mirror equals the files under ServerStorage", okModelSync, modelDiff)
+		check(
+			"serve --sourcemap writes custom path and skips default sourcemap.json",
+			fs.isFile(CUSTOM_SM)
+				and fs.readFile(CUSTOM_SM) == expectedSourcemap(MODEL_PROJECT)
+				and not fs.isFile(MODEL_ROOT .. "/sourcemap.json")
+		)
+
+		fs.writeFile(MODEL_ROOT .. "/src/shared/Util.luau", "return 'model-edited'\n")
+		local mPatch1 = waitFor(mClient, "patch", 5)
+		task.wait(0.3)
+		while waitFor(mClient, "patch", 0) do
+		end
+		local okM1, diffM1 = inSync(mClient, MODEL_PROJECT)
+		check("model serve patches script edit", mPatch1 ~= nil and okM1, diffM1)
+
+		fs.writeFile(MODEL_ROOT .. "/src/shared/ModelAdded.luau", "return 42\n")
+		local mPatch2 = waitFor(mClient, "patch", 5)
+		task.wait(0.3)
+		while waitFor(mClient, "patch", 0) do
+		end
+		local okM2, diffM2 = inSync(mClient, MODEL_PROJECT)
+		check(
+			"model serve patches added script and updates custom sourcemap",
+			mPatch2 ~= nil and okM2 and fs.readFile(CUSTOM_SM) == expectedSourcemap(MODEL_PROJECT),
+			diffM2
+		)
+
+		local mText = fs.readFile(MODEL_PROJECT)
+		fs.writeFile(MODEL_PROJECT, (string.gsub(mText, '"Max": 3', '"Max": 9')))
+		local mPatch3 = waitFor(mClient, "patch", 5)
+		task.wait(0.3)
+		while waitFor(mClient, "patch", 0) do
+		end
+		local okM3, diffM3 = inSync(mClient, MODEL_PROJECT)
+		check("model serve patches model.project.json attribute edit", mPatch3 ~= nil and okM3, diffM3)
+
+		pcall(mClient.socket.close, mClient.socket)
+	end
+	stopModel()
+
+	-- Verify --no-sourcemap writes no sourcemap.json.
+	local NOSMAP_PORT = PORT + 2
+	local NOSMAP_ROOT = WORK .. "/nosmap"
+	fs.copy("tests/fixtures/full", NOSMAP_ROOT)
+	local noArgs =
+		{ "serve", NOSMAP_ROOT .. "/model.project.json", "--port", tostring(NOSMAP_PORT), "--no-sourcemap" }
+	local noServer = if EXE
+		then process.create(EXE, noArgs)
+		else process.create("lune", { "run", "src/main.luau", table.unpack(noArgs) })
+	local nStart = os.clock()
+	local nReady = false
+	while os.clock() - nStart < 20 do
+		local ok, res = pcall(net.request, `http://127.0.0.1:{NOSMAP_PORT}/status`)
+		if ok and res.ok then
+			nReady = true
+			break
+		end
+		task.wait(0.05)
+	end
+	check(
+		"serve --no-sourcemap writes no sourcemap.json",
+		nReady and not fs.isFile(NOSMAP_ROOT .. "/sourcemap.json")
+	)
+	local stopReq: net.FetchParams = { url = `http://127.0.0.1:{NOSMAP_PORT}/stop`, method = "POST" }
+	pcall(net.request, stopReq)
+	local nWait = os.clock()
+	while os.clock() - nWait < 3 do
+		if not pcall(net.request, `http://127.0.0.1:{NOSMAP_PORT}/status`) then
+			break
+		end
+		task.wait(0.05)
+	end
+	noServer:kill()
+end
+
 if failures > 0 then
-	finish(1)
+	print(`SERVE FAILED: {failures} check(s)`)
+	process.exit(1)
 end
 print("SERVE OK")
 process.exit(0)

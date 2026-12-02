@@ -4,6 +4,7 @@
 local fs = require("@lune/fs")
 local process = require("@lune/process")
 
+local cli = require("../src/cli")
 local dom = require("../src/lib/dom")
 local glob = require("../src/lib/glob")
 local jsonc = require("../src/lib/jsonc")
@@ -157,6 +158,13 @@ check(
 	"place needs a DataModel",
 	not okPlace
 		and string.find(tostring(errPlace), "needs a project whose tree is a DataModel", 1, true) ~= nil
+)
+
+local pluginsFolder = cli.studioPluginsFolder()
+check(
+	"studioPluginsFolder returns Plugins path",
+	pluginsFolder == nil or pathLib.fileName(pluginsFolder) == "Plugins",
+	tostring(pluginsFolder)
 )
 
 print(`{passed} passed, {failed} failed`)
