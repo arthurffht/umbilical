@@ -24,6 +24,52 @@ and the Studio plugin. This file is the working plan and the log of results.
   `tests/studio/studio-hidden.ps1`), prints the process id, waits for it, exits with its code.
 - `open <file> [line]`: opens a file in the user's editor (`UMBILICAL_EDITOR`, else VS Code if installed, else the
   OS default).
+- `tray <name>` (item 8): shows the status icon until stdin closes. Reads one JSON line per state change on stdin
+  (`{"state":"synced","project":"Subframe","port":34873,"clients":1,"revision":42,"error":null}`, states `waiting`,
+  `syncing`, `synced`, `error`); prints one line per menu choice on stdout (`stop`, `open-folder`, `open-editor`,
+  `copy-port`). Prints `ready` once the icon is shown, or `unavailable|<reason>` and exits 0 when there is no
+  desktop session (CI, SSH), so serve never depends on it.
+
+## Icons and the status indicator (items 7 and 8, asked 2026-12-02)
+**Item 7: every executable has its own icon, never a generic one.**
+- Sources: `assets/icon.svg` is a light glyph on a transparent background, invisible on light surfaces. Add
+  `assets/app-icon.svg` (the glyph on a dark rounded tile, padded to the macOS grid) for files and windows, and
+  `assets/tray.svg` (a simplified glyph that stays readable at 16 px) for the status icon.
+- `scripts/icons.luau` rasterizes them with resvg (pinned release, sha256-checked, shared in the tools cache like
+  Zig) and writes committed outputs, so normal builds need no extra tool:
+  - `assets/generated/umbilical.ico` (16, 20, 24, 32, 40, 48, 64, 256 px, PNG entries), written by Luau;
+  - `assets/generated/umbilical.icns` (16 to 1024 px including @2x, PNG entries), written by Luau;
+  - tray PNGs at 16/20/24/32 px (Windows light and dark taskbar, one per state) and the macOS template image.
+- Windows:
+  - `umbilical.exe` gets the icon and a VERSIONINFO (product name "Umbilical", version, description), so Explorer,
+    the taskbar and Task Manager show "Umbilical" with its icon instead of Lune's.
+  - `lune build` writes its payload after the PE image, so `scripts/exe.luau` cuts the payload off, sets the
+    resources (`umbilical-native resources <exe> <ico> <version>` through BeginUpdateResource), and appends the
+    payload again. Lune reads its payload from the end of the file, so it must still run: tested by `--exe`.
+  - `umbilical-native.exe` gets the same icon and version from a `.rc` file compiled by Zig.
+- macOS:
+  - A bare command-line binary has no icon in Finder or in the Dock; that is normal for a CLI and cannot survive
+    Rokit's download anyway. Its visible identity is the helper.
+  - The helper is extracted as a minimal app bundle, `~/Library/Caches/Umbilical/Umbilical.app` (Info.plist with
+    `LSUIElement`, `Umbilical.icns`, ad hoc signed), so the menu bar item, notifications and Activity Monitor show
+    "Umbilical" with its icon.
+- Check: a unit step reads the built `umbilical.exe` resources (icon group and version strings) and the bundle's
+  Info.plist and icns; the planner shows the rendered icons at every size for review before they are committed.
+
+**Item 8: a status icon while Umbilical runs.**
+- `umbilical serve` (and `build --watch`, `sourcemap --watch`) start `umbilical-native tray` and send it every
+  state change. Windows: an icon in the notification area (Shell_NotifyIcon). macOS: a menu bar item
+  (NSStatusItem, template image so it follows light and dark menu bars).
+- Icon: the glyph with a state mark: none when in sync, animated or dotted while syncing, amber when waiting for
+  Studio, red on a project error. Tooltip (Windows) and menu header (macOS): "Umbilical: Subframe, port 34873,
+  1 Studio connected, in sync (r42)".
+- Menu: Open project folder, Open in editor, Copy port, Stop server. Optional notification when the project breaks
+  and when it builds again (off by default, `--notify`).
+- One icon per running server. `--no-tray` and `UMBILICAL_NO_TRAY=1` turn it off; it is off in CI and over SSH,
+  and a missing or crashing helper never stops serve.
+- Tests: `tests/native.luau` drives `tray` in a test mode that echoes each applied state and accepts simulated menu
+  clicks on stdin; `tests/serve.luau` checks that serve sends the states and obeys `stop`. Seeing the real icon
+  is a manual check on Windows and on the rented Mac.
 
 ## Work items
 | # | Item | Who | Status |
@@ -33,7 +79,9 @@ and the Studio plugin. This file is the working plan and the log of results.
 | 3 | Speed (phase 6): `tests/bench.luau`, profiling, incremental snapshot in serve | E | done (build within Lune start-up of Rojo on small projects; Adonis build still slower) |
 | 4 | Plugin: port bug, bug audit, interface and design, new features, Studio tests | E | done: port fix, 7 review bugs, UI polish, pause/resume, history, errors tab, disable sync; open-in-editor left for later |
 | 5 | Bug hunt over the whole code base (read only), then fixes (`docs/phase5-review.md`) | Claude Sonnet review, E fixes | review done (25 findings); fixes in batches A and B |
-| 6 | Review, mutations, docs, release v0.4.0 | P | |
+| 7 | Icons: app icon, `.ico` and `.icns`, resources in `umbilical.exe` and the helper, macOS helper bundle | E (Claude Sonnet once Gemini's quota ends) | planned |
+| 8 | Status icon: notification area (Windows) and menu bar (macOS) while serve or a watch runs | E (same) | planned, after 7 |
+| 6 | Review, mutations, docs, release v0.4.0 (after 7 and 8) | P | |
 
 ## Gates
 - Windows: `lune run scripts/check.luau --exe --studio` and `lune run tests/parity.luau --corpus --strict` green.
@@ -42,6 +90,8 @@ and the Studio plugin. This file is the working plan and the log of results.
   47 ms documented if it keeps a small project slower); change-to-patch p95 under 100 ms on a generated 5,000-file
   project.
 - Plugin: every new feature and fixed bug has a step in `tests/studio.luau` (real hidden Studio).
+- Icons and status: `umbilical.exe` shows the Umbilical icon and name in Explorer and Task Manager; serve shows the
+  status icon with the right state on Windows; on macOS the CI builds the bundle and the tray test mode passes.
 - Not verifiable here: Studio on a Mac. Decided (2026-12-02): GitHub-hosted macOS runners (Apple M1, free for public
   repositories) run every non-Studio test on each push; the Studio tests run on a rented cloud Mac once per release.
 
