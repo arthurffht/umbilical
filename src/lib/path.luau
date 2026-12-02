@@ -10,7 +10,24 @@ function path.isAbsolute(value: string): boolean
 	return string.find(value, "^%a:[/\\]") ~= nil or string.find(value, "^[/\\]") ~= nil
 end
 
--- Slashes forward, `.` and `..` resolved, no trailing slash (except a drive root, "C:/").
+local function uncPrefix(slashed: string): (string, string)
+	local uncTag, uncServer, uncShare, uncTail =
+		string.match(slashed, "^//%?/([Uu][Nn][Cc])/([^/]+)/([^/]+)(.*)$")
+	if uncTag and uncServer and uncShare and uncTail then
+		return `//?/{uncTag}/{uncServer}/{uncShare}/`, uncTail
+	end
+	local server, share, tail = string.match(slashed, "^//([^/]+)/([^/]+)(.*)$")
+	if server and share and tail then
+		return `//{server}/{share}/`, tail
+	end
+	local host, hostTail = string.match(slashed, "^//([^/]+)(.*)$")
+	if host and hostTail then
+		return `//{host}/`, hostTail
+	end
+	return "/", string.sub(slashed, 2)
+end
+
+-- Slashes forward, `.` and `..` resolved, no trailing slash (except a drive/UNC root, "C:/" or "//server/share/").
 function path.normalize(value: string): string
 	local slashed = string.gsub(value, "\\", "/")
 	local prefix = ""
@@ -20,8 +37,12 @@ function path.normalize(value: string): string
 		prefix = string.upper(string.sub(drive, 1, 1)) .. ":/"
 		rest = string.sub(slashed, 4)
 	elseif string.sub(slashed, 1, 1) == "/" then
-		prefix = "/"
-		rest = string.sub(slashed, 2)
+		if string.sub(slashed, 2, 2) == "/" and string.sub(slashed, 3, 3) ~= "/" then
+			prefix, rest = uncPrefix(slashed)
+		else
+			prefix = "/"
+			rest = string.sub(slashed, 2)
+		end
 	end
 	local parts: { string } = {}
 	for part in string.gmatch(rest, "[^/]+") do
@@ -62,6 +83,11 @@ function path.parent(value: string): string
 		return "/"
 	elseif string.match(parent, "^%a:$") then
 		return parent .. "/"
+	elseif string.sub(parent, 1, 2) == "//" then
+		local root = uncPrefix(value)
+		if #parent < #root then
+			return root
+		end
 	end
 	return parent
 end
