@@ -13,6 +13,7 @@ local task = require("@lune/task")
 
 local pathLib = require("../src/lib/path")
 local snapshotLib = require("../src/lib/snapshot")
+local values = require("../src/lib/values")
 local wire = require("../src/lib/wire")
 
 type Snapshot = snapshotLib.Snapshot
@@ -229,6 +230,10 @@ local function compare(mirror: Mirror, node: Snapshot, where: string, out: { str
 		return
 	end
 	for name, value in node.properties do
+		-- Not sent: a plugin cannot set it (the place file carries it).
+		if not values.isScriptable(node.className, name) then
+			continue
+		end
 		if not wire.equal(mirror.properties[name], value) then
 			table.insert(out, `{where}.{name} differs`)
 		end
@@ -379,6 +384,18 @@ end)
 noPatch("file outside the tree sends nothing", function()
 	write("notes.md", "not part of the project\n")
 end)
+noPatch("a NotScriptable property change sends nothing", function()
+	local text = fs.readFile(PROJECT)
+	fs.writeFile(
+		PROJECT,
+		(string.gsub(text, '"UseFixedSimulation": "Enabled"', '"UseFixedSimulation": "Disabled"'))
+	)
+end)
+do
+	local state = status()
+	local listed = state and table.find(state.rebuildNeeded, "game.Workspace.UseFixedSimulation") ~= nil
+	check("/status says the place needs a rebuild for it", listed == true, serde.encode("json", state))
+end
 
 local second = connect()
 check("second client gets the hello reply", waitFor(second, "welcome", 5) ~= nil)

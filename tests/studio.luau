@@ -2,9 +2,11 @@
 -- The Studio plugin against a real Roblox Studio, through Studio's official command-line interface (RunScript
 -- task, hidden windows; tests/studio/studio-hidden.ps1).
 --
---   lune run tests/studio.luau [--show] [--exe <umbilical.exe>]
+--   lune run tests/studio.luau [--show] [--exe <umbilical.exe>] [--project <file.project.json>]
 --
--- 1. Builds a test place that differs from the files: a script missing, a stale Source, an unknown instance inside
+-- --project tests a copy of another project (e.g. Subframe) instead of tests/fixtures/full, with generic changes.
+--
+-- 1. Builds a test place that differs from the files: a module missing, a stale Source, an unknown instance inside
 --    a $path folder (must go) and one in Workspace (must stay, Workspace ignores unknown instances).
 -- 2. Installs the plugin, starts `umbilical serve` on a test port that the place pins (Workspace.UmbilicalPort),
 --    and opens the place in Studio with tests/studio/runner.luau.
@@ -24,6 +26,7 @@ local task = require("@lune/task")
 local dom = require("../src/lib/dom")
 local pathLib = require("../src/lib/path")
 local snapshotLib = require("../src/lib/snapshot")
+local values = require("../src/lib/values")
 local wire = require("../src/lib/wire")
 
 type Snapshot = snapshotLib.Snapshot
@@ -35,7 +38,7 @@ local SERVER_PORT = 34995
 local HARNESS_PORT = 34996
 local WORK = pathLib.absolute("build/studio-test")
 local ROOT = WORK .. "/full"
-local PROJECT = ROOT .. "/default.project.json"
+
 local PLACE = WORK .. "/Test.rbxl"
 
 local failures = 0
@@ -52,32 +55,75 @@ end
 
 -- 1. Files and place ---------------------------------------------------------------------------------------------
 
+-- `--project <file>`: test that project (copied, so its files can be changed) instead of the fixture.
+local projectIndex = table.find(process.args, "--project")
+local SOURCE_PROJECT = if projectIndex then pathLib.absolute(process.args[projectIndex + 1]) else nil
+local FIXTURE = SOURCE_PROJECT == nil
+local PROJECT = ROOT
+	.. "/"
+	.. (if SOURCE_PROJECT then pathLib.fileName(SOURCE_PROJECT) else "default.project.json")
+
 if fs.isDir(WORK) then
 	fs.removeDir(WORK)
 end
 fs.writeDir(WORK)
-fs.copy("tests/fixtures/full", ROOT)
--- Pin the test port in the place (and keep it pinned through every sync).
-local projectText = fs.readFile(PROJECT)
-projectText = string.gsub(
-	projectText,
-	'"Workspace": {\n\t\t\t"%$properties"',
-	`"Workspace": \{\n\t\t\t"$attributes": \{ "UmbilicalPort": {SERVER_PORT} },\n\t\t\t"$properties"`
-)
-fs.writeFile(PROJECT, projectText)
+if SOURCE_PROJECT then
+	-- Everything next to the project file except hidden folders and build output.
+	fs.writeDir(ROOT)
+	local folder = pathLib.parent(SOURCE_PROJECT)
+	for _, entry in fs.readDir(folder) do
+		if string.sub(entry, 1, 1) ~= "." and entry ~= "build" then
+			fs.copy(folder .. "/" .. entry, ROOT .. "/" .. entry)
+		end
+	end
+else
+	fs.copy("tests/fixtures/full", ROOT)
+end
 
+-- The place differs from the files: the first ModuleScript inside a $path folder is missing, the second has a stale
+-- Source, that folder holds an unknown instance, and Workspace holds one too (kept: it ignores unknown instances).
+-- The place pins the test port (Workspace.UmbilicalPort), so no other Studio syncs from this server.
+type Candidate = { names: { string }, node: Snapshot }
+local candidates: { Candidate } = {}
+local function collect(node: Snapshot, names: { string }, strict: boolean)
+	if node.className == "ModuleScript" and strict and #candidates < 2 then
+		table.insert(candidates, { names = names, node = node })
+	end
+	for _, child in node.children do
+		local childNames = table.clone(names)
+		table.insert(childNames, child.name)
+		collect(child, childNames, not node.ignoreUnknownInstances)
+	end
+end
 local placeRoot = snapshotLib.fromProject(PROJECT)
+collect(placeRoot, {}, false)
+assert(#candidates == 2, "the project needs two ModuleScripts inside $path folders")
+
 local game = roblox.deserializePlace(dom.serialize(placeRoot, "rbxl"))
-local shared = (game :: any):GetService("ReplicatedStorage").Shared
-shared.Util:Destroy()
-shared.Config.Source = "return 'stale source from an old build'"
+local function find(names: { string }): roblox.Instance
+	local current: roblox.Instance = game
+	for _, name in names do
+		current = assert(current:FindFirstChild(name), "not in the place: " .. table.concat(names, "."))
+	end
+	return current
+end
+local missing = find(candidates[1].names)
+local container = assert(missing.Parent)
+missing:Destroy()
+local staleScript = find(candidates[2].names);
+(staleScript :: any).Source = "return 'stale source from an old build'"
 local stale = roblox.Instance.new("Folder")
 stale.Name = "Stale"
-stale.Parent = shared
+stale.Parent = container
+local workspaceService = (game :: any):GetService("Workspace")
 local keep = roblox.Instance.new("Part")
 keep.Name = "KeepMe"
-keep.Parent = (game :: any):GetService("Workspace")
+keep.Parent = workspaceService
+workspaceService:SetAttribute("UmbilicalPort", SERVER_PORT)
 fs.writeFile(PLACE, roblox.serializePlace(game))
+print(
+	`place: {table.concat(candidates[1].names, ".")} removed, {table.concat(candidates[2].names, ".")} stale, Stale added`
+)
 
 -- 2. Plugin, server, harness -------------------------------------------------------------------------------------
 
@@ -152,7 +198,10 @@ startServer()
 local function skeleton(node: Snapshot): any
 	local properties: { string } = {}
 	for name in node.properties do
-		table.insert(properties, name)
+		-- NotScriptable properties come from the place file; Studio scripts can neither set nor read them.
+		if values.isScriptable(node.className, name) then
+			table.insert(properties, name)
+		end
 	end
 	local children = {}
 	for _, child in node.children do
@@ -199,6 +248,9 @@ local function compare(
 		return
 	end
 	for name, value in node.properties do
+		if not values.isScriptable(node.className, name) then
+			continue
+		end
 		local expected = wire.encode(value, name)
 		local actual = report.properties[name]
 		local same = close(expected, actual)
@@ -240,7 +292,7 @@ local function write(file: string, contents: string)
 	fs.writeFile(full, contents)
 end
 
-local steps: { Step } = {
+local fixtureSteps: { Step } = {
 	{ name = "first sync fixes the place (missing script, stale Source, unknown instance)" },
 	{
 		name = "edit a script",
@@ -289,6 +341,32 @@ local steps: { Step } = {
 		end,
 	},
 }
+
+-- With --project: changes next to the second module's file (no knowledge of that project needed).
+local scriptFile = candidates[2].node.relevantPaths[1]
+local newFile = pathLib.join(pathLib.parent(scriptFile), "UmbilicalStudioTest.luau")
+local projectSteps: { Step } = {
+	{ name = "first sync fixes the place (missing script, stale Source, unknown instance)" },
+	{
+		name = "edit a script",
+		mutate = function()
+			fs.writeFile(scriptFile, fs.readFile(scriptFile) .. "\n-- edited by tests/studio.luau\n")
+		end,
+	},
+	{
+		name = "add a script",
+		mutate = function()
+			fs.writeFile(newFile, "return 'added by tests/studio.luau'\n")
+		end,
+	},
+	{
+		name = "delete that script",
+		mutate = function()
+			fs.removeFile(newFile)
+		end,
+	},
+}
+local steps: { Step } = if FIXTURE then fixtureSteps else projectSteps
 
 local current: any = { ready = false }
 local reports: { [number]: any } = {}

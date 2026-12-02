@@ -109,6 +109,27 @@ function values.datatype(className: string, propName: string): string?
 	return nil
 end
 
+-- Whether a Studio plugin can set the property. NotScriptable ones (Workspace.UseFixedSimulation, ...) only come
+-- from the place file that `build` writes. Attributes and tags have their own API.
+function values.isScriptable(className: string, propName: string): boolean
+	if propName == values.ATTRIBUTES or propName == values.TAGS then
+		return true
+	end
+	local current: string? = className
+	while current do
+		local class = db:GetClass(current)
+		if not class then
+			return true
+		end
+		local prop = class.Properties[propName]
+		if prop then
+			return table.find(prop.Tags, "NotScriptable") == nil
+		end
+		current = class.Superclass
+	end
+	return true
+end
+
 function values.isService(className: string): boolean
 	local class = db:GetClass(className)
 	return class ~= nil and table.find(class.Tags, "Service") ~= nil

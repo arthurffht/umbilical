@@ -5,7 +5,7 @@
 	"tree": {
 		"$className": "DataModel",
 		"Workspace": {
-			"$properties": { "Gravity": 100, "StreamingEnabled": true },
+			"$properties": { "Gravity": 100, "StreamingEnabled": true, "UseFixedSimulation": "Enabled" },
 			"Rotated": {
 				"$className": "Part",
 				"$properties": {

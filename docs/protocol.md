@@ -60,7 +60,9 @@ A node:
   and parent.
 - `ignoreUnknownInstances` (only present when true) means: keep instances found in Studio that the tree does not
   list (project nodes without `$path` have it, as in Rojo). Otherwise the client removes them.
-- Properties not listed keep their default value.
+- Properties not listed keep their default value. Properties a plugin cannot set (`NotScriptable` in the reflection
+  database, e.g. `Workspace.UseFixedSimulation`) are never sent: the place file built from the project carries them.
+  When one changes in the files, the server logs it and lists it in `GET /status` under `rebuildNeeded`.
 
 ### patch
 ```json

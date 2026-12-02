@@ -5,6 +5,7 @@
 -- diff.
 
 local snapshotLib = require("./snapshot")
+local values = require("./values")
 local wire = require("./wire")
 
 type Snapshot = snapshotLib.Snapshot
@@ -21,6 +22,9 @@ export type Patch = {
 	removed: { string },
 	added: { { parentId: string, node: any } },
 	updated: { { id: string, changed: { [string]: any }, reset: { string } } },
+	-- Changed properties a plugin cannot set (NotScriptable), as "game.Workspace.Prop": not sent; the place file
+	-- has to be rebuilt.
+	unsyncable: { string },
 }
 
 local function newId(self: Tree): string
@@ -41,11 +45,14 @@ function tree.new(root: Snapshot): Tree
 	return self
 end
 
--- A node and its subtree as sent to clients. The root of a DataModel project is "game".
+-- A node and its subtree as sent to clients. The root of a DataModel project is "game". Properties a plugin cannot
+-- set are left out (the place file built from the project already has them).
 function tree.encodeNode(self: Tree, node: Snapshot): { [string]: any }
 	local properties: { [string]: any } = {}
 	for name, value in node.properties do
-		properties[name] = wire.encode(value, name)
+		if values.isScriptable(node.className, name) then
+			properties[name] = wire.encode(value, name)
+		end
 	end
 	local children = {}
 	for _, child in node.children do
@@ -65,7 +72,14 @@ function tree.isEmpty(patch: Patch): boolean
 	return #patch.removed == 0 and #patch.added == 0 and #patch.updated == 0
 end
 
-local function diffNode(self: Tree, old: Snapshot, new: Snapshot, ids: { [Snapshot]: string }, patch: Patch)
+local function diffNode(
+	self: Tree,
+	old: Snapshot,
+	new: Snapshot,
+	ids: { [Snapshot]: string },
+	patch: Patch,
+	where: string
+)
 	local id = self.ids[old]
 	ids[new] = id
 
@@ -73,14 +87,22 @@ local function diffNode(self: Tree, old: Snapshot, new: Snapshot, ids: { [Snapsh
 	local any = false
 	for name, value in new.properties do
 		if not wire.equal(value, old.properties[name]) then
-			changed[name] = wire.encode(value, name)
-			any = true
+			if values.isScriptable(new.className, name) then
+				changed[name] = wire.encode(value, name)
+				any = true
+			else
+				table.insert(patch.unsyncable, `{where}.{name}`)
+			end
 		end
 	end
 	local reset: { string } = {}
 	for name in old.properties do
 		if new.properties[name] == nil then
-			table.insert(reset, name)
+			if values.isScriptable(new.className, name) then
+				table.insert(reset, name)
+			else
+				table.insert(patch.unsyncable, `{where}.{name}`)
+			end
 		end
 	end
 	table.sort(reset)
@@ -101,7 +123,7 @@ local function diffNode(self: Tree, old: Snapshot, new: Snapshot, ids: { [Snapsh
 	for _, child in new.children do
 		local bucket = buckets[child.name .. "\0" .. child.className]
 		if bucket and #bucket > 0 then
-			diffNode(self, table.remove(bucket, 1) :: Snapshot, child, ids, patch)
+			diffNode(self, table.remove(bucket, 1) :: Snapshot, child, ids, patch, `{where}.{child.name}`)
 		else
 			table.insert(patch.added, { parentId = id, node = child })
 		end
@@ -124,9 +146,9 @@ function tree.update(self: Tree, newRoot: Snapshot): Patch?
 		assign(self, newRoot)
 		return nil
 	end
-	local patch: Patch = { removed = {}, added = {}, updated = {} }
+	local patch: Patch = { removed = {}, added = {}, updated = {}, unsyncable = {} }
 	local ids: { [Snapshot]: string } = {}
-	diffNode(self, old, newRoot, ids, patch)
+	diffNode(self, old, newRoot, ids, patch, "game")
 	self.ids = ids
 	for _, addition in patch.added do
 		local node = addition.node :: Snapshot

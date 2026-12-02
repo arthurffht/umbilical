@@ -118,6 +118,8 @@ function serve.run(projectPath: string, options: Options)
 	local revision = 1
 	local lastError: string? = nil
 	local warnings: { string } = {}
+	-- Properties changed in the files that a plugin cannot set: Studio keeps the old value until the place is rebuilt.
+	local rebuildNeeded: { string } = {}
 	longSources(root, "game", warnings)
 	for _, warning in warnings do
 		log("warning: " .. warning)
@@ -179,6 +181,7 @@ function serve.run(projectPath: string, options: Options)
 			clients = list,
 			lastError = lastError,
 			warnings = warnings,
+			rebuildNeeded = rebuildNeeded,
 		}
 	end
 
@@ -368,6 +371,15 @@ function serve.run(projectPath: string, options: Options)
 		local patch = tree.update(served, newRoot)
 		local _, newProject = pcall(projectLib.load, projectPath, nil)
 		relevant = relevantSet(newRoot, if type(newProject) == "table" then newProject else project)
+		local unsyncable: { string } = if patch then patch.unsyncable else {}
+		for _, property in unsyncable do
+			if not table.find(rebuildNeeded, property) then
+				table.insert(rebuildNeeded, property)
+				log(
+					`warning: {property} changed, but Studio does not let plugins set it: rebuild the place to apply it`
+				)
+			end
+		end
 		if patch and tree.isEmpty(patch) then
 			return
 		end

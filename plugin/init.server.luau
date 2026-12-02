@@ -9,7 +9,7 @@ local RunService = game:GetService("RunService")
 local Apply = require(script.Apply)
 
 local PROTOCOL = 1
-local VERSION = "0.1.0"
+local VERSION = "0.1.1"
 local DEFAULT_PORT = 34873
 local RETRY_SECONDS = 2
 local REFUSED_RETRY_SECONDS = 10
