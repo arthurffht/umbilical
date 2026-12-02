@@ -1,0 +1,54 @@
+# Multi-line plain scalars
+plain_ml: this is a long
+  plain scalar
+plain_ml_blank: line1
+
+  line2
+plain_ml_two_blanks: line1
+
+
+  line2
+plain_ml_nextline:
+  first line
+  second line
+plain_seq:
+  - item line 1
+    item line 2
+  - single
+plain_flow: [a
+  b, c
+
+  d]
+
+# Compact sequences and mappings inside sequences
+seq_nested:
+  - - 10
+    - 20
+  - - 30
+  - - name: alpha
+      val: 1
+    - name: beta
+      val: 2
+
+# Core tags
+tag_str_num: !!str 5
+tag_str_bool: !!str true
+tag_str_null: !!str null
+tag_str_empty: !!str
+tag_str_ml: !!str 1
+  2
+tag_int: !!int 42
+tag_int_neg: !!int -7
+tag_float_from_int: !!float 42
+tag_float_inf: !!float .inf
+tag_float_neg_inf: !!float -.inf
+tag_float_nan: !!float .nan
+tag_bool_true: !!bool true
+tag_bool_cap: !!bool True
+tag_null_kw: !!null null
+tag_null_tilde: !!null ~
+tag_seq: !!seq [1, 2]
+tag_map: !!map {x: 1}
+tag_verbatim: !<tag:yaml.org,2002:str> 99
+!!str 5: tagged key
+tag_flow_mixed: [!!str 5, !!int 42, !!bool false]

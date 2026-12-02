@@ -48,15 +48,30 @@ local function isDocEnd(text: string, pos: number): boolean
 	return after == nil or after == 32 or after == 9 or after == 10
 end
 
-local function resolvePlainScalar(raw: string, fail: (string) -> never): luaLiteral.Value
-	if raw == "" or raw == "null" or raw == "Null" or raw == "NULL" or raw == "~" then
-		return luaLiteral.nilValue()
-	elseif raw == "true" or raw == "True" or raw == "TRUE" then
-		return luaLiteral.bool(true)
-	elseif raw == "false" or raw == "False" or raw == "FALSE" then
-		return luaLiteral.bool(false)
-	elseif raw == ".nan" or raw == ".NaN" or raw == ".NAN" then
-		return luaLiteral.number(0 / 0)
+local function parseDecimalInt(raw: string, fail: (string) -> never): number?
+	local intSign, intDigits = string.match(raw, "^([+-]?)(%d+)$")
+	if not intDigits then
+		return nil
+	end
+	if intSign ~= "-" then
+		local trimmed = string.match(intDigits, "^0*(.+)$") or "0"
+		if #trimmed > 16 or (#trimmed == 16 and trimmed > "9007199254740992") then
+			fail(`the integer '{raw}' cannot be losslessly converted into a Luau number`)
+		end
+	end
+	local num = tonumber(raw)
+	if num then
+		if num == 0 then
+			num = 0
+		end
+		return num
+	end
+	return nil
+end
+
+local function parseFloatScalar(raw: string): number?
+	if raw == ".nan" or raw == ".NaN" or raw == ".NAN" then
+		return 0 / 0
 	elseif
 		raw == ".inf"
 		or raw == ".Inf"
@@ -65,9 +80,45 @@ local function resolvePlainScalar(raw: string, fail: (string) -> never): luaLite
 		or raw == "+.Inf"
 		or raw == "+.INF"
 	then
-		return luaLiteral.number(math.huge)
+		return math.huge
 	elseif raw == "-.inf" or raw == "-.Inf" or raw == "-.INF" then
-		return luaLiteral.number(-math.huge)
+		return -math.huge
+	end
+	if
+		string.match(raw, "^[+-]?%d+%.%d*[eE][+-]?%d+$")
+		or string.match(raw, "^[+-]?%d*%.%d+[eE][+-]?%d+$")
+		or string.match(raw, "^[+-]?%d+[eE][+-]?%d+$")
+		or string.match(raw, "^[+-]?%d+%.%d*$")
+		or string.match(raw, "^[+-]?%.%d+$")
+	then
+		local norm = raw
+		if string.sub(norm, 1, 1) == "+" then
+			norm = string.sub(norm, 2)
+		end
+		if string.sub(norm, 1, 1) == "." then
+			norm = "0" .. norm
+		elseif string.sub(norm, 1, 2) == "-." then
+			norm = "-0." .. string.sub(norm, 3)
+		end
+		norm = (string.gsub(norm, "%.([eE])", ".0%1"))
+		if string.sub(norm, -1) == "." then
+			norm ..= "0"
+		end
+		local ok, num = pcall(serde.decode, "json" :: any, norm)
+		if ok and type(num) == "number" then
+			return num
+		end
+	end
+	return nil
+end
+
+local function resolvePlainScalar(raw: string, fail: (string) -> never): luaLiteral.Value
+	if raw == "" or raw == "null" or raw == "Null" or raw == "NULL" or raw == "~" then
+		return luaLiteral.nilValue()
+	elseif raw == "true" or raw == "True" or raw == "TRUE" then
+		return luaLiteral.bool(true)
+	elseif raw == "false" or raw == "False" or raw == "FALSE" then
+		return luaLiteral.bool(false)
 	end
 
 	-- Hexadecimal integer (unsigned in YAML 1.2)
@@ -94,51 +145,56 @@ local function resolvePlainScalar(raw: string, fail: (string) -> never): luaLite
 		return luaLiteral.number(num)
 	end
 
-	-- Decimal integer
-	local intSign, intDigits = string.match(raw, "^([+-]?)(%d+)$")
-	if intDigits then
-		if intSign ~= "-" then
-			local trimmed = string.match(intDigits, "^0*(.+)$") or "0"
-			if #trimmed > 16 or (#trimmed == 16 and trimmed > "9007199254740992") then
-				fail(`the integer '{raw}' cannot be losslessly converted into a Luau number`)
-			end
-		end
-		local num = tonumber(raw)
-		if num then
-			if num == 0 then
-				num = 0
-			end
-			return luaLiteral.number(num)
-		end
+	local intNum = parseDecimalInt(raw, fail)
+	if intNum ~= nil then
+		return luaLiteral.number(intNum)
 	end
 
-	-- Floating-point number
-	if
-		string.match(raw, "^[+-]?%d+%.%d*[eE][+-]?%d+$")
-		or string.match(raw, "^[+-]?%d*%.%d+[eE][+-]?%d+$")
-		or string.match(raw, "^[+-]?%d+[eE][+-]?%d+$")
-		or string.match(raw, "^[+-]?%d+%.%d*$")
-		or string.match(raw, "^[+-]?%.%d+$")
-	then
-		local norm = raw
-		if string.sub(norm, 1, 1) == "+" then
-			norm = string.sub(norm, 2)
-		end
-		if string.sub(norm, 1, 1) == "." then
-			norm = "0" .. norm
-		elseif string.sub(norm, 1, 2) == "-." then
-			norm = "-0." .. string.sub(norm, 3)
-		end
-		norm = (string.gsub(norm, "%.([eE])", ".0%1"))
-		if string.sub(norm, -1) == "." then
-			norm ..= "0"
-		end
-		local ok, num = pcall(serde.decode, "json" :: any, norm)
-		if ok and type(num) == "number" then
-			return luaLiteral.number(num)
-		end
+	local floatNum = parseFloatScalar(raw)
+	if floatNum ~= nil then
+		return luaLiteral.number(floatNum)
 	end
 
+	return luaLiteral.string(raw)
+end
+
+local function resolvePlainScalarWithTag(raw: string, tag: string?, fail: (string) -> never): luaLiteral.Value
+	if tag == nil then
+		return resolvePlainScalar(raw, fail)
+	elseif tag == "!!str" or tag == "!" then
+		return luaLiteral.string(raw)
+	elseif tag == "!!null" then
+		if raw == "null" or raw == "Null" or raw == "NULL" or raw == "~" then
+			return luaLiteral.nilValue()
+		end
+		return fail(`invalid !!null scalar '{raw}'`)
+	elseif tag == "!!bool" then
+		if raw == "true" or raw == "True" or raw == "TRUE" then
+			return luaLiteral.bool(true)
+		elseif raw == "false" or raw == "False" or raw == "FALSE" then
+			return luaLiteral.bool(false)
+		end
+		return fail(`invalid !!bool scalar '{raw}'`)
+	elseif tag == "!!int" then
+		local intNum = parseDecimalInt(raw, fail)
+		if intNum ~= nil then
+			return luaLiteral.number(intNum)
+		end
+		return fail(`invalid !!int scalar '{raw}'`)
+	elseif tag == "!!float" then
+		local floatNum = parseFloatScalar(raw)
+		if floatNum ~= nil then
+			return luaLiteral.number(floatNum)
+		end
+		if string.match(raw, "^[+-]?%d+$") then
+			local norm = if string.sub(raw, 1, 1) == "+" then string.sub(raw, 2) else raw
+			local ok, num = pcall(serde.decode, "json" :: any, norm)
+			if ok and type(num) == "number" then
+				return luaLiteral.number(num)
+			end
+		end
+		return fail(`invalid !!float scalar '{raw}'`)
+	end
 	return luaLiteral.string(raw)
 end
 
@@ -549,17 +605,170 @@ local function parseYaml(contents: string, label: string): luaLiteral.Value
 		end
 	end
 
+	local function expectEndOfLine()
+		skipSpaces()
+		if pos <= len then
+			local b = string.byte(text, pos)
+			if b == 35 then
+				skipRestOfLine()
+			elseif b == 10 then
+				pos += 1
+			else
+				local lineEnd = string.find(text, "\n", pos, true)
+				local snippet = string.sub(
+					text,
+					pos,
+					if lineEnd then math.min(lineEnd - 1, pos + 20) else math.min(len, pos + 20)
+				)
+				fail(`unexpected trailing YAML content near '{snippet}'`)
+			end
+		end
+	end
+
+	local function isIndicatorAt(p: number, code: number): boolean
+		if string.byte(text, p) ~= code then
+			return false
+		end
+		local nb = string.byte(text, p + 1)
+		return nb == nil or nb == 32 or nb == 9 or nb == 10
+	end
+
+	local function normalizeTag(rawTag: string): string
+		if string.sub(rawTag, 1, 2) == "!<" and string.sub(rawTag, -1) == ">" then
+			local inner = string.sub(rawTag, 3, -2)
+			if string.sub(inner, 1, 18) == "tag:yaml.org,2002:" then
+				return "!!" .. string.sub(inner, 19)
+			end
+			return inner
+		end
+		return rawTag
+	end
+
+	local function readTag(inFlow: boolean): string
+		if string.sub(text, pos, pos + 1) == "!<" then
+			local gt = string.find(text, ">", pos + 2, true)
+			local nl = string.find(text, "\n", pos + 2, true)
+			if not gt or (nl and gt > nl) then
+				fail("unterminated verbatim YAML tag")
+			end
+			local gtPos = gt :: number
+			local raw = string.sub(text, pos, gtPos)
+			pos = gtPos + 1
+			return normalizeTag(raw)
+		end
+		local start = pos
+		pos += 1
+		while pos <= len do
+			local c = string.byte(text, pos)
+			if c == 32 or c == 9 or c == 10 or (inFlow and (c == 44 or c == 93 or c == 125)) then
+				break
+			end
+			pos += 1
+		end
+		return string.sub(text, start, pos - 1)
+	end
+
+	local function consumeNodeProperties(inFlow: boolean): string?
+		local tag: string? = nil
+		while pos <= len do
+			if inFlow then
+				skipFlowTrivia()
+			else
+				skipSpaces()
+			end
+			local b = string.byte(text, pos)
+			if b == 38 then -- '&' anchor
+				pos += 1
+				while pos <= len do
+					local ab = string.byte(text, pos)
+					if
+						ab == 32
+						or ab == 9
+						or ab == 10
+						or (inFlow and (ab == 44 or ab == 93 or ab == 125))
+					then
+						break
+					end
+					pos += 1
+				end
+			elseif b == 33 then -- '!' tag
+				if tag ~= nil then
+					fail("duplicate YAML tag on node")
+				end
+				tag = readTag(inFlow)
+			else
+				break
+			end
+		end
+		return tag
+	end
+
 	local parseFlowValue: () -> luaLiteral.Value
 
 	local function parseFlowPlain(stopOnColon: boolean): string
-		local start = pos
+		local parts: { string } = {}
+		local segmentStart = pos
 		local lastNonSpace = pos - 1
 		while pos <= len do
 			local b = string.byte(text, pos)
-			if b == 44 or b == 93 or b == 125 or b == 91 or b == 123 or b == 10 then -- , ] } [ { \n
+			if b == 44 or b == 93 or b == 125 or b == 91 or b == 123 then -- , ] } [ {
 				break
+			elseif b == 10 then -- '\n'
+				if lastNonSpace >= segmentStart then
+					table.insert(parts, string.sub(text, segmentStart, lastNonSpace))
+				end
+				local savedPos = pos
+				local newlines = 0
+				while pos <= len do
+					local c = string.byte(text, pos)
+					if c == 10 then
+						newlines += 1
+						pos += 1
+					elseif c == 32 or c == 9 then
+						pos += 1
+					else
+						break
+					end
+				end
+				local nextB = string.byte(text, pos)
+				local stop = pos > len
+					or nextB == 35
+					or nextB == 44
+					or nextB == 93
+					or nextB == 125
+					or nextB == 91
+					or nextB == 123
+				if not stop and stopOnColon and nextB == 58 then
+					local afterColon = string.byte(text, pos + 1)
+					if
+						afterColon == nil
+						or afterColon == 32
+						or afterColon == 9
+						or afterColon == 10
+						or afterColon == 44
+						or afterColon == 125
+						or afterColon == 93
+					then
+						stop = true
+					end
+				end
+				if stop then
+					pos = savedPos
+					return table.concat(parts)
+				end
+				if newlines == 1 then
+					table.insert(parts, " ")
+				else
+					table.insert(parts, string.rep("\n", newlines - 1))
+				end
+				segmentStart = pos
+				lastNonSpace = pos - 1
 			elseif b == 35 then -- '#' starts comment if preceded by whitespace or at start
-				if pos == start or string.byte(text, pos - 1) == 32 or string.byte(text, pos - 1) == 9 then
+				if
+					pos == segmentStart
+					or string.byte(text, pos - 1) == 32
+					or string.byte(text, pos - 1) == 9
+				then
 					break
 				end
 				pos += 1
@@ -586,7 +795,10 @@ local function parseYaml(contents: string, label: string): luaLiteral.Value
 				lastNonSpace = pos - 1
 			end
 		end
-		return string.sub(text, start, lastNonSpace)
+		if lastNonSpace >= segmentStart then
+			table.insert(parts, string.sub(text, segmentStart, lastNonSpace))
+		end
+		return table.concat(parts)
 	end
 
 	local function parseFlowArray(): luaLiteral.Value
@@ -632,14 +844,17 @@ local function parseYaml(contents: string, label: string): luaLiteral.Value
 				pos += 1
 				break
 			end
+			local keyTag = consumeNodeProperties(true)
 			local key: luaLiteral.Value
 			local b = string.byte(text, pos)
 			if b == 34 then
 				key = luaLiteral.string(parseDoubleQuoted())
 			elseif b == 39 then
 				key = luaLiteral.string(parseSingleQuoted())
+			elseif b == 91 or b == 123 then
+				fail("YAML collection keys in flow mappings are not supported")
 			else
-				key = resolvePlainScalar(parseFlowPlain(true), fail)
+				key = resolvePlainScalarWithTag(parseFlowPlain(true), keyTag, fail)
 			end
 			skipFlowTrivia()
 			local val: luaLiteral.Value
@@ -681,23 +896,13 @@ local function parseYaml(contents: string, label: string): luaLiteral.Value
 	end
 
 	parseFlowValue = function(): luaLiteral.Value
-		skipFlowTrivia()
+		local tag = consumeNodeProperties(true)
 		if pos > len then
 			fail("unexpected end of YAML flow value")
 		end
 		local b = string.byte(text, pos)
 		if b == 42 then -- '*'
 			fail("Rojo cannot convert YAML aliases to Luau")
-		elseif b == 38 then -- '&' anchor
-			pos += 1
-			while pos <= len do
-				local ab = string.byte(text, pos)
-				if ab == 32 or ab == 9 or ab == 10 or ab == 44 or ab == 93 or ab == 125 then
-					break
-				end
-				pos += 1
-			end
-			return parseFlowValue()
 		elseif b == 91 then
 			return parseFlowArray()
 		elseif b == 123 then
@@ -707,17 +912,59 @@ local function parseYaml(contents: string, label: string): luaLiteral.Value
 		elseif b == 39 then
 			return luaLiteral.string(parseSingleQuoted())
 		end
-		return resolvePlainScalar(parseFlowPlain(false), fail)
+		return resolvePlainScalarWithTag(parseFlowPlain(false), tag, fail)
 	end
 
-	-- Finds unquoted ': ' or ':<EOL>' on the current line starting at `pos`, outside quotes/flow.
+	local function skipNodePropertiesInLine(startPos: number): number
+		local p = startPos
+		while p <= len do
+			while p <= len and (string.byte(text, p) == 32 or string.byte(text, p) == 9) do
+				p += 1
+			end
+			local b = string.byte(text, p)
+			if b == 38 then -- '&'
+				p += 1
+				while p <= len do
+					local c = string.byte(text, p)
+					if c == 32 or c == 9 or c == 10 then
+						break
+					end
+					p += 1
+				end
+			elseif b == 33 then -- '!'
+				if string.sub(text, p, p + 1) == "!<" then
+					local gt = string.find(text, ">", p + 2, true)
+					local nl = string.find(text, "\n", p + 2, true)
+					if not gt or (nl and gt > nl) then
+						return p
+					end
+					p = gt + 1
+				else
+					p += 1
+					while p <= len do
+						local c = string.byte(text, p)
+						if c == 32 or c == 9 or c == 10 then
+							break
+						end
+						p += 1
+					end
+				end
+			else
+				break
+			end
+		end
+		return p
+	end
+
+	-- Finds unquoted ': ' or ':<EOL>' on the current line starting at `startPos`, outside quotes/flow.
 	-- Returns the byte index of ':', or nil if this line is not a mapping entry.
 	local function findMappingColonOnLine(startPos: number): number?
-		local p = startPos
+		local p = skipNodePropertiesInLine(startPos)
+		local keyStart = p
 		local b = string.byte(text, p)
 		if b == 34 or b == 39 then
 			local saved = pos
-			pos = startPos
+			pos = p
 			if b == 34 then
 				parseDoubleQuoted()
 			else
@@ -736,22 +983,15 @@ local function parseYaml(contents: string, label: string): luaLiteral.Value
 			end
 			return nil
 		end
-		if b == 91 or b == 123 or b == 45 then -- '[', '{', '-'
-			if b == 45 then
-				local nb = string.byte(text, p + 1)
-				if nb == nil or nb == 32 or nb == 9 or nb == 10 then
-					return nil
-				end
-			else
-				return nil
-			end
+		if b == 91 or b == 123 or isIndicatorAt(p, 45) or isIndicatorAt(p, 63) then
+			return nil
 		end
 		while p <= len do
 			local c = string.byte(text, p)
 			if c == 10 then
 				return nil
 			elseif
-				c == 35 and (p == startPos or string.byte(text, p - 1) == 32 or string.byte(text, p - 1) == 9)
+				c == 35 and (p == keyStart or string.byte(text, p - 1) == 32 or string.byte(text, p - 1) == 9)
 			then
 				return nil
 			elseif c == 58 then
@@ -765,9 +1005,10 @@ local function parseYaml(contents: string, label: string): luaLiteral.Value
 		return nil
 	end
 
-	local function parseBlockPlainOnLine(): string
+	local function scanBlockPlainLine(): (string, boolean)
 		local start = pos
 		local lastNonSpace = pos - 1
+		local stoppedByComment = false
 		while pos <= len do
 			local b = string.byte(text, pos)
 			if b == 10 then
@@ -776,7 +1017,15 @@ local function parseYaml(contents: string, label: string): luaLiteral.Value
 				b == 35
 				and (pos == start or string.byte(text, pos - 1) == 32 or string.byte(text, pos - 1) == 9)
 			then
+				stoppedByComment = true
 				break
+			elseif b == 58 then -- ':'
+				local nb = string.byte(text, pos + 1)
+				if nb == nil or nb == 32 or nb == 9 or nb == 10 then
+					fail("mapping values are not allowed in this context")
+				end
+				pos += 1
+				lastNonSpace = pos - 1
 			elseif b == 32 or b == 9 then
 				pos += 1
 			else
@@ -786,15 +1035,81 @@ local function parseYaml(contents: string, label: string): luaLiteral.Value
 		end
 		local raw = string.sub(text, start, lastNonSpace)
 		skipRestOfLine()
-		return raw
+		return raw, stoppedByComment
 	end
 
-	local parseBlockNode: (indent: number, allowInlineMap: boolean) -> luaLiteral.Value
+	local function parseBlockPlain(minIndent: number): string
+		local first, stoppedByComment = scanBlockPlainLine()
+		if stoppedByComment then
+			return first
+		end
+		local parts: { string } = { first }
+		local blankCount = 0
+		while pos <= len do
+			local lineStart = pos
+			local indent = 0
+			local scan = pos
+			while scan <= len and string.byte(text, scan) == 32 do
+				indent += 1
+				scan += 1
+			end
+			local afterWs = scan
+			while afterWs <= len and (string.byte(text, afterWs) == 32 or string.byte(text, afterWs) == 9) do
+				afterWs += 1
+			end
+			if afterWs > len then
+				break
+			end
+			local firstChar = string.byte(text, afterWs)
+			if firstChar == 10 then
+				blankCount += 1
+				pos = afterWs + 1
+				continue
+			end
+			if firstChar == 35 then
+				pos = lineStart
+				break
+			end
+			if indent == 0 and (isDocStart(text, afterWs) or isDocEnd(text, afterWs)) then
+				pos = lineStart
+				break
+			end
+			if indent < minIndent then
+				pos = lineStart
+				break
+			end
+			if scan < afterWs and indent == 0 then
+				fail("tabs cannot be used for YAML indentation")
+			end
+			if blankCount > 0 then
+				table.insert(parts, string.rep("\n", blankCount))
+				blankCount = 0
+			else
+				table.insert(parts, " ")
+			end
+			pos = afterWs
+			local cont, contComment = scanBlockPlainLine()
+			table.insert(parts, cont)
+			if contComment then
+				break
+			end
+		end
+		return table.concat(parts)
+	end
+
+	local parseBlockNode: (indent: number, inheritedTag: string?, minScalarIndent: number) -> luaLiteral.Value
 
 	local function parseBlockValueAfterIndicator(
 		parentIndent: number,
 		isMappingValue: boolean
 	): luaLiteral.Value
+		skipSpaces()
+		if not isMappingValue and findMappingColonOnLine(pos) ~= nil then
+			local itemCol = lineCol(pos)
+			return parseBlockNode(itemCol, nil, parentIndent + 1)
+		end
+
+		local tag = consumeNodeProperties(false)
 		skipSpaces()
 		local b = string.byte(text, pos)
 		if pos > len or b == 10 or b == 35 then
@@ -803,61 +1118,48 @@ local function parseYaml(contents: string, label: string): luaLiteral.Value
 			end
 			local nextPos, nextIndent = peekNextLine(pos)
 			if nextIndent < 0 then
-				return luaLiteral.nilValue()
+				return resolvePlainScalarWithTag("", tag, fail)
 			end
-			local isSeq = string.byte(text, nextPos) == 45
-				and (
-					string.byte(text, nextPos + 1) == 32
-					or string.byte(text, nextPos + 1) == 9
-					or string.byte(text, nextPos + 1) == 10
-					or nextPos + 1 > len
-				)
+			local isSeq = isIndicatorAt(nextPos, 45)
 			-- Block sequence under a mapping key may share the key's indent; mappings must be strictly deeper.
 			if nextIndent > parentIndent or (isMappingValue and isSeq and nextIndent == parentIndent) then
 				pos = nextPos
-				return parseBlockNode(nextIndent, false)
+				return parseBlockNode(nextIndent, tag, parentIndent + 1)
 			end
-			return luaLiteral.nilValue()
+			return resolvePlainScalarWithTag("", tag, fail)
 		end
 
 		if b == 42 then -- '*'
 			fail("Rojo cannot convert YAML aliases to Luau")
-		elseif b == 38 then -- '&' anchor
-			pos += 1
-			while pos <= len do
-				local ab = string.byte(text, pos)
-				if ab == 32 or ab == 9 or ab == 10 then
-					break
-				end
-				pos += 1
+		elseif isIndicatorAt(pos, 63) then -- '?'
+			fail("explicit YAML mapping keys ('?') are not supported")
+		elseif isIndicatorAt(pos, 45) then -- '-'
+			if isMappingValue then
+				fail("block sequence entries are not allowed in this context")
 			end
-			return parseBlockValueAfterIndicator(parentIndent, isMappingValue)
+			local itemCol = lineCol(pos)
+			return parseBlockNode(itemCol, tag, parentIndent + 1)
 		elseif b == 124 or b == 62 then -- '|' or '>'
 			return luaLiteral.string(parseBlockScalar(parentIndent))
 		elseif b == 91 then
 			local arr = parseFlowArray()
-			skipRestOfLine()
+			expectEndOfLine()
 			return arr
 		elseif b == 123 then
 			local tbl = parseFlowMap()
-			skipRestOfLine()
+			expectEndOfLine()
 			return tbl
 		elseif b == 34 then
 			local s = parseDoubleQuoted()
-			skipRestOfLine()
+			expectEndOfLine()
 			return luaLiteral.string(s)
 		elseif b == 39 then
 			local s = parseSingleQuoted()
-			skipRestOfLine()
+			expectEndOfLine()
 			return luaLiteral.string(s)
 		end
 
-		if not isMappingValue and findMappingColonOnLine(pos) ~= nil then
-			local itemCol = lineCol(pos)
-			return parseBlockNode(itemCol, true)
-		end
-
-		return resolvePlainScalar(parseBlockPlainOnLine(), fail)
+		return resolvePlainScalarWithTag(parseBlockPlain(parentIndent + 1), tag, fail)
 	end
 
 	local function parseBlockSequence(seqIndent: number): luaLiteral.Value
@@ -866,17 +1168,7 @@ local function parseYaml(contents: string, label: string): luaLiteral.Value
 			pos += 1 -- consume '-'
 			table.insert(items, parseBlockValueAfterIndicator(seqIndent, false))
 			local nextPos, nextIndent = peekNextLine(pos)
-			if nextIndent ~= seqIndent then
-				break
-			end
-			local isDash = string.byte(text, nextPos) == 45
-				and (
-					string.byte(text, nextPos + 1) == 32
-					or string.byte(text, nextPos + 1) == 9
-					or string.byte(text, nextPos + 1) == 10
-					or nextPos + 1 > len
-				)
-			if not isDash then
+			if nextIndent ~= seqIndent or not isIndicatorAt(nextPos, 45) then
 				break
 			end
 			pos = nextPos
@@ -887,9 +1179,12 @@ local function parseYaml(contents: string, label: string): luaLiteral.Value
 	local function parseBlockMapping(mapIndent: number): luaLiteral.Value
 		local entries: { luaLiteral.TableEntry } = {}
 		while true do
+			local keyTag = consumeNodeProperties(false)
 			local key: luaLiteral.Value
 			local b = string.byte(text, pos)
-			if b == 34 then
+			if isIndicatorAt(pos, 63) then
+				fail("explicit YAML mapping keys ('?') are not supported")
+			elseif b == 34 then
 				key = luaLiteral.string(parseDoubleQuoted())
 				skipSpaces()
 				if string.byte(text, pos) ~= 58 then
@@ -909,7 +1204,7 @@ local function parseYaml(contents: string, label: string): luaLiteral.Value
 					return fail("expected ':' in YAML mapping")
 				end
 				local rawKey = string.match(string.sub(text, pos, colon - 1), "^(.-)[ \t]*$") or ""
-				key = resolvePlainScalar(rawKey, fail)
+				key = resolvePlainScalarWithTag(rawKey, keyTag, fail)
 				pos = colon + 1
 			end
 
@@ -927,55 +1222,95 @@ local function parseYaml(contents: string, label: string): luaLiteral.Value
 			end
 
 			local nextPos, nextIndent = peekNextLine(pos)
-			if nextIndent ~= mapIndent or findMappingColonOnLine(nextPos) == nil then
+			if nextIndent ~= mapIndent then
 				break
+			end
+			if findMappingColonOnLine(nextPos) == nil then
+				if isIndicatorAt(nextPos, 45) then
+					pos = nextPos
+					fail("block sequence entries are not allowed at mapping level")
+				end
+				pos = nextPos
+				fail("expected ':' in YAML mapping")
 			end
 			pos = nextPos
 		end
 		return luaLiteral.table(entries)
 	end
 
-	parseBlockNode = function(indent: number, allowInlineMap: boolean): luaLiteral.Value
-		local b = string.byte(text, pos)
-		if b == 45 then
-			local nb = string.byte(text, pos + 1)
-			if nb == nil or nb == 32 or nb == 9 or nb == 10 then
-				return parseBlockSequence(indent)
-			end
+	parseBlockNode = function(
+		indent: number,
+		inheritedTag: string?,
+		minScalarIndent: number
+	): luaLiteral.Value
+		if isIndicatorAt(pos, 45) then
+			return parseBlockSequence(indent)
 		end
 		if findMappingColonOnLine(pos) ~= nil then
 			return parseBlockMapping(indent)
 		end
-		if allowInlineMap then
-			-- Already checked above; fall through to scalar.
+		local ownTag = consumeNodeProperties(false)
+		if ownTag ~= nil and inheritedTag ~= nil then
+			fail("duplicate YAML tag on node")
 		end
-		if b == 91 then
+		local tag = ownTag or inheritedTag
+		skipSpaces()
+		local b = string.byte(text, pos)
+		if pos > len or b == 10 or b == 35 then
+			if b == 35 or b == 10 then
+				skipRestOfLine()
+			end
+			local nextPos, nextIndent = peekNextLine(pos)
+			if nextIndent > indent then
+				pos = nextPos
+				return parseBlockNode(nextIndent, tag, minScalarIndent)
+			end
+			return resolvePlainScalarWithTag("", tag, fail)
+		end
+		if isIndicatorAt(pos, 63) then
+			fail("explicit YAML mapping keys ('?') are not supported")
+		elseif b == 91 then
 			local arr = parseFlowArray()
-			skipRestOfLine()
+			expectEndOfLine()
 			return arr
 		elseif b == 123 then
 			local tbl = parseFlowMap()
-			skipRestOfLine()
+			expectEndOfLine()
 			return tbl
 		elseif b == 34 then
 			local s = parseDoubleQuoted()
-			skipRestOfLine()
+			expectEndOfLine()
 			return luaLiteral.string(s)
 		elseif b == 39 then
 			local s = parseSingleQuoted()
-			skipRestOfLine()
+			expectEndOfLine()
 			return luaLiteral.string(s)
 		elseif b == 124 or b == 62 then
 			return luaLiteral.string(parseBlockScalar(indent))
 		elseif b == 42 then
 			fail("Rojo cannot convert YAML aliases to Luau")
 		end
-		return resolvePlainScalar(parseBlockPlainOnLine(), fail)
+		return resolvePlainScalarWithTag(parseBlockPlain(minScalarIndent), tag, fail)
 	end
 
 	skipBlankAndComments()
 	if pos > len then
 		fail("all YAML documents must contain a document")
+	end
+
+	local sawDirective = false
+	while pos <= len and string.byte(text, pos) == 37 and lineCol(pos) == 0 do
+		if string.match(text, "^%%YAML[ \t]", pos) then
+			sawDirective = true
+			skipRestOfLine()
+			skipBlankAndComments()
+		else
+			local dirName = string.match(text, "^(%%%S+)", pos) or "%"
+			fail(`YAML directive '{dirName}' is not supported`)
+		end
+	end
+	if sawDirective and not isDocStart(text, pos) then
+		fail("expected '---' after YAML directive")
 	end
 
 	if isDocStart(text, pos) then
@@ -995,21 +1330,29 @@ local function parseYaml(contents: string, label: string): luaLiteral.Value
 			rootValue = luaLiteral.nilValue()
 		else
 			pos = nextPos
-			rootValue = parseBlockNode(nextIndent, false)
+			rootValue = parseBlockNode(nextIndent, nil, 0)
 		end
 	end
 
 	skipBlankAndComments()
+	local sawDocEnd = false
 	if pos <= len and isDocEnd(text, pos) then
+		sawDocEnd = true
 		pos += 3
 		skipRestOfLine()
 		skipBlankAndComments()
 	end
 	if pos <= len then
-		if isDocStart(text, pos) then
+		if isDocStart(text, pos) or sawDocEnd then
 			fail("Rojo does not currently support multiple documents in a YAML file")
 		end
-		fail("Rojo does not currently support multiple documents in a YAML file")
+		local lineEnd = string.find(text, "\n", pos, true)
+		local snippet = string.sub(
+			text,
+			pos,
+			if lineEnd then math.min(lineEnd - 1, pos + 30) else math.min(len, pos + 30)
+		)
+		fail(`unexpected YAML content near '{snippet}'`)
 	end
 
 	return rootValue
