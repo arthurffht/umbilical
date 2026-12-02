@@ -69,7 +69,9 @@ function jsonc.decode(text: string, label: string): any
 		return serde.decode("json", stripped)
 	end)
 	if not ok then
-		error(`{label}: invalid JSON: {result}`, 0)
+		-- The first line only: Lune appends a stack traceback.
+		local firstLine = string.match(tostring(result), "^[^\n]*") or ""
+		error(`{label}: invalid JSON: {firstLine}`, 0)
 	end
 	return result
 end

@@ -268,6 +268,33 @@ function serve.run(projectPath: string, options: Options)
 		log(`client {client.id} disconnected`)
 	end
 
+	-- Changes: collect relevant events, then resnapshot once things are quiet.
+	local dirtySince: number? = nil
+	local lastEvent = 0
+	local function onEvent(event: watcher.Event)
+		if event.kind == "Stopped" then
+			log("error: the file watcher stopped")
+			process.exit(1)
+		end
+		local lower = string.lower(event.path)
+		if
+			event.kind == "Overflow"
+			or relevant[lower]
+			or relevant[pathLib.parent(lower)]
+			or projectLib.isProjectFile(lower)
+		then
+			lastEvent = os.clock()
+			if not dirtySince then
+				dirtySince = lastEvent
+			end
+		end
+	end
+	watcher.start(roots, onEvent)
+
+	-- Changes made while the watcher was starting: one snapshot as soon as it runs (an empty diff sends nothing).
+	dirtySince = os.clock()
+	lastEvent = dirtySince :: number
+
 	local okServe, handle = pcall(net.serve, port, {
 		address = "http://127.0.0.1",
 		handleRequest = function(request)
@@ -301,29 +328,6 @@ function serve.run(projectPath: string, options: Options)
 	if not okServe then
 		error(`cannot listen on 127.0.0.1:{port} ({handle}); is another umbilical serve running?`, 0)
 	end
-
-	-- Changes: collect relevant events, then resnapshot once things are quiet.
-	local dirtySince: number? = nil
-	local lastEvent = 0
-	local function onEvent(event: watcher.Event)
-		if event.kind == "Stopped" then
-			log("error: the file watcher stopped")
-			process.exit(1)
-		end
-		local lower = string.lower(event.path)
-		if
-			event.kind == "Overflow"
-			or relevant[lower]
-			or relevant[pathLib.parent(lower)]
-			or projectLib.isProjectFile(lower)
-		then
-			lastEvent = os.clock()
-			if not dirtySince then
-				dirtySince = lastEvent
-			end
-		end
-	end
-	watcher.start(roots, onEvent)
 
 	log(
 		string.format(

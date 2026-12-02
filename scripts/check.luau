@@ -88,6 +88,19 @@ local function concat(...: { string }): { string }
 	return out
 end
 
+-- Lune typedefs for the @lune alias (.luaurc). `lune setup` also rewrites the .luaurc of its working folder, so it
+-- runs in a scratch one (Subframe does the same).
+local luneVersion = string.match(fs.readFile("rokit.toml"), 'lune%s*=%s*"[^@"]+@([^"]+)"') or "?"
+local home = process.env.USERPROFILE or process.env.HOME or ""
+if not fs.isDir(`{home}/.lune/.typedefs/{luneVersion}`) then
+	if not fs.isDir("build/lune-setup") then
+		fs.writeDir("build/lune-setup")
+	end
+	local started = os.clock()
+	local result = process.exec("lune", { "setup" }, { cwd = "build/lune-setup" })
+	report("lune setup (typedefs)", result.ok, started, result.stdout .. result.stderr)
+end
+
 step("plugin build", "lune", { "run", "scripts/plugin.luau" })
 step(
 	if FIX then "format" else "format check",
