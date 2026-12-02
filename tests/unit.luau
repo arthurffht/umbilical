@@ -3,12 +3,15 @@
 
 local fs = require("@lune/fs")
 local process = require("@lune/process")
+local roblox = require("@lune/roblox")
 
 local dom = require("../src/lib/dom")
 local glob = require("../src/lib/glob")
 local jsonc = require("../src/lib/jsonc")
 local pathLib = require("../src/lib/path")
 local snapshot = require("../src/lib/snapshot")
+local values = require("../src/lib/values")
+local wire = require("../src/lib/wire")
 
 local passed = 0
 local failed = 0
@@ -158,6 +161,197 @@ check(
 	not okPlace
 		and string.find(tostring(errPlace), "needs a project whose tree is a DataModel", 1, true) ~= nil
 )
+
+-- values.resolve for new and unsupported types
+local R = roblox :: any
+
+local function resolveFails(name: string, className: string, propName: string, raw: any, expected: string)
+	local ok, err = pcall(values.resolve, className, propName, raw)
+	check(
+		`resolve error: {name}`,
+		not ok and string.find(tostring(err), expected, 1, true) ~= nil,
+		if ok then "no error" else tostring(err)
+	)
+end
+
+local axesVal = values.resolve("ArcHandles", "Axes", { Axes = { "X", "Z" } })
+check("resolve Axes", axesVal == R.Axes.new(R.Enum.Axis.X, R.Enum.Axis.Z))
+check("resolve empty Axes", values.resolve("ArcHandles", "Axes", { Axes = {} }) == R.Axes.new())
+resolveFails("Axes non-array", "ArcHandles", "Axes", { Axes = "X" }, 'expected an array of "X", "Y", "Z"')
+resolveFails("Axes bad item", "ArcHandles", "Axes", { Axes = { "W" } }, "invalid axis W")
+
+local facesVal = values.resolve("Handles", "Faces", { Faces = { "Top", "Front" } })
+check("resolve Faces", facesVal == R.Faces.new(R.Enum.NormalId.Top, R.Enum.NormalId.Front))
+check("resolve empty Faces", values.resolve("Handles", "Faces", { Faces = {} }) == R.Faces.new())
+resolveFails("Faces non-array", "Handles", "Faces", { Faces = "Top" }, "expected an array")
+resolveFails("Faces bad item", "Handles", "Faces", { Faces = { "Up" } }, "invalid face Up")
+
+local rayVal =
+	values.resolve("RayValue", "Value", { Ray = { origin = { 1, 2, 3 }, direction = { 4, 5, 6 } } })
+check("resolve Ray", rayVal == R.Ray.new(R.Vector3.new(1, 2, 3), R.Vector3.new(4, 5, 6)))
+resolveFails(
+	"Ray bad origin",
+	"RayValue",
+	"Value",
+	{ Ray = { origin = { 1, 2 }, direction = { 4, 5, 6 } } },
+	"origin"
+)
+resolveFails("Ray non-table", "RayValue", "Value", { Ray = "bad" }, "expected { origin")
+
+local optCfVal = values.resolve("Model", "WorldPivotData", {
+	OptionalCFrame = {
+		position = { 1, 2, 3 },
+		orientation = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } },
+	},
+})
+check("resolve OptionalCFrame", optCfVal == R.CFrame.new(1, 2, 3))
+resolveFails(
+	"OptionalCFrame bad position",
+	"Model",
+	"WorldPivotData",
+	{ OptionalCFrame = { position = { 1 } } },
+	"position"
+)
+
+local enumItemVal = values.resolve("Part", "Material", { EnumItem = { type = "Material", value = 512 } })
+check("resolve EnumItem", enumItemVal == R.Enum.Material.Wood)
+resolveFails(
+	"EnumItem bad value",
+	"Part",
+	"Material",
+	{ EnumItem = { type = "Material", value = 999999 } },
+	"is not a value"
+)
+resolveFails(
+	"EnumItem unknown enum",
+	"Part",
+	"Material",
+	{ EnumItem = { type = "NoSuchEnum", value = 1 } },
+	"unknown enum NoSuchEnum"
+)
+resolveFails(
+	"EnumItem bad shape",
+	"Part",
+	"Material",
+	{ EnumItem = { type = "Material", value = "Plastic" } },
+	"expected { type:"
+)
+
+equal("resolve BinaryString empty", values.resolve("AnimationRigData", "Generic", { BinaryString = "" }), "")
+equal(
+	"resolve BinaryString pad2",
+	values.resolve("AnimationRigData", "Generic", { BinaryString = "Zg==" }),
+	"f"
+)
+equal(
+	"resolve BinaryString pad1",
+	values.resolve("AnimationRigData", "Generic", { BinaryString = "Zm8=" }),
+	"fo"
+)
+equal(
+	"resolve BinaryString hello",
+	values.resolve("AnimationRigData", "Generic", { BinaryString = "aGVsbG8=" }),
+	"hello"
+)
+equal(
+	"resolve BinaryString bytes",
+	values.resolve("AnimationRigData", "Generic", { BinaryString = "AP+AAQ==" }),
+	"\0\255\128\1"
+)
+resolveFails(
+	"BinaryString non-string",
+	"AnimationRigData",
+	"Generic",
+	{ BinaryString = 123 },
+	"expected a base64 string"
+)
+resolveFails(
+	"BinaryString bad len",
+	"AnimationRigData",
+	"Generic",
+	{ BinaryString = "abc" },
+	"invalid base64 length"
+)
+resolveFails(
+	"BinaryString bad char",
+	"AnimationRigData",
+	"Generic",
+	{ BinaryString = "a!==" },
+	"invalid base64 character"
+)
+
+equal("resolve SharedString", values.resolve("BaseWrap", "HSRData", { SharedString = "d29ybGQ=" }), "world")
+resolveFails(
+	"SharedString non-string",
+	"BaseWrap",
+	"HSRData",
+	{ SharedString = false },
+	"expected a base64 string"
+)
+resolveFails(
+	"SharedString bad char",
+	"BaseWrap",
+	"HSRData",
+	{ SharedString = "a*==" },
+	"invalid base64 character"
+)
+
+check(
+	"resolve Content None",
+	values.resolve("MeshPart", "MeshContent", { Content = "None" }) == R.Content.none
+)
+check(
+	"resolve Content Uri",
+	values.resolve("MeshPart", "MeshContent", { Content = { Uri = "rbxassetid://123" } })
+		== R.Content.fromUri("rbxassetid://123")
+)
+check(
+	"resolve ambiguous Content",
+	values.resolve("MeshPart", "MeshContent", "rbxassetid://123") == R.Content.fromUri("rbxassetid://123")
+)
+resolveFails("Content Object", "MeshPart", "MeshContent", { Content = { Object = "id1" } }, "Ref")
+resolveFails(
+	"Content bare string",
+	"MeshPart",
+	"MeshContent",
+	{ Content = "rbxassetid://123" },
+	'expected "None"'
+)
+
+for _, unsupported in
+	{ "MaterialColors", "NetAssetRef", "Ref", "Region3", "Region3int16", "SecurityCapabilities", "UniqueId" }
+do
+	resolveFails(
+		`unsupported {unsupported}`,
+		"Folder",
+		"Prop",
+		{ [unsupported] = {} },
+		`{unsupported} values are not supported`
+	)
+end
+
+-- wire roundtrip for newly supported types
+check("wire Axes roundtrip", wire.equal(wire.decode(wire.encode(axesVal)), axesVal))
+check("wire Faces roundtrip", wire.equal(wire.decode(wire.encode(facesVal)), facesVal))
+check("wire Ray roundtrip", wire.equal(wire.decode(wire.encode(rayVal)), rayVal))
+
+-- json_model details: id -> refId, empty file skipped, errors
+local jmRoot = snapshot.fromProject(project("jm-id-empty", {
+	["default.project.json"] = tree('{ "$path": "src" }'),
+	["src/thing.model.json"] = '{ "id": "my-ref", "className": "Folder" }',
+	["src/empty.model.json"] = "   \n\t",
+}))
+equal("json_model skips empty file", #jmRoot.children, 1)
+equal("json_model keeps id as refId", (jmRoot.children[1] :: any).refId, "my-ref")
+
+failsWith("json_model missing className", {
+	["default.project.json"] = tree('{ "$path": "src" }'),
+	["src/bad.model.json"] = '{ "name": "NoClass" }',
+}, "missing field className")
+failsWith("json_model unknown property", {
+	["default.project.json"] = tree('{ "$path": "src" }'),
+	["src/badprop.model.json"] = '{ "className": "Folder", "properties": { "Speed": 1 } }',
+}, "unknown property Folder.Speed")
 
 print(`{passed} passed, {failed} failed`)
 if failed > 0 then

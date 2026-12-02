@@ -40,8 +40,6 @@ local PENDING: { [string]: boolean } = {
 	csv_in_folder = true,
 	init_csv_with_children = true,
 	json_as_lua = true,
-	json_model_in_folder = true,
-	json_model_legacy_name = true,
 	rbxm_in_folder = true,
 	rbxmx_in_folder = true,
 	rbxmx_ref = true,
@@ -62,6 +60,11 @@ local cases: { Case } = {
 	{
 		name = "fixture-model",
 		project = "tests/fixtures/full/model.project.json",
+		outputs = { "rbxm", "rbxmx" },
+	},
+	{
+		name = "fixture-values",
+		project = "tests/fixtures/values/default.project.json",
 		outputs = { "rbxm", "rbxmx" },
 	},
 }

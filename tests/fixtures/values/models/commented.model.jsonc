@@ -1,0 +1,42 @@
+{
+	// JSONC model with comments and trailing commas
+	"className": "Folder",
+	"attributes": {
+		"Range": { "NumberRange": [1, 5] },
+		"Size": { "UDim2": [[0.5, 10], [1, -4]] },
+		"Offset": { "Vector3": [1, 2, 3] },
+		"Brick": { "BrickColor": 194 },
+		"Raw": { "BinaryString": "Zm9v" },
+	},
+	/* nested binary & shared string instances */
+	"children": [
+		{
+			"name": "Rig",
+			"className": "AnimationRigData",
+			"properties": {
+				"Generic": { "BinaryString": "aGVsbG8=" },
+			},
+		},
+		{
+			"name": "Wrap",
+			"className": "BaseWrap",
+			"properties": {
+				"HSRData": { "SharedString": "d29ybGQ=" },
+			},
+		},
+		{
+			"name": "EmptyMesh",
+			"className": "MeshPart",
+			"properties": {
+				"MeshContent": { "Content": "None" },
+			},
+		},
+		{
+			"name": "Helper",
+			"className": "ModuleScript",
+			"properties": {
+				"Source": "return true",
+			},
+		},
+	],
+}
