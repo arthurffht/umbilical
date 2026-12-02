@@ -1,0 +1,11 @@
+{
+	// Line comment in JSONC
+	"name": "jsonc",
+	/* Block
+	   comment */
+	"items": [
+		"one",
+		"two", // trailing comma in array
+	],
+	"null_val": null, // trailing comma in object
+}

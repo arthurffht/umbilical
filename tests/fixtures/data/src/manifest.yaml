@@ -1,0 +1,30 @@
+---
+z_last: order check
+a_first: 1
+empty_obj: {}
+empty_arr: []
+null_explicit: null
+null_tilde: ~
+null_empty:
+arr_mixed:
+  - 1
+  - null
+  - true
+  - café 🚀
+  - []
+  - {}
+nested_list:
+  - key: value
+  - key2: "value 2"
+  - key3: 'it''s 3'
+floats: [1.0, 0.1, -0.0, 1e10, 1e-10, 1234.5452]
+integers: [0, -42, 0x10, 9007199254740992]
+escapes: "quote:\" backslash:\\ newline:\n cr:\r tab:\t"
+block_literal: |
+  line 1
+  line 2
+1invalid: numeric start
+true: bool key
+"nil": keyword string
+with-dash: dashed
+123: integer key

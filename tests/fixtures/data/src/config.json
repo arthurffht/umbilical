@@ -1,0 +1,24 @@
+{
+	"z_last": "order check",
+	"a_first": 1,
+	"empty_obj": {},
+	"empty_arr": [],
+	"null_prop": null,
+	"arr_mixed": [1, null, true, "str", {}, [], null],
+	"nested": {
+		"deep": {
+			"list": [{ "x": 10, "y": 20 }, { "empty": {} }]
+		}
+	},
+	"integers": [0, -42, 9007199254740992],
+	"floats": [1.0, 0.1, -0.0, 1e10, 1e-10, 1e25, 1234.5452],
+	"unicode": "café 😀 \u0041 \uD83D\uDE80",
+	"escapes": "quote:\" backslash:\\ newline:\n cr:\r tab:\t",
+	"1invalid": true,
+	"true": "keyword true",
+	"false": "keyword false",
+	"nil": "keyword nil",
+	"with-dash": 99,
+	"has space": "ok",
+	"": "empty key"
+}

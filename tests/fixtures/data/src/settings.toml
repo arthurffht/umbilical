@@ -1,0 +1,36 @@
+z_last = "order check"
+a_first = 1
+empty_arr = []
+empty_obj = {}
+"1invalid" = "nice"
+"true" = true
+"false" = false
+"nil" = "keyword"
+with-dash = 42
+integers = [0, -42, 1_000, 0xff, 0o77, 0b1010]
+floats = [1.0, 0.1, -0.0, 1e10, 1e-10, 1234.5452]
+unicode = "café 🚀"
+escapes = "quote:\" backslash:\\ newline:\n cr:\r tab:\t"
+multiline = """
+line 1
+line 2"""
+literal = 'no \n escape'
+
+[nested]
+enabled = true
+
+[nested.deep]
+inline = { b = 2, a = 1, empty = {} }
+
+[[items]]
+name = "first"
+
+[[items]]
+name = "second"
+
+[dates]
+offset1 = 1979-05-27T00:32:00.999999-07:00
+offset2 = 1979-05-27 07:32:00Z
+localdatetime = 1979-05-27T07:32:00
+localdate = 1979-05-27
+localtime = 00:32:00.999999

@@ -1,0 +1,8 @@
+,Key,Source,Context,Example,es,fr,pt-br
+IgnoredCol,Ack,Ack!,,An exclamation,¡Ay!,,
+,"a,b","line1
+line2","ctx ""q""",,hola,bonjour,olá
+,EmptyBoth,,,,x,y,z
+,,OnlySource,,Ex,,,
+,OnlyKey,,,"",,,
+,,,,,ignored_row,,
