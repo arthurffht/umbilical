@@ -1,0 +1,7 @@
+{
+	"className": "WeldConstraint",
+	"attributes": {
+		"Rojo_Target_Part0": "part-a",
+		"Rojo_Target_Part1": "part-b"
+	}
+}

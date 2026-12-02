@@ -26,6 +26,7 @@ local task = require("@lune/task")
 local dom = require("../src/lib/dom")
 local pathLib = require("../src/lib/path")
 local snapshotLib = require("../src/lib/snapshot")
+local tree = require("../src/lib/tree")
 local values = require("../src/lib/values")
 local wire = require("../src/lib/wire")
 
@@ -121,6 +122,14 @@ local keep = roblox.Instance.new("Part")
 keep.Name = "KeepMe"
 keep.Parent = workspaceService
 workspaceService:SetAttribute("UmbilicalPort", SERVER_PORT)
+if FIXTURE then
+	-- Replace Box with a blank Model and remove JoinWeld so the first sync must resolve and apply their Refs.
+	find({ "Workspace", "Box" }):Destroy()
+	local freshBox = roblox.Instance.new("Model")
+	freshBox.Name = "Box"
+	freshBox.Parent = workspaceService
+	find({ "ReplicatedStorage", "Shared", "JoinWeld" }):Destroy()
+end
 fs.writeFile(PLACE, roblox.serializePlace(game))
 print(
 	`place: {table.concat(candidates[1].names, ".")} removed, {table.concat(candidates[2].names, ".")} stale, Stale added`
@@ -143,12 +152,16 @@ end
 local installed = run({ "plugin", "install" })
 check("plugin installed", installed.ok, installed.stdout .. installed.stderr)
 
-local function serverStatus(): any?
-	local ok, response = pcall(net.request, `http://127.0.0.1:{SERVER_PORT}/status`)
+local function serverStatusAt(port: number): any?
+	local ok, response = pcall(net.request, `http://127.0.0.1:{port}/status`)
 	if ok and response.ok then
 		return serde.decode("json", response.body)
 	end
 	return nil
+end
+
+local function serverStatus(): any?
+	return serverStatusAt(SERVER_PORT)
 end
 if serverStatus() then
 	print(`FAIL port {SERVER_PORT} is busy: stop that umbilical serve first`)
@@ -159,54 +172,103 @@ local serveArgs = { "serve", PROJECT, "--port", tostring(SERVER_PORT) }
 local serverLog: { string } = {}
 local server: process.ChildProcess
 
--- Starts `umbilical serve` and waits until it answers.
-local function startServer()
-	server = if EXE
-		then process.create(EXE, serveArgs)
-		else process.create("lune", { "run", "src/main.luau", table.unpack(serveArgs) })
-	local child = server
+-- Starts `umbilical serve` on `port` and waits until it answers.
+local function startServerOn(port: number, args: { string }, logs: { string }): process.ChildProcess
+	local proc = if EXE
+		then process.create(EXE, args)
+		else process.create("lune", { "run", "src/main.luau", table.unpack(args) })
 	task.spawn(function()
 		while true do
-			local chunk = child.stdout:read()
+			local chunk = proc.stdout:read()
 			if chunk == nil or chunk == "" then
 				break
 			end
 			for line in string.gmatch(chunk, "[^\n]+") do
-				table.insert(serverLog, line)
+				table.insert(logs, line)
 			end
 		end
 	end)
 	local waited = os.clock()
-	while not serverStatus() and os.clock() - waited < 20 do
+	while not serverStatusAt(port) and os.clock() - waited < 20 do
 		task.wait(0.05)
 	end
+	return proc
 end
 
 -- POST /stop (a kill would only reach a Rokit shim), then wait for the port to close.
-local function stopServer()
-	local request: net.FetchParams = { url = `http://127.0.0.1:{SERVER_PORT}/stop`, method = "POST" }
+local function stopServerOn(proc: process.ChildProcess, port: number)
+	local request: net.FetchParams = { url = `http://127.0.0.1:{port}/stop`, method = "POST" }
 	pcall(net.request, request)
 	local started = os.clock()
-	while serverStatus() and os.clock() - started < 5 do
+	while serverStatusAt(port) and os.clock() - started < 5 do
 		task.wait(0.05)
 	end
-	server:kill()
+	proc:kill()
+end
+
+local function startServer()
+	server = startServerOn(SERVER_PORT, serveArgs, serverLog)
+end
+
+local function stopServer()
+	stopServerOn(server, SERVER_PORT)
 end
 
 startServer()
 
+local function buildPathMap(root: Snapshot, mount: string?): { [Snapshot]: string }
+	local paths: { [Snapshot]: string } = {}
+	local function visit(node: Snapshot, path: string)
+		paths[node] = path
+		for _, child in node.children do
+			local childPath = if path == "" then child.name else path .. "." .. child.name
+			visit(child, childPath)
+		end
+	end
+	if mount == "ServerStorage" then
+		visit(root, "ServerStorage." .. root.name)
+	else
+		paths[root] = "game"
+		for _, child in root.children do
+			visit(child, child.name)
+		end
+	end
+	return paths
+end
+
+local function countRefs(refs: { [Snapshot]: { [string]: Snapshot } }): number
+	local total = 0
+	for _, nodeRefs in refs do
+		for _ in nodeRefs do
+			total += 1
+		end
+	end
+	return total
+end
+
 -- What the runner must find, from a snapshot of the files.
-local function skeleton(node: Snapshot): any
+local function skeleton(node: Snapshot, refs: { [Snapshot]: { [string]: Snapshot } }): any
 	local properties: { string } = {}
+	local seen: { [string]: boolean } = {}
 	for name in node.properties do
 		-- NotScriptable properties come from the place file; Studio scripts can neither set nor read them.
 		if values.isScriptable(node.className, name) then
 			table.insert(properties, name)
+			seen[name] = true
+		end
+	end
+	local nodeRefs = refs[node]
+	if nodeRefs then
+		for propName in nodeRefs do
+			if not seen[propName] and values.isScriptable(node.className, propName) then
+				table.insert(properties, propName)
+				seen[propName] = true
+			end
 		end
 	end
 	local children = {}
 	for _, child in node.children do
-		table.insert(children, skeleton(child))
+		table.insert(children, skeleton(child, refs))
 	end
 	return {
 		name = node.name,
@@ -242,14 +304,24 @@ local function compare(
 	node: Snapshot,
 	where: string,
 	out: { string },
-	extras: { [string]: { string } }
+	extras: { [string]: { string } },
+	refs: { [Snapshot]: { [string]: Snapshot } },
+	pathBySnap: { [Snapshot]: string }
 )
 	if report.missing then
 		table.insert(out, `{where}: missing in Studio`)
 		return
 	end
+	if report.className ~= node.className then
+		table.insert(out, `{where}: class {tostring(report.className)} ~= {node.className}`)
+		return
+	end
+	local nodeRefs = refs[node]
 	for name, value in node.properties do
 		if not values.isScriptable(node.className, name) then
+			continue
+		end
+		if nodeRefs and nodeRefs[name] then
 			continue
 		end
 		local expected = wire.encode(value, name)
@@ -273,16 +345,52 @@ local function compare(
 			table.insert(out, `{where}.{name}: Studio has {string.sub(shown, 1, 120)}`)
 		end
 	end
+	if nodeRefs then
+		for propName, targetSnap in nodeRefs do
+			if not values.isScriptable(node.className, propName) then
+				continue
+			end
+			local expectedPath = pathBySnap[targetSnap]
+			local actual = report.properties[propName]
+			local actualPath = if type(actual) == "table" then actual.Ref else nil
+			if actualPath ~= expectedPath then
+				local shown = serde.encode("json", actual)
+				table.insert(
+					out,
+					`{where}.{propName}: expected Ref {tostring(expectedPath)}, Studio has {string.sub(
+						shown,
+						1,
+						120
+					)}`
+				)
+			end
+		end
+	end
 	extras[where] = report.extra
 	if not node.ignoreUnknownInstances and #report.extra > 0 then
 		table.insert(out, `{where}: unexpected children in Studio: {table.concat(report.extra, ", ")}`)
 	end
 	for i, child in node.children do
-		compare(report.children[i], child, `{where}.{child.name}`, out, extras)
+		compare(report.children[i], child, `{where}.{child.name}`, out, extras, refs, pathBySnap)
 	end
 end
 
-type Step = { name: string, mutate: (() -> ())?, restart: boolean? }
+local function compareSnapshot(
+	reportTree: any,
+	projectFile: string,
+	mount: string?
+): ({ string }, { [string]: { string } }, number)
+	local disk = snapshotLib.fromProject(projectFile)
+	local refs = tree.refTargets(disk)
+	local pathBySnap = buildPathMap(disk, mount)
+	local diffs: { string } = {}
+	local extras: { [string]: { string } } = {}
+	local where = if mount == "ServerStorage" then "ServerStorage." .. disk.name else "game"
+	compare(reportTree, disk, where, diffs, extras, refs, pathBySnap)
+	return diffs, extras, countRefs(refs)
+end
+
+type Step = { name: string, mutate: (() -> ())?, restart: boolean?, minRefs: number? }
 
 local function write(file: string, contents: string)
 	local full = ROOT .. "/" .. file
@@ -333,6 +441,50 @@ local fixtureSteps: { Step } = {
 		end,
 	},
 	{
+		name = "change Rojo_Target_ attribute to move a Ref property",
+		mutate = function()
+			local updated, count = string.gsub(
+				fs.readFile(PROJECT),
+				'"Rojo_Target_PrimaryPart": "box%-primary"',
+				'"Rojo_Target_PrimaryPart": "box-alt"'
+			)
+			assert(count == 1, "expected Rojo_Target_PrimaryPart in project file")
+			fs.writeFile(PROJECT, updated)
+		end,
+	},
+	{
+		name = "add forward ref and target in the same patch",
+		minRefs = 5,
+		mutate = function()
+			write(
+				"src/shared/ForwardRef.model.json",
+				[[{
+	"className": "Model",
+	"attributes": {
+		"Rojo_Target_PrimaryPart": "fwd-target-part"
+	},
+	"children": [
+		{
+			"name": "APointer",
+			"className": "ObjectValue",
+			"attributes": {
+				"Rojo_Target_Value": "fwd-target-part"
+			}
+		},
+		{
+			"name": "ZTarget",
+			"className": "Part",
+			"attributes": {
+				"Rojo_Id": "fwd-target-part"
+			}
+		}
+	]
+}
+]]
+			)
+		end,
+	},
+	{
 		name = "server restart: the plugin reconnects by itself and resyncs a change made meanwhile",
 		restart = true,
 		mutate = function()
@@ -369,111 +521,181 @@ local projectSteps: { Step } = {
 }
 local steps: { Step } = if FIXTURE then fixtureSteps else projectSteps
 
-local current: any = { ready = false }
-local reports: { [number]: any } = {}
+type Harness = {
+	setCurrent: (value: any) -> (),
+	getReport: (step: number) -> any?,
+	stop: () -> (),
+}
 
-local harness = net.serve(HARNESS_PORT, {
-	address = "http://127.0.0.1",
-	handleRequest = function(request)
-		if request.path == "/step" then
-			return { status = 200, body = serde.encode("json", current) }
-		elseif request.path == "/report" and request.method == "POST" then
-			local report = serde.decode("json", request.body)
-			reports[report.step] = report
-			return { status = 200, body = "{}" }
+local function startHarness(port: number): Harness
+	local state: any = { ready = false }
+	local stepReports: { [number]: any } = {}
+	local serverHandle = net.serve(port, {
+		address = "http://127.0.0.1",
+		handleRequest = function(request)
+			if request.path == "/step" then
+				return { status = 200, body = serde.encode("json", state) }
+			elseif request.path == "/report" and request.method == "POST" then
+				local report = serde.decode("json", request.body)
+				stepReports[report.step] = report
+				return { status = 200, body = "{}" }
+			end
+			return { status = 404, body = "" }
+		end,
+	})
+	return {
+		setCurrent = function(value: any)
+			state = value
+		end,
+		getReport = function(step: number): any?
+			return stepReports[step]
+		end,
+		stop = function()
+			serverHandle:stop()
+		end,
+	}
+end
+
+local function launchStudio(
+	workDir: string,
+	placeFile: string,
+	harnessPort: number,
+	serverPort: number
+): () -> string?
+	local runnerText = fs.readFile("tests/studio/runner.luau")
+	runnerText = string.gsub(runnerText, "__HARNESS_PORT__", tostring(harnessPort))
+	runnerText = string.gsub(runnerText, "__SERVER_PORT__", tostring(serverPort))
+	local runnerFile = workDir .. "/runner.luau"
+	fs.writeFile(runnerFile, runnerText)
+
+	local output: string? = nil
+	task.spawn(function()
+		local params = {
+			"-NoProfile",
+			"-ExecutionPolicy",
+			"Bypass",
+			"-File",
+			windows(pathLib.absolute("tests/studio/studio-hidden.ps1")),
+			"-Place",
+			windows(placeFile),
+			"-Script",
+			windows(runnerFile),
+			"-Out",
+			windows(workDir .. "/studio-output.log"),
+			"-TimeoutSec",
+			"300",
+		}
+		if SHOW then
+			table.insert(params, "-Show")
 		end
-		return { status = 404, body = "" }
-	end,
-})
+		local result = process.exec("powershell", params)
+		output = result.stdout .. result.stderr
+	end)
+	return function(): string?
+		return output
+	end
+end
+
+local function runStepList(
+	stepList: { Step },
+	projectFile: string,
+	serverPort: number,
+	mount: string?,
+	harness: Harness,
+	studioOutFn: () -> string?,
+	studioStarted: number,
+	onFirstSync: ((report: any, extras: { [string]: { string } }, refCount: number) -> ())?
+)
+	local function rev(): number
+		local status = serverStatusAt(serverPort)
+		return if status then status.revision else 0
+	end
+	for index, step in stepList do
+		local n = index - 1
+		local before = rev()
+		local mutatedAt = os.clock()
+		if step.mutate then
+			harness.setCurrent({ ready = false })
+			step.mutate()
+			local started = os.clock()
+			while not step.restart and rev() <= before and os.clock() - started < 10 do
+				task.wait(0.05)
+			end
+			if not step.restart and rev() <= before then
+				check(`{step.name} triggered a server revision`, false, `revision stayed at {before}`)
+			end
+		end
+		local disk = snapshotLib.fromProject(projectFile)
+		local refs = tree.refTargets(disk)
+		harness.setCurrent({
+			ready = true,
+			step = n,
+			revision = rev(),
+			mount = mount,
+			expected = skeleton(disk, refs),
+		})
+		local limit = if n == 0 then 240 else 30
+		local started = os.clock()
+		while harness.getReport(n) == nil and os.clock() - started < limit and studioOutFn() == nil do
+			task.wait(0.05)
+		end
+		local report = harness.getReport(n)
+		if not report then
+			local out = studioOutFn()
+			check(step.name, false, if out then "Studio exited: " .. out else "no report from Studio")
+			break
+		end
+		local diffs, extras, refCount = compareSnapshot(report.tree, projectFile, mount)
+		if n == 0 then
+			check(
+				string.format("Studio connected and synced %.0f s after launch", os.clock() - studioStarted),
+				report.acked
+			)
+			if onFirstSync then
+				onFirstSync(report, extras, refCount)
+			end
+		end
+		if step.minRefs then
+			check(`{step.name} checked >= {step.minRefs} Ref(s)`, refCount >= step.minRefs, `got {refCount}`)
+		end
+		check(
+			string.format(
+				"%s (in Studio %.0f ms after the change)",
+				step.name,
+				(os.clock() - mutatedAt) * 1000
+			),
+			report.acked and #diffs == 0,
+			if not report.acked
+				then "the plugin never acknowledged"
+				else table.concat(diffs, "; ", 1, math.min(#diffs, 6))
+		)
+	end
+end
+
+local harness = startHarness(HARNESS_PORT)
 
 -- 3. Studio ------------------------------------------------------------------------------------------------------
 
-local runnerText = fs.readFile("tests/studio/runner.luau")
-runnerText = string.gsub(runnerText, "__HARNESS_PORT__", tostring(HARNESS_PORT))
-runnerText = string.gsub(runnerText, "__SERVER_PORT__", tostring(SERVER_PORT))
-fs.writeFile(WORK .. "/runner.luau", runnerText)
-
-local studioOut: string? = nil
 local studioStarted = os.clock()
-task.spawn(function()
-	local params = {
-		"-NoProfile",
-		"-ExecutionPolicy",
-		"Bypass",
-		"-File",
-		windows(pathLib.absolute("tests/studio/studio-hidden.ps1")),
-		"-Place",
-		windows(PLACE),
-		"-Script",
-		windows(WORK .. "/runner.luau"),
-		"-Out",
-		windows(WORK .. "/studio-output.log"),
-		"-TimeoutSec",
-		"300",
-	}
-	if SHOW then
-		table.insert(params, "-Show")
-	end
-	local result = process.exec("powershell", params)
-	studioOut = result.stdout .. result.stderr
-end)
+local getStudioOut = launchStudio(WORK, PLACE, HARNESS_PORT, SERVER_PORT)
 
-local function lastRevision(): number
-	local status = serverStatus()
-	return if status then status.revision else 0
-end
-
-local stepTimes: { number } = {}
-for index, step in steps do
-	local n = index - 1
-	local before = lastRevision()
-	local mutatedAt = os.clock()
-	if step.mutate then
-		current = { ready = false }
-		step.mutate()
-		local started = os.clock()
-		while not step.restart and lastRevision() <= before and os.clock() - started < 10 do
-			task.wait(0.05)
-		end
-	end
-	current = {
-		ready = true,
-		step = n,
-		revision = lastRevision(),
-		expected = skeleton((snapshotLib.fromProject(PROJECT))),
-	}
-	local limit = if n == 0 then 240 else 30
-	local started = os.clock()
-	while reports[n] == nil and os.clock() - started < limit and studioOut == nil do
-		task.wait(0.05)
-	end
-	local report = reports[n]
-	if not report then
-		check(step.name, false, if studioOut then "Studio exited: " .. studioOut else "no report from Studio")
-		break
-	end
-	local diffs: { string } = {}
-	local extras: { [string]: { string } } = {}
-	compare(report.tree, (snapshotLib.fromProject(PROJECT)), "game", diffs, extras)
-	if n == 0 then
-		table.insert(stepTimes, os.clock() - studioStarted)
-		check(
-			string.format("Studio connected and synced %.0f s after launch", os.clock() - studioStarted),
-			report.acked
-		)
+runStepList(
+	steps,
+	PROJECT,
+	SERVER_PORT,
+	"game",
+	harness,
+	getStudioOut,
+	studioStarted,
+	function(_report, extras, refCount)
 		local workspaceExtras = extras["game.Workspace"] or {}
 		check("unknown instance in Workspace kept", table.find(workspaceExtras, "KeepMe") ~= nil)
-	else
-		table.insert(stepTimes, report.seconds)
+		if FIXTURE then
+			check("first sync resolved Ref properties in Studio", refCount >= 3)
+		end
 	end
-	check(
-		string.format("%s (in Studio %.0f ms after the change)", step.name, (os.clock() - mutatedAt) * 1000),
-		report.acked and #diffs == 0,
-		if not report.acked
-			then "the plugin never acknowledged"
-			else table.concat(diffs, "; ", 1, math.min(#diffs, 6))
-	)
-end
+)
+local studioOut = getStudioOut()
 
 -- Phase 3 checks against the real connected Studio (fixture mode).
 if FIXTURE and studioOut == nil then
@@ -694,25 +916,36 @@ end
 	end
 end
 
-current = { done = true }
-local closing = os.clock()
-while studioOut == nil and os.clock() - closing < 60 do
-	task.wait(0.1)
-end
-check("Studio closed", studioOut ~= nil, "still running after 60 s")
-print("studio: " .. (string.match(studioOut or "", "STUDIO [^\r\n]*") or tostring(studioOut)))
+local function closeStudioSession(
+	sessionName: string,
+	sessionHarness: Harness,
+	outFn: () -> string?,
+	serverProc: process.ChildProcess,
+	port: number
+)
+	sessionHarness.setCurrent({ done = true })
+	local closing = os.clock()
+	while outFn() == nil and os.clock() - closing < 60 do
+		task.wait(0.1)
+	end
+	local out = outFn()
+	check(`{sessionName} closed`, out ~= nil, "still running after 60 s")
+	print(`{sessionName}: ` .. (string.match(out or "", "STUDIO [^\r\n]*") or tostring(out)))
 
-local status = serverStatus()
-for _, client in (if status then status.clients else {}) do
-	check(
-		`client {client.client} reported no apply errors`,
-		#client.errors == 0,
-		table.concat(client.errors, "; ")
-	)
+	local status = serverStatusAt(port)
+	for _, client in (if status then status.clients else {}) do
+		check(
+			`{sessionName} client {client.client} reported no apply errors`,
+			#client.errors == 0,
+			table.concat(client.errors, "; ")
+		)
+	end
+
+	stopServerOn(serverProc, port)
+	sessionHarness.stop()
 end
 
-stopServer()
-harness:stop()
+closeStudioSession("Studio", harness, getStudioOut, server, SERVER_PORT)
 
 -- Phase 3: standalone `umbilical test --hidden` (fresh hidden Studio, Edit eval + Play Solo).
 if FIXTURE then
@@ -745,11 +978,72 @@ if FIXTURE then
 	)
 end
 
-local logPath = WORK .. "/studio-output.log"
-if fs.isFile(logPath) then
-	for line in string.gmatch(fs.readFile(logPath), "[^\r\n]+") do
-		if string.find(line, "[Umbilical]", 1, true) then
-			print("  studio: " .. line)
+-- Model project session: serve a non-DataModel project on a pinned port and verify ServerStorage mounting + patch.
+local modelLogPath = WORK .. "/model-session/studio-output.log"
+if FIXTURE then
+	local MODEL_PORT = SERVER_PORT + 2
+	local MODEL_HARNESS_PORT = SERVER_PORT + 3
+	local MODEL_WORK = WORK .. "/model-session"
+	local MODEL_ROOT = MODEL_WORK .. "/full"
+	local MODEL_PROJECT = MODEL_ROOT .. "/model.project.json"
+	local MODEL_PLACE = MODEL_WORK .. "/ModelTest.rbxl"
+
+	if serverStatusAt(MODEL_PORT) then
+		print(`FAIL port {MODEL_PORT} is busy: stop that umbilical serve first`)
+		process.exit(1)
+	end
+
+	fs.writeDir(MODEL_WORK)
+	fs.copy("tests/fixtures/full", MODEL_ROOT)
+	local modelPlaceRoot = snapshotLib.fromProject(MODEL_ROOT .. "/default.project.json")
+	local modelGame = roblox.deserializePlace(dom.serialize(modelPlaceRoot, "rbxl"))
+	local modelWs = (modelGame :: any):GetService("Workspace")
+	modelWs:SetAttribute("UmbilicalPort", MODEL_PORT)
+	fs.writeFile(MODEL_PLACE, roblox.serializePlace(modelGame))
+
+	local modelServer = startServerOn(
+		MODEL_PORT,
+		{ "serve", MODEL_PROJECT, "--port", tostring(MODEL_PORT), "--no-sourcemap" },
+		serverLog
+	)
+	local modelHarness = startHarness(MODEL_HARNESS_PORT)
+	local modelStarted = os.clock()
+	local getModelStudioOut = launchStudio(MODEL_WORK, MODEL_PLACE, MODEL_HARNESS_PORT, MODEL_PORT)
+
+	local modelSteps: { Step } = {
+		{ name = "model project mounts under ServerStorage with expected subtree" },
+		{
+			name = "model project patches script edit below ServerStorage",
+			mutate = function()
+				fs.writeFile(MODEL_ROOT .. "/src/shared/Util.luau", "return { modelEdited = true }\n")
+			end,
+		},
+		{
+			name = "model project patches added script below ServerStorage",
+			mutate = function()
+				fs.writeFile(MODEL_ROOT .. "/src/shared/ModelAdded.luau", "return 123\n")
+			end,
+		},
+	}
+
+	runStepList(
+		modelSteps,
+		MODEL_PROJECT,
+		MODEL_PORT,
+		"ServerStorage",
+		modelHarness,
+		getModelStudioOut,
+		modelStarted
+	)
+	closeStudioSession("Model Studio", modelHarness, getModelStudioOut, modelServer, MODEL_PORT)
+end
+
+for _, logPath in { WORK .. "/studio-output.log", modelLogPath } do
+	if fs.isFile(logPath) then
+		for line in string.gmatch(fs.readFile(logPath), "[^\r\n]+") do
+			if string.find(line, "[Umbilical]", 1, true) then
+				print("  studio: " .. line)
+			end
 		end
 	end
 end
