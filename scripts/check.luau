@@ -17,6 +17,7 @@ local EXE = table.find(process.args, "--exe") ~= nil
 local STUDIO = table.find(process.args, "--studio") ~= nil
 local CODE = {
 	"src/main.luau",
+	"src/cli.luau",
 	"src/serve.luau",
 	"src/test.luau",
 	"src/mcp.luau",

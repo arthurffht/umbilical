@@ -519,6 +519,67 @@ do
 	)
 end
 
+-- CLI subcommands against the live server: status, logs, eval, doctor, stop.
+local function runCli(args: { string }): process.ExecResult
+	if EXE then
+		return process.exec(EXE, args)
+	end
+	local full = { "run", "src/main.luau" }
+	table.move(args, 1, #args, 3, full)
+	return process.exec("lune", full)
+end
+
+do
+	local stCli = runCli({ "status", "--port", tostring(PORT), "--wait", "--json" })
+	local okSt, stJson = pcall(serde.decode, "json" :: "json", stCli.stdout)
+	check(
+		"CLI `umbilical status --wait --json` succeeds",
+		stCli.ok and okSt and stJson.ok == true,
+		stCli.stdout .. stCli.stderr
+	)
+
+	client.socket:send(serde.encode("json", {
+		type = "logs",
+		entries = {
+			{ time = os.time(), level = "warning", message = "CLI_LOG_CHECK_42" },
+		},
+	}))
+	task.wait(0.1)
+	local logCli =
+		runCli({ "logs", "--port", tostring(PORT), "--level", "warning", "--contains", "cli_log_check" })
+	check(
+		"CLI `umbilical logs --level warning --contains` prints matching log",
+		logCli.ok and string.find(logCli.stdout, "CLI_LOG_CHECK_42", 1, true) ~= nil,
+		logCli.stdout .. logCli.stderr
+	)
+
+	task.spawn(function()
+		local req = waitFor(client, "request", 5)
+		if req then
+			client.socket:send(serde.encode("json", {
+				type = "response",
+				id = req.id,
+				ok = true,
+				result = { value = "cli-eval-ok", output = {}, seconds = 0.001 },
+			}))
+		end
+	end)
+	local evCli = runCli({ "eval", "return 'cli-eval-ok'", "--port", tostring(PORT) })
+	check(
+		"CLI `umbilical eval` returns evaluated value",
+		evCli.ok and string.find(evCli.stdout, "cli-eval-ok", 1, true) ~= nil,
+		evCli.stdout .. evCli.stderr
+	)
+
+	local docCli = runCli({ "doctor", PROJECT, "--port", tostring(PORT), "--json" })
+	local okDoc, docJson = pcall(serde.decode, "json" :: "json", docCli.stdout)
+	check(
+		"CLI `umbilical doctor --json` reports checks",
+		okDoc and type(docJson.checks) == "table" and #docJson.checks >= 3,
+		docCli.stdout .. docCli.stderr
+	)
+end
+
 table.sort(latencies)
 if #latencies > 0 then
 	print(
@@ -537,7 +598,23 @@ if failures > 0 then
 	print(`SERVE FAILED: {failures} check(s)`)
 	finish(1)
 end
-check("POST /stop stops the server", stopServer())
+do
+	local stopCli = runCli({ "stop", "--port", tostring(PORT) })
+	local stopped = stopCli.ok
+	local waitStop = os.clock()
+	while stopped and os.clock() - waitStop < 3 do
+		local stillUp = pcall(net.request, `http://127.0.0.1:{PORT}/status`)
+		if not stillUp then
+			break
+		end
+		task.wait(0.05)
+	end
+	server:kill()
+	check(
+		"CLI `umbilical stop` stops the server",
+		stopped and not pcall(net.request, `http://127.0.0.1:{PORT}/status`)
+	)
+end
 if failures > 0 then
 	finish(1)
 end

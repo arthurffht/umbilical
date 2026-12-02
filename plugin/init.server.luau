@@ -110,6 +110,10 @@ ui = UI.create(pluginObject, {
 		record("info", "Reconnecting...")
 		forceReconnect()
 	end,
+	onClearActivity = function()
+		table.clear(activity)
+		render()
+	end,
 })
 
 if workspace:GetAttribute("UmbilicalOpenWidget") == true then

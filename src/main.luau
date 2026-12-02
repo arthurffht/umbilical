@@ -8,6 +8,7 @@ local roblox = require("@lune/roblox")
 local serde = require("@lune/serde")
 local stdio = require("@lune/stdio")
 
+local cliLib = require("./cli")
 local dom = require("./lib/dom")
 local mcpLib = require("./mcp")
 local pathLib = require("./lib/path")
@@ -32,6 +33,29 @@ Commands:
       --absolute               Absolute file paths
   serve [PROJECT]              Sync the project into Studio (the Umbilical plugin connects to it)
       --port <PORT>            Port on 127.0.0.1 (default: servePort, or 34873)
+  status [PROJECT]             Show sync status of a running `umbilical serve`
+      --wait                   Wait until Studio acknowledges the latest revision
+      --port <PORT>            Server port (default: UMBILICAL_PORT, servePort, or 34873)
+      --timeout <SECONDS>      Wait timeout in seconds (default: 15)
+      --json                   Print JSON
+  logs [PROJECT]               Read or stream Output logs from the connected Studio
+      --follow, -f             Stream new logs continuously (Ctrl+C to stop)
+      --level <LEVELS>         Comma-separated filter: output,info,warning,error
+      --contains <TEXT>        Case-insensitive substring filter
+      --since <SEQ>            Only entries after this sequence number
+      --limit <N>              Max entries (default: 200)
+      --clear                  Clear the server log buffer
+      --port <PORT>            Server port
+      --json                   Print JSON (NDJSON with --follow)
+  eval <CODE>                  Execute Luau in the connected Studio (Edit mode)
+      --port <PORT>            Server port
+      --timeout <SECONDS>      Execution timeout in seconds (default: 30)
+      --json                   Print JSON
+  stop [PROJECT]               Gracefully stop a running `umbilical serve`
+      --port <PORT>            Server port
+  doctor [PROJECT]             Diagnose Roblox Studio, plugin, icons, watcher, and server
+      --port <PORT>            Server port
+      --json                   Print JSON
   test [PROJECT]               Run Studio tests in the open Studio (via serve) or a hidden Studio
       --open                   Require the open Studio connected to `umbilical serve`
       --hidden                 Always launch a fresh hidden Studio (official RunScript CLI)
@@ -63,13 +87,17 @@ local VALUE_OPTIONS = {
 	eval = true,
 	playtest = true,
 	timeout = true,
+	level = true,
+	contains = true,
+	since = true,
+	limit = true,
 }
 local MULTI_OPTIONS = {
 	script = true,
 	eval = true,
 	playtest = true,
 }
-local SHORT = { o = "output" }
+local SHORT = { o = "output", f = "follow" }
 
 local function fail(message: string): never
 	stdio.ewrite(`error: {message}\n`)
@@ -374,11 +402,119 @@ local function pluginCommand(raw: { string })
 	)
 end
 
+local function statusCommand(raw: { string })
+	local args = parseArgs(raw, { port = true, wait = true, timeout = true, json = true })
+	local port: number? = if args.options.port ~= nil then tonumber(args.options.port) else nil
+	if args.options.port ~= nil and not port then
+		fail("--port needs a number")
+	end
+	local timeout: number? = if args.options.timeout ~= nil then tonumber(args.options.timeout) else nil
+	if args.options.timeout ~= nil and not timeout then
+		fail("--timeout needs a number")
+	end
+	cliLib.status({
+		port = port,
+		projectPath = args.positional[1],
+		wait = args.options.wait == true,
+		timeout = timeout,
+		json = args.options.json == true,
+	})
+end
+
+local function logsCommand(raw: { string })
+	local args = parseArgs(raw, {
+		port = true,
+		follow = true,
+		level = true,
+		contains = true,
+		since = true,
+		limit = true,
+		clear = true,
+		json = true,
+	})
+	local port: number? = if args.options.port ~= nil then tonumber(args.options.port) else nil
+	if args.options.port ~= nil and not port then
+		fail("--port needs a number")
+	end
+	local since: number? = if args.options.since ~= nil then tonumber(args.options.since) else nil
+	if args.options.since ~= nil and not since then
+		fail("--since needs a number")
+	end
+	local limit: number? = if args.options.limit ~= nil then tonumber(args.options.limit) else nil
+	if args.options.limit ~= nil and not limit then
+		fail("--limit needs a number")
+	end
+	cliLib.logs({
+		port = port,
+		projectPath = args.positional[1],
+		since = since,
+		level = if type(args.options.level) == "string" then args.options.level else nil,
+		contains = if type(args.options.contains) == "string" then args.options.contains else nil,
+		limit = limit,
+		follow = args.options.follow == true,
+		clear = args.options.clear == true,
+		json = args.options.json == true,
+	})
+end
+
+local function evalCommand(raw: { string })
+	local args = parseArgs(raw, { port = true, timeout = true, json = true })
+	local code = args.positional[1]
+	if not code then
+		fail("eval needs Luau code: umbilical eval '<CODE>'")
+		return
+	end
+	local port: number? = if args.options.port ~= nil then tonumber(args.options.port) else nil
+	if args.options.port ~= nil and not port then
+		fail("--port needs a number")
+	end
+	local timeout: number? = if args.options.timeout ~= nil then tonumber(args.options.timeout) else nil
+	if args.options.timeout ~= nil and not timeout then
+		fail("--timeout needs a number")
+	end
+	cliLib.eval({
+		code = code,
+		port = port,
+		timeout = timeout,
+		json = args.options.json == true,
+	})
+end
+
+local function stopCommand(raw: { string })
+	local args = parseArgs(raw, { port = true })
+	local port: number? = if args.options.port ~= nil then tonumber(args.options.port) else nil
+	if args.options.port ~= nil and not port then
+		fail("--port needs a number")
+	end
+	cliLib.stop({ port = port, projectPath = args.positional[1] })
+end
+
+local function doctorCommand(raw: { string })
+	local args = parseArgs(raw, { port = true, json = true })
+	local port: number? = if args.options.port ~= nil then tonumber(args.options.port) else nil
+	if args.options.port ~= nil and not port then
+		fail("--port needs a number")
+	end
+	local hex: string = require("./generated/plugin") :: any
+	cliLib.doctor({
+		projectPath = args.positional[1],
+		port = port,
+		version = VERSION,
+		expectedPluginBytes = decodeHex(hex),
+		json = args.options.json == true,
+	})
+end
+
 local COMMANDS: { [string]: (args: { string }) -> () } = {
 	plugin = pluginCommand,
 	build = build,
 	sourcemap = sourcemap,
 	serve = serveCommand,
+	status = statusCommand,
+	logs = logsCommand,
+	eval = evalCommand,
+	stop = stopCommand,
+	doctor = doctorCommand,
 	test = testCommand,
 	mcp = mcpCommand,
 	version = function()

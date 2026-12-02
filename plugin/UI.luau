@@ -27,6 +27,7 @@ export type ViewModel = {
 export type Callbacks = {
 	onPortChanged: (port: number) -> (),
 	onReconnect: () -> (),
+	onClearActivity: () -> (),
 }
 
 export type Handle = {
@@ -492,7 +493,7 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 	flex(activityHeader, Enum.UIFlexMode.None)
 
 	local activityTitle = Instance.new("TextLabel")
-	activityTitle.Size = UDim2.new(1, -36, 1, 0)
+	activityTitle.Size = UDim2.new(1, -80, 1, 0)
 	activityTitle.BackgroundTransparency = 1
 	activityTitle.FontFace = FONT_BOLD
 	activityTitle.TextSize = 11
@@ -500,16 +501,45 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 	activityTitle.Text = "ACTIVITY"
 	activityTitle.Parent = activityHeader
 
+	local activityRight = Instance.new("Frame")
+	activityRight.Name = "Right"
+	activityRight.AnchorPoint = Vector2.new(1, 0)
+	activityRight.Position = UDim2.fromScale(1, 0)
+	activityRight.AutomaticSize = Enum.AutomaticSize.X
+	activityRight.Size = UDim2.new(0, 0, 1, 0)
+	activityRight.BackgroundTransparency = 1
+	activityRight.Parent = activityHeader
+
+	local activityRightLayout = Instance.new("UIListLayout")
+	activityRightLayout.FillDirection = Enum.FillDirection.Horizontal
+	activityRightLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+	activityRightLayout.Padding = UDim.new(0, 8)
+	activityRightLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	activityRightLayout.Parent = activityRight
+
+	local clearBtn = Instance.new("TextButton")
+	clearBtn.Name = "Clear"
+	clearBtn.LayoutOrder = 1
+	clearBtn.AutomaticSize = Enum.AutomaticSize.X
+	clearBtn.Size = UDim2.new(0, 0, 1, 0)
+	clearBtn.BackgroundTransparency = 1
+	clearBtn.BorderSizePixel = 0
+	clearBtn.FontFace = FONT_MEDIUM
+	clearBtn.TextSize = 11
+	clearBtn.Text = "Clear"
+	clearBtn.Visible = false
+	clearBtn.Parent = activityRight
+
 	local activityCount = Instance.new("TextLabel")
-	activityCount.AnchorPoint = Vector2.new(1, 0)
-	activityCount.Position = UDim2.fromScale(1, 0)
-	activityCount.Size = UDim2.new(0, 32, 1, 0)
+	activityCount.LayoutOrder = 2
+	activityCount.AutomaticSize = Enum.AutomaticSize.X
+	activityCount.Size = UDim2.new(0, 0, 1, 0)
 	activityCount.BackgroundTransparency = 1
 	activityCount.FontFace = FONT_MONO
 	activityCount.TextSize = 11
 	activityCount.TextXAlignment = Enum.TextXAlignment.Right
 	activityCount.Text = "0"
-	activityCount.Parent = activityHeader
+	activityCount.Parent = activityRight
 
 	local activityScroll = Instance.new("ScrollingFrame")
 	activityScroll.Name = "ActivityScroll"
@@ -587,6 +617,7 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 		syncSectionTitle.TextColor3 = mutedTextColor
 		activityTitle.TextColor3 = mutedTextColor
 		activityCount.TextColor3 = mutedTextColor
+		clearBtn.TextColor3 = mutedTextColor
 		telemetryValue.TextColor3 = mainTextColor
 		hostPrefix.TextColor3 = mutedTextColor
 		pinnedLabel.TextColor3 = mutedTextColor
@@ -734,6 +765,18 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 		callbacks.onReconnect()
 	end)
 
+	local clearHoverInConn = clearBtn.MouseEnter:Connect(function()
+		clearBtn.TextColor3 = mainTextColor
+	end)
+
+	local clearHoverOutConn = clearBtn.MouseLeave:Connect(function()
+		clearBtn.TextColor3 = mutedTextColor
+	end)
+
+	local clearConn = clearBtn.MouseButton1Click:Connect(function()
+		callbacks.onClearActivity()
+	end)
+
 	type ActivityRow = {
 		frame: Frame,
 		timeLabel: TextLabel,
@@ -824,6 +867,7 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 		-- Activity rows (newest first, fixed time column + flex-fill message)
 		local needed = #vm.activity
 		activityCount.Text = tostring(needed)
+		clearBtn.Visible = needed > 0
 		for i = 1, needed do
 			local row = activityRows[i]
 			if not row then
@@ -907,6 +951,9 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 			hoverInConn:Disconnect()
 			hoverOutConn:Disconnect()
 			reconnectConn:Disconnect()
+			clearHoverInConn:Disconnect()
+			clearHoverOutConn:Disconnect()
+			clearConn:Disconnect()
 		end,
 	}
 end
