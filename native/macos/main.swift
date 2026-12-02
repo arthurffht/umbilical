@@ -3,12 +3,34 @@ import CoreServices
 import Darwin
 import Foundation
 
+private let stdoutLock = NSLock()
+
+private func writeFd(_ fd: Int32, _ text: String) {
+    let bytes = Array(text.utf8)
+    bytes.withUnsafeBufferPointer { buf in
+        guard let base = buf.baseAddress else { return }
+        var offset = 0
+        while offset < buf.count {
+            let n = Darwin.write(fd, base.advanced(by: offset), buf.count - offset)
+            if n > 0 {
+                offset += n
+            } else if n < 0 && Darwin.errno == EINTR {
+                continue
+            } else {
+                break
+            }
+        }
+    }
+}
+
 private func writeStdout(_ text: String) {
-    FileHandle.standardOutput.write(Data(text.utf8))
+    stdoutLock.lock()
+    defer { stdoutLock.unlock() }
+    writeFd(STDOUT_FILENO, text)
 }
 
 private func writeStderr(_ text: String) {
-    FileHandle.standardError.write(Data(text.utf8))
+    writeFd(STDERR_FILENO, text)
 }
 
 // MARK: - watch
@@ -30,6 +52,18 @@ private final class WatchState: @unchecked Sendable {
         }
     }
 
+    func normalizeOutputPath(_ path: String) -> String {
+        for r in roots where r.original != r.resolved {
+            if path == r.resolved {
+                return r.original
+            }
+            if path.hasPrefix(r.resolved + "/") {
+                return r.original + String(path.dropFirst(r.resolved.count))
+            }
+        }
+        return path
+    }
+
     func matchingRoot(for path: String) -> String {
         for r in roots {
             if path == r.original || path.hasPrefix(r.original + "/") ||
@@ -46,34 +80,43 @@ private final class StreamBox: @unchecked Sendable {
     init(_ ref: FSEventStreamRef) { self.ref = ref }
 }
 
-private func mapFSEventLine(path: String, flags: FSEventStreamEventFlags, state: WatchState) -> String? {
+private func mapFSEventLines(path: String, flags: FSEventStreamEventFlags, state: WatchState) -> String {
+    let outPath = state.normalizeOutputPath(path)
     let overflowMask = FSEventStreamEventFlags(
         kFSEventStreamEventFlagMustScanSubDirs |
         kFSEventStreamEventFlagUserDropped |
         kFSEventStreamEventFlagKernelDropped
     )
     if (flags & overflowMask) != 0 {
-        return "Overflow|\(state.matchingRoot(for: path))\n"
+        return "Overflow|\(state.matchingRoot(for: outPath))\n"
     }
-    if (flags & FSEventStreamEventFlags(kFSEventStreamEventFlagItemRenamed)) != 0 {
-        // Both old (non-existent, Deleted-style) and new paths emit Renamed.
-        return "Renamed|\(path)\n"
-    }
-    if (flags & FSEventStreamEventFlags(kFSEventStreamEventFlagItemRemoved)) != 0 {
-        return "Deleted|\(path)\n"
-    }
-    if (flags & FSEventStreamEventFlags(kFSEventStreamEventFlagItemCreated)) != 0 {
-        return "Created|\(path)\n"
-    }
+
+    var lines = ""
+    let hasRenamed = (flags & FSEventStreamEventFlags(kFSEventStreamEventFlagItemRenamed)) != 0
+    let hasRemoved = (flags & FSEventStreamEventFlags(kFSEventStreamEventFlagItemRemoved)) != 0
+    let hasCreated = (flags & FSEventStreamEventFlags(kFSEventStreamEventFlagItemCreated)) != 0
     let changedMask = FSEventStreamEventFlags(
         kFSEventStreamEventFlagItemModified |
         kFSEventStreamEventFlagItemInodeMetaMod |
         kFSEventStreamEventFlagItemXattrMod
     )
-    if (flags & changedMask) != 0 {
-        return "Changed|\(path)\n"
+    let hasChanged = (flags & changedMask) != 0
+
+    if hasRenamed {
+        // Both old (non-existent, Deleted-style) and new paths emit Renamed.
+        lines += "Renamed|\(outPath)\n"
     }
-    return nil
+    if hasRemoved {
+        lines += "Deleted|\(outPath)\n"
+    }
+    // FSEvents coalesces recent flags on the same path; suppress phantom Created when already removed.
+    if hasCreated && (!hasRemoved || FileManager.default.fileExists(atPath: path)) {
+        lines += "Created|\(outPath)\n"
+    }
+    if hasChanged {
+        lines += "Changed|\(outPath)\n"
+    }
+    return lines
 }
 
 private func runWatch(_ args: [String]) -> Never {
@@ -111,9 +154,7 @@ private func runWatch(_ args: [String]) -> Never {
         var out = ""
         for i in 0..<numEvents {
             guard let path = paths[i] as? String else { continue }
-            if let line = mapFSEventLine(path: path, flags: eventFlags[i], state: watchState) {
-                out += line
-            }
+            out += mapFSEventLines(path: path, flags: eventFlags[i], state: watchState)
         }
         if !out.isEmpty {
             writeStdout(out)
@@ -154,6 +195,9 @@ private func runWatch(_ args: [String]) -> Never {
         var buf = [UInt8](repeating: 0, count: 256)
         while true {
             let n = Darwin.read(STDIN_FILENO, &buf, buf.count)
+            if n < 0 && Darwin.errno == EINTR {
+                continue
+            }
             if n <= 0 {
                 break
             }
@@ -175,6 +219,21 @@ private final class ProcessExitBox: @unchecked Sendable {
     var source: DispatchSourceProcess?
 }
 
+private func resolveAppBundleURL(_ targetURL: URL) -> URL? {
+    if targetURL.pathExtension == "app" {
+        return targetURL
+    }
+    let macOSDir = targetURL.deletingLastPathComponent()
+    let contentsDir = macOSDir.deletingLastPathComponent()
+    let bundleDir = contentsDir.deletingLastPathComponent()
+    if macOSDir.lastPathComponent == "MacOS",
+       contentsDir.lastPathComponent == "Contents",
+       bundleDir.pathExtension == "app" {
+        return bundleDir
+    }
+    return nil
+}
+
 private func runStudio(_ args: [String]) -> Never {
     guard let target = args.first else {
         writeStderr("usage: umbilical-native studio <app-or-binary> <args>...\n")
@@ -184,7 +243,7 @@ private func runStudio(_ args: [String]) -> Never {
     let targetURL = URL(fileURLWithPath: target).standardizedFileURL
     let startTime = Date()
 
-    if targetURL.pathExtension == "app" || Bundle(url: targetURL) != nil {
+    if let appBundleURL = resolveAppBundleURL(targetURL) {
         let config = NSWorkspace.OpenConfiguration()
         config.activates = false
         config.hides = true
@@ -192,7 +251,7 @@ private func runStudio(_ args: [String]) -> Never {
         config.arguments = childArgs
 
         let box = ProcessExitBox()
-        NSWorkspace.shared.openApplication(at: targetURL, configuration: config) { app, err in
+        NSWorkspace.shared.openApplication(at: appBundleURL, configuration: config) { app, err in
             if let err {
                 writeStderr("error: openApplication failed: \(err.localizedDescription)\n")
                 Darwin.exit(2)
@@ -372,8 +431,9 @@ private func runSelfTest() -> Never {
         let paths = Unmanaged<CFArray>.fromOpaque(eventPathsPtr).takeUnretainedValue() as NSArray
         for i in 0..<numEvents {
             guard let path = paths[i] as? String else { continue }
-            if let line = mapFSEventLine(path: path, flags: eventFlags[i], state: box.state) {
-                box.append(line)
+            let out = mapFSEventLines(path: path, flags: eventFlags[i], state: box.state)
+            if !out.isEmpty {
+                box.append(out)
             }
         }
     }

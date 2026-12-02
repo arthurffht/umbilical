@@ -12,6 +12,7 @@ local task = require("@lune/task")
 
 local native = require("../src/lib/native")
 local pathLib = require("../src/lib/path")
+local platform = require("../src/lib/platform")
 
 local exeIndex = table.find(process.args, "--exe")
 local EXE = if exeIndex then process.args[exeIndex + 1] else nil
@@ -65,50 +66,53 @@ print(
 
 -- 1. `studio` subcommand forwards PID, summary, and exit code
 do
-	if process.os == "windows" then
-		local res = process.exec(helperPath, { "studio", "cmd.exe", "/c", "exit", "7" })
-		local firstLine = string.match(res.stdout, "^([^\r\n]+)")
-		local pid = tonumber(firstLine or "")
-		local hasSummary = string.find(res.stdout, "STUDIO exit=7", 1, true) ~= nil
-		check(
-			"studio subcommand prints PID, summary, and forwards exit code",
-			res.code == 7 and pid ~= nil and pid > 0 and hasSummary,
-			`code={res.code} stdout={res.stdout} stderr={res.stderr}`
-		)
+	local studioRes = if platform.isWindows()
+		then process.exec(helperPath, { "studio", "cmd.exe", "/c", "exit", "7" })
+		else process.exec(helperPath, { "studio", "/bin/sh", "-c", "exit 7" })
+	local firstLine = string.match(studioRes.stdout, "^([^\r\n]+)")
+	local pid = tonumber(firstLine or "")
+	local hasSummary = string.find(studioRes.stdout, "STUDIO exit=7", 1, true) ~= nil
+	check(
+		"studio subcommand prints PID, summary, and forwards exit code",
+		studioRes.code == 7 and pid ~= nil and pid > 0 and hasSummary,
+		`code={studioRes.code} stdout={studioRes.stdout} stderr={studioRes.stderr}`
+	)
 
-		-- `open` subcommand respects UMBILICAL_EDITOR and passes -g file:line for VS Code-like editors
-		local binDir = pathLib.join(WORK, "bin")
-		fs.writeDir(binDir)
-		local marker = pathLib.join(WORK, "opened.txt")
-		local codeShim = pathLib.join(binDir, "code.cmd")
-		fs.writeFile(codeShim, `@echo off\r\necho %* > "{string.gsub(marker, "/", "\\")}"\r\n`)
-		local env: { [string]: string } = {}
-		for k, v in process.env do
-			if type(v) == "string" then
-				env[k] = v
-			end
-		end
-		env.UMBILICAL_EDITOR = string.gsub(codeShim, "/", "\\")
-		local targetFile = pathLib.join(WORK, "sample.luau")
-		fs.writeFile(targetFile, "return 1\n")
-		local openRes = process.exec(
-			helperPath,
-			{ "open", string.gsub(targetFile, "/", "\\"), "42" },
-			{ env = env }
-		)
-		local waitOpen = os.clock()
-		while not fs.isFile(marker) and os.clock() - waitOpen < 3 do
-			task.wait(0.02)
-		end
-		local openedText = if fs.isFile(marker) then fs.readFile(marker) else ""
-		check(
-			"open subcommand uses UMBILICAL_EDITOR with -g file:line",
-			openRes.ok
-				and string.find(openedText, "-g", 1, true) ~= nil
-				and string.find(openedText, "sample.luau:42", 1, true) ~= nil,
-			`ok={openRes.ok} text={openedText} stderr={openRes.stderr}`
-		)
+	-- `open` subcommand respects UMBILICAL_EDITOR and passes -g file:line for VS Code-like editors
+	local binDir = pathLib.join(WORK, "bin")
+	fs.writeDir(binDir)
+	local marker = pathLib.join(WORK, "opened.txt")
+	local codeShim: string
+	if platform.isWindows() then
+		codeShim = pathLib.join(binDir, "code.cmd")
+		fs.writeFile(codeShim, `@echo off\r\necho %* > "{platform.nativePath(marker)}"\r\n`)
+	else
+		codeShim = pathLib.join(binDir, "code")
+		fs.writeFile(codeShim, `#!/bin/sh\nprintf '%s\n' "$*" > "{marker}"\n`)
+		process.exec("chmod", { "+x", codeShim })
 	end
+	local env: { [string]: string } = {}
+	for k, v in process.env do
+		if type(v) == "string" then
+			env[k] = v
+		end
+	end
+	env.UMBILICAL_EDITOR = platform.nativePath(codeShim)
+	local targetFile = pathLib.join(WORK, "sample.luau")
+	fs.writeFile(targetFile, "return 1\n")
+	local openRes = process.exec(helperPath, { "open", platform.nativePath(targetFile), "42" }, { env = env })
+	local waitOpen = os.clock()
+	while not fs.isFile(marker) and os.clock() - waitOpen < 3 do
+		task.wait(0.02)
+	end
+	local openedText = if fs.isFile(marker) then fs.readFile(marker) else ""
+	check(
+		"open subcommand uses UMBILICAL_EDITOR with -g file:line",
+		openRes.ok
+			and string.find(openedText, "-g", 1, true) ~= nil
+			and string.find(openedText, "sample.luau:42", 1, true) ~= nil,
+		`ok={openRes.ok} text={openedText} stderr={openRes.stderr}`
+	)
 end
 
 -- 2. `watch` subcommand tests
@@ -121,7 +125,7 @@ type WatchEvent = {
 local watchDir = pathLib.join(WORK, "watched")
 fs.writeDir(watchDir)
 
-local watchArg = if process.os == "windows" then (string.gsub(watchDir, "/", "\\")) else watchDir
+local watchArg = platform.nativePath(watchDir)
 local child = process.create(helperPath, { "watch", watchArg })
 
 local ready = false
@@ -198,10 +202,7 @@ local function drainQuiet(quietSec: number): number
 end
 
 local function pathEq(a: string, b: string): boolean
-	if process.os == "windows" then
-		return string.lower(a) == string.lower(b)
-	end
-	return a == b
+	return platform.pathsEqual(a, b)
 end
 
 -- Create, modify, delete
@@ -362,7 +363,7 @@ do
 end
 
 -- Idle CPU and RAM measurement over 5 seconds (Windows)
-if process.os == "windows" then
+if platform.isWindows() then
 	drainQuiet(0.3)
 	local function sampleProc(): (number?, number?)
 		local psCmd = "$p = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*native-test-"
@@ -380,7 +381,7 @@ if process.os == "windows" then
 		return tonumber(cpuStr or ""), tonumber(wsStr or "")
 	end
 
-	local cpu1, ws1 = sampleProc()
+	local cpu1, _ws1 = sampleProc()
 	task.wait(5)
 	local cpu2, ws2 = sampleProc()
 	if cpu1 and cpu2 and ws2 then
