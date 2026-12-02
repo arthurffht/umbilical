@@ -47,7 +47,9 @@ Goal and gate: `docs/roadmap.md`, phase 4. This file is the working plan and the
 - Corpus: 8 of 8 projects build to the same bytes (binary and XML) and sourcemaps as Rojo, including NevermoreEngine
   (2.6 MB, 2,447 instances), Adonis (84 model files) and roblox-gear (references). Full gate
   `lune run tests/parity.luau --corpus --strict`: 305 checks ok, nothing pending.
-- `lune run scripts/check.luau --exe`: CHECK OK (also against `build/umbilical.exe`); `tests/studio.luau`: STUDIO OK.
+- `lune run scripts/check.luau --exe`: CHECK OK (also against `build/umbilical.exe`); `tests/studio.luau`: STUDIO OK,
+  including Refs (first sync, a moved target, a forward ref in one patch) and a model project mounted under
+  ServerStorage (sync and patches) in a real hidden Studio.
 - References follow Rojo: ids from `$id`, `id` in `.model.json` and `.meta.json`, and the `Rojo_Id` attribute; an id
   resolves only when exactly one instance has it; `Rojo_Target_<Prop>` sets the Ref after the whole tree exists and
   both attributes stay in the built file; an unknown id leaves the Ref empty. Serve sends `{ "Ref": "<id>" }`.
