@@ -112,7 +112,7 @@ with no explanation and generated notes listing commits. From v0.4.0 every relea
 | 5 | Bug hunt over the whole code base (read only), then fixes (`docs/phase5-review.md`) | Claude Sonnet review, E fixes | review done (25 findings); fixes in batches A and B |
 | 7 | Icons: app icon, `.ico` and `.icns`, resources in `umbilical.exe` and the helper, macOS helper bundle | E (Claude Sonnet once Gemini's quota ends) | planned |
 | 8 | Status icon: notification area (Windows) and menu bar (macOS) while serve or a watch runs | E (same) | planned, after 7 |
-| 9 | Release layout: clear asset names, release notes from `CHANGELOG.md`, platform table (macOS experimental), checksums and provenance | E (Claude Sonnet) | planned |
+| 9 | Release layout: clear asset names, release notes from `CHANGELOG.md`, platform table (macOS experimental), checksums and provenance | E (Claude Sonnet) | done (dry run green; first tag build is v0.4.0) |
 | 6 | Review, mutations, docs, release v0.4.0 (after 7 and 8) | P | |
 
 ## Gates
@@ -158,3 +158,21 @@ with no explanation and generated notes listing commits. From v0.4.0 every relea
     `__LINKEDIT`, so `codesign` rejects strict validation on `build/umbilical`, while Apple Silicon executes the
     linker-signed base binary directly (`build/umbilical version` and all 5 `--exe` suites passed).
   - Remaining unverified: real Roblox Studio on macOS (`--studio` skips cleanly when Studio is not installed).
+- **Item 9, release layout.** Asset names, zip contents, the `CHANGELOG.md` reader, the notes renderer and the zip check
+  are in `scripts/lib/release.luau` (tested by `tests/unit.luau`); `scripts/package.luau` builds (`dist/`), verifies
+  (`--verify`), renders (`--notes <v>`) and assembles both platforms (`--assemble`). `release.yml` verifies before
+  building, attests every asset (`actions/attest-build-provenance` v4.2.2) and publishes `Umbilical <v>`.
+  - To release: bump `VERSION` in `src/main.luau` and `plugin/init.server.luau`, replace `Unreleased` with the date in
+    that version's `CHANGELOG.md` section (and point its link at the tag), commit, push the tag `vX.Y.Z`.
+  - Dry run (workflow_dispatch on `ci/release-layout`, run 46996579907, VERSION still 0.3.0):
+    `umbilical-0.3.0-windows-x86_64.zip` 5,753,220 bytes, `umbilical-0.3.0-macos-aarch64.zip` 5,330,025 bytes,
+    `umbilical-studio-plugin-0.3.0.rbxm` 44,876 bytes (same bytes from both builds), `SHA256SUMS.txt` 302 bytes;
+    checksums OK, `gh attestation verify` passes for all four, and the artifact holds `notes.md` (0.3.0) and
+    `notes-preview-0.4.0.md`. A dry run attests its files too (ref of the branch, so `--source-ref refs/tags/v<v>`
+    refuses them).
+  - Rokit: it picks the asset by the OS and architecture in its name (the plugin and checksum names have neither), then
+    the file in the zip named after the tool (`lib/sources/extraction.rs`), so `LICENSE` and `README.txt` do not
+    interfere. Checked with Rokit 1.2.0's own selection and extraction code on the dry run's files, on windows-latest
+    and macos-15 (temporary workflow, run 46998210330). Not checked: `rokit install` from a published release.
+  - Seen once: `tests/watch.luau` "build --watch optional external $path exits cleanly" failed on windows-latest (first
+    attempt of run 46996579907), passed on the rerun and in the CI run of the same commit, and 15 of 15 times locally.
