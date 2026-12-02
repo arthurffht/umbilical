@@ -8,6 +8,7 @@
 
 local fs = require("@lune/fs")
 local roblox = require("@lune/roblox")
+local stdio = require("@lune/stdio")
 
 local glob = require("./glob")
 local pathLib = require("./path")
@@ -411,7 +412,7 @@ local function snapshotNode(
 			fail(`{where}: {value}`)
 		end
 		if propName == "Name" or propName == "Parent" then
-			print(`warning: {where}: {propName} cannot be set in $properties, ignored`)
+			stdio.ewrite(`warning: {where}: {propName} cannot be set in $properties, ignored\n`)
 			continue
 		end
 		result.properties[propName] = value
