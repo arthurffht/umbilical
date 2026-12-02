@@ -24,10 +24,34 @@ type Snapshot = snapshotLib.Snapshot
 
 local exeIndex = table.find(process.args, "--exe")
 local EXE = if exeIndex then process.args[exeIndex + 1] else nil
-local PORT = 35600 + ((os.time() * 7 + math.floor(os.clock() * 1000)) % 300)
 local WORK = pathLib.absolute("build/serve-test")
 local ROOT = WORK .. "/full"
 local PROJECT = ROOT .. "/default.project.json"
+
+-- Pick a free port seeded from time and checkout path so parallel runs in separate worktrees never collide.
+local function pickFreePort(): number
+	local seed = os.time() * 997 + math.floor((os.clock() % 1000) * 1000)
+	for i = 1, #WORK do
+		seed = (seed * 31 + string.byte(WORK, i)) % 1000003
+	end
+	local base = 36000 + (seed % 10000)
+	for offset = 0, 200 do
+		local port = base + offset
+		local ok, handle = pcall(net.serve, port, {
+			address = "http://127.0.0.1",
+			handleRequest = function()
+				return "probe"
+			end,
+		})
+		if ok then
+			handle:stop()
+			return port
+		end
+	end
+	error("could not find a free port for tests/serve.luau")
+end
+
+local PORT = pickFreePort()
 
 local failures = 0
 local function check(name: string, ok: boolean, detail: string?)
@@ -99,8 +123,28 @@ local function status(): any?
 	return nil
 end
 
+local function waitForStatus(predicate: (any) -> boolean, timeout: number): any?
+	local started = os.clock()
+	local last: any? = nil
+	while true do
+		last = status()
+		if last and predicate(last) then
+			return last
+		end
+		if os.clock() - started >= timeout then
+			return last
+		end
+		task.wait(0.02)
+	end
+end
+
+local expectedProjectLower = string.lower(PROJECT)
 local startedServer = os.clock()
-while not status() do
+while true do
+	local st = status()
+	if st and type(st.projectFile) == "string" and string.lower(st.projectFile) == expectedProjectLower then
+		break
+	end
 	if os.clock() - startedServer > 20 then
 		print("FAIL server did not start")
 		finish(1)
@@ -557,15 +601,25 @@ check("second client gets a full sync", waitFor(second, "sync", 5) ~= nil)
 local okSecond, secondDiff = inSync(second)
 check("second client mirror equals the files", okSecond, secondDiff)
 
-task.wait(0.2)
-local state = status()
-local clientsInSync = 0
-for _, entry in (if state then state.clients else {}) do
-	if entry.inSync then
-		clientsInSync += 1
+local function countInSync(st: any?): number
+	local count = 0
+	for _, entry in (if st and type(st.clients) == "table" then st.clients else {}) do
+		if entry.inSync then
+			count += 1
+		end
 	end
+	return count
 end
-check("status lists both clients in sync", clientsInSync == 2, serde.encode("json", state))
+
+local state = waitForStatus(function(st)
+	return type(st.clients) == "table" and #st.clients == 2 and countInSync(st) == 2
+end, 5)
+local clientsInSync = countInSync(state)
+check(
+	"status lists both clients in sync",
+	state ~= nil and #state.clients == 2 and clientsInSync == 2,
+	serde.encode("json", state)
+)
 
 -- Phase 3: log streaming, /logs filtering, /sync/wait, and bidirectional RPC + disconnect handling.
 client.socket:send(serde.encode("json", {
@@ -576,7 +630,9 @@ client.socket:send(serde.encode("json", {
 		{ time = 1002, level = "error", message = "Missing wheel attachment" },
 	},
 }))
-task.wait(0.1)
+waitForStatus(function(st)
+	return (st.lastLogSeq or 0) >= 3
+end, 5)
 do
 	local res = net.request(`http://127.0.0.1:{PORT}/logs`)
 	local data = serde.decode("json", res.body)
@@ -670,6 +726,14 @@ do
 			and (os.clock() - startedDisc) < 3
 			and string.find(tostring(dData.error), "disconnected", 1, true) ~= nil
 	)
+	local afterDisc = waitForStatus(function(st)
+		return type(st.clients) == "table" and #st.clients == 1
+	end, 5)
+	check(
+		"status drops disconnected client",
+		afterDisc ~= nil and #afterDisc.clients == 1,
+		serde.encode("json", afterDisc)
+	)
 end
 
 -- CLI subcommands against the live server: status, logs, eval, doctor, stop.
@@ -697,7 +761,9 @@ do
 			{ time = os.time(), level = "warning", message = "CLI_LOG_CHECK_42" },
 		},
 	}))
-	task.wait(0.1)
+	waitForStatus(function(st)
+		return (st.lastLogSeq or 0) >= 4
+	end, 5)
 	local logCli =
 		runCli({ "logs", "--port", tostring(PORT), "--level", "warning", "--contains", "cli_log_check" })
 	check(
@@ -706,8 +772,8 @@ do
 		logCli.stdout .. logCli.stderr
 	)
 
-	task.spawn(function()
-		local req = waitFor(client, "request", 5)
+	local evalResponder = task.spawn(function()
+		local req = waitFor(client, "request", 25)
 		if req then
 			client.socket:send(serde.encode("json", {
 				type = "response",
@@ -718,6 +784,7 @@ do
 		end
 	end)
 	local evCli = runCli({ "eval", "return 'cli-eval-ok'", "--port", tostring(PORT) })
+	pcall(task.cancel, evalResponder)
 	check(
 		"CLI `umbilical eval` returns evaluated value",
 		evCli.ok and string.find(evCli.stdout, "cli-eval-ok", 1, true) ~= nil,
@@ -755,7 +822,7 @@ do
 	local stopCli = runCli({ "stop", "--port", tostring(PORT) })
 	local stopped = stopCli.ok
 	local waitStop = os.clock()
-	while stopped and os.clock() - waitStop < 3 do
+	while stopped and os.clock() - waitStop < 5 do
 		local stillUp = pcall(net.request, `http://127.0.0.1:{PORT}/status`)
 		if not stillUp then
 			break
@@ -763,9 +830,11 @@ do
 		task.wait(0.05)
 	end
 	server:kill()
+	local stillListening = pcall(net.request, `http://127.0.0.1:{PORT}/status`)
 	check(
 		"CLI `umbilical stop` stops the server",
-		stopped and not pcall(net.request, `http://127.0.0.1:{PORT}/status`)
+		stopped and not stillListening,
+		`stopCli.ok={stopped}, stillListening={stillListening}: {stopCli.stdout}{stopCli.stderr}`
 	)
 end
 

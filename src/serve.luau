@@ -199,18 +199,52 @@ function serve.run(projectPath: string, options: Options)
 		return matched
 	end
 
+	local function disconnectClient(client: Client)
+		client.ready = false
+		local index = table.find(clients, client)
+		if index then
+			table.remove(clients, index)
+		end
+		local failedPending = false
+		for _, entry in pending do
+			if entry.clientId == client.id and not entry.done then
+				entry.ok = false
+				entry.err = "Studio client disconnected"
+				entry.done = true
+				failedPending = true
+			end
+		end
+		if index or failedPending then
+			log(`client {client.id} disconnected`)
+		end
+	end
+
+	local function pruneClosedClients()
+		for i = #clients, 1, -1 do
+			if clients[i].socket.closeCode ~= nil then
+				disconnectClient(clients[i])
+			end
+		end
+	end
+
 	local function send(client: Client, message: string): boolean
+		if client.socket.closeCode ~= nil then
+			disconnectClient(client)
+			return false
+		end
 		local ok, err = pcall(function()
 			client.socket:send(message)
 		end)
 		if not ok then
 			log(`client {client.id}: send failed: {err}`)
+			disconnectClient(client)
 			return false
 		end
 		return true
 	end
 
 	local function pickClient(clientId: number?, capability: string?): (Client?, string?)
+		pruneClosedClients()
 		if clientId ~= nil then
 			for _, client in clients do
 				if client.id == clientId and client.ready then
@@ -245,47 +279,56 @@ function serve.run(projectPath: string, options: Options)
 		timeoutSeconds: number,
 		clientId: number?
 	): (boolean, any, string?)
-		local client, clientErr = pickClient(clientId, "rpc")
-		if not client then
-			return false, nil, clientErr
-		end
-		nextRequest += 1
-		local id = "req-" .. tostring(nextRequest)
-		local entry: PendingRequest = {
-			clientId = client.id,
-			done = false,
-			ok = false,
-			result = nil,
-			err = nil,
-		}
-		pending[id] = entry
-		local sent = send(
-			client,
-			serde.encode("json", {
-				type = "request",
-				id = id,
-				action = action,
-				params = params,
-			})
-		)
-		if not sent then
+		while true do
+			local client, clientErr = pickClient(clientId, "rpc")
+			if not client then
+				return false, nil, clientErr
+			end
+			nextRequest += 1
+			local id = "req-" .. tostring(nextRequest)
+			local entry: PendingRequest = {
+				clientId = client.id,
+				done = false,
+				ok = false,
+				result = nil,
+				err = nil,
+			}
+			pending[id] = entry
+			local sent = send(
+				client,
+				serde.encode("json", {
+					type = "request",
+					id = id,
+					action = action,
+					params = params,
+				})
+			)
+			if not sent then
+				pending[id] = nil
+				if clientId == nil then
+					continue
+				end
+				return false, nil, `failed to send {action} request to Studio client {client.id}`
+			end
+			local startedWait = os.clock()
+			while not entry.done and os.clock() - startedWait < timeoutSeconds do
+				if client.socket.closeCode ~= nil then
+					disconnectClient(client)
+					break
+				end
+				task.wait(0.01)
+			end
 			pending[id] = nil
-			return false, nil, `failed to send {action} request to Studio client {client.id}`
+			if not entry.done then
+				return false, nil, `{action} timed out after {timeoutSeconds} s`
+			end
+			return entry.ok, entry.result, entry.err
 		end
-		local startedWait = os.clock()
-		while not entry.done and os.clock() - startedWait < timeoutSeconds do
-			task.wait(0.01)
-		end
-		pending[id] = nil
-		if not entry.done then
-			return false, nil, `{action} timed out after {timeoutSeconds} s`
-		end
-		return entry.ok, entry.result, entry.err
 	end
 
 	local function broadcast(message: { [string]: any })
 		local encoded = serde.encode("json", message)
-		for _, client in clients do
+		for _, client in table.clone(clients) do
 			if client.ready then
 				send(client, encoded)
 			end
@@ -300,6 +343,7 @@ function serve.run(projectPath: string, options: Options)
 	end
 
 	local function status(): { [string]: any }
+		pruneClosedClients()
 		local list = {}
 		for _, client in clients do
 			table.insert(list, {
@@ -388,61 +432,59 @@ function serve.run(projectPath: string, options: Options)
 
 		table.insert(clients, client)
 		log(`client {client.id} connected ({client.client or "?"}, place {client.placeId or "?"})`)
-		local welcome = serde.encode("json", {
-			type = "welcome",
-			protocol = serve.PROTOCOL,
-			server = `umbilical {options.version}`,
-			project = project.name,
-			clientId = client.id,
-			mount = mountTarget(served.root),
-		})
-		-- Encoded and marked ready before any yield, so no patch can fall between the sync and the next one.
-		local sync = syncMessage()
-		client.ready = true
-		send(client, welcome)
-		send(client, sync)
-		if lastError then
-			send(client, serde.encode("json", { type = "error", message = lastError }))
-		end
-
-		while true do
-			local raw = socket:next()
-			if raw == nil then
-				break
+		local okLoop: boolean, loopErr: any = pcall(function(): any
+			local welcome = serde.encode("json", {
+				type = "welcome",
+				protocol = serve.PROTOCOL,
+				server = `umbilical {options.version}`,
+				project = project.name,
+				clientId = client.id,
+				mount = mountTarget(served.root),
+			})
+			-- Encoded and marked ready before any yield, so no patch can fall between the sync and the next one.
+			local sync = syncMessage()
+			client.ready = true
+			if not send(client, welcome) or not send(client, sync) then
+				return nil
 			end
-			local decoded, message = pcall(serde.decode, "json" :: "json", raw)
-			if decoded and type(message) == "table" then
-				if message.type == "ack" then
-					client.ackedRevision = tonumber(message.revision) or client.ackedRevision
-					client.errors = if type(message.errors) == "table" then message.errors else {}
-					for _, err in client.errors do
-						log(`client {client.id} could not apply revision {client.ackedRevision}: {err}`)
-					end
-				elseif message.type == "logs" and type(message.entries) == "table" then
-					appendLogs(client.id, message.entries)
-				elseif message.type == "response" and type(message.id) == "string" then
-					local entry = pending[message.id]
-					if entry and entry.clientId == client.id then
-						entry.ok = message.ok == true
-						entry.result = message.result
-						entry.err = if type(message.error) == "string" then message.error else nil
-						entry.done = true
+			if
+				lastError and not send(client, serde.encode("json", { type = "error", message = lastError }))
+			then
+				return nil
+			end
+
+			while true do
+				local raw = socket:next()
+				if raw == nil then
+					break
+				end
+				local decoded, message = pcall(serde.decode, "json" :: "json", raw)
+				if decoded and type(message) == "table" then
+					if message.type == "ack" then
+						client.ackedRevision = tonumber(message.revision) or client.ackedRevision
+						client.errors = if type(message.errors) == "table" then message.errors else {}
+						for _, err in client.errors do
+							log(`client {client.id} could not apply revision {client.ackedRevision}: {err}`)
+						end
+					elseif message.type == "logs" and type(message.entries) == "table" then
+						appendLogs(client.id, message.entries)
+					elseif message.type == "response" and type(message.id) == "string" then
+						local entry = pending[message.id]
+						if entry and entry.clientId == client.id then
+							entry.ok = message.ok == true
+							entry.result = message.result
+							entry.err = if type(message.error) == "string" then message.error else nil
+							entry.done = true
+						end
 					end
 				end
 			end
+			return nil
+		end)
+		if not okLoop then
+			log(`client {client.id}: session error: {loopErr}`)
 		end
-		local index = table.find(clients, client)
-		if index then
-			table.remove(clients, index)
-		end
-		for _, entry in pending do
-			if entry.clientId == client.id and not entry.done then
-				entry.ok = false
-				entry.err = "Studio client disconnected"
-				entry.done = true
-			end
-		end
-		log(`client {client.id} disconnected`)
+		disconnectClient(client)
 	end
 
 	-- Changes: collect relevant events, then resnapshot once things are quiet.
@@ -486,6 +528,7 @@ function serve.run(projectPath: string, options: Options)
 		return decoded, nil
 	end
 
+	local serveHandle: net.ServeHandle? = nil
 	local okServe, handle = pcall(net.serve, port, {
 		address = "http://127.0.0.1",
 		handleRequest = function(request)
@@ -495,7 +538,14 @@ function serve.run(projectPath: string, options: Options)
 				-- Lets a script or an agent stop a server it did not start (a Rokit shim's kill does not reach it).
 				log("stopped by POST /stop")
 				watchSession.stop()
-				task.delay(0.1, process.exit, 0)
+				task.delay(0.1, function()
+					if serveHandle then
+						pcall(function()
+							serveHandle:stop()
+						end)
+					end
+					process.exit(0)
+				end)
 				return {
 					status = 200,
 					headers = { ["content-type"] = "application/json" },
@@ -615,6 +665,7 @@ function serve.run(projectPath: string, options: Options)
 		watchSession.stop()
 		error(`cannot listen on 127.0.0.1:{port} ({handle}); is another umbilical serve running?`, 0)
 	end
+	serveHandle = handle
 
 	log(
 		string.format(
@@ -689,7 +740,7 @@ function serve.run(projectPath: string, options: Options)
 			)
 		else
 			local sync = syncMessage()
-			for _, client in clients do
+			for _, client in table.clone(clients) do
 				if client.ready then
 					send(client, sync)
 				end
