@@ -1,6 +1,6 @@
 --!strict
--- Release files in dist/: umbilical-<version>-windows-x86_64.zip (umbilical.exe, which Rokit installs; the native
--- helper and the Studio plugin are embedded), Umbilical.rbxm (the plugin, for a manual install) and SHA256SUMS.
+-- Release files in dist/: umbilical-<version>-<target>.zip (containing `umbilical[.exe]`, which Rokit installs;
+-- the native helper and Studio plugin are embedded), Umbilical.rbxm (the plugin, for a manual install), and SHA256SUMS.
 --
 --   lune run scripts/package.luau [--tag vX.Y.Z]
 --
@@ -9,6 +9,8 @@
 local fs = require("@lune/fs")
 local process = require("@lune/process")
 local serde = require("@lune/serde")
+
+local platform = require("../src/lib/platform")
 
 local function fail(message: string): never
 	print("PACKAGE FAILED: " .. message)
@@ -37,22 +39,30 @@ if fs.isDir("dist") then
 	fs.removeDir("dist")
 end
 fs.writeDir("dist")
-run("lune", { "run", "scripts/exe.luau", "--out", "dist/umbilical.exe" })
+
+local target = platform.target()
+local binName = "umbilical" .. platform.exeSuffix()
+local binPath = "dist/" .. binName
+run("lune", { "run", "scripts/exe.luau", "--out", binPath })
 fs.copy("build/Umbilical.rbxm", "dist/Umbilical.rbxm")
 
 -- Smoke test of the binary that ships.
-local reported = run("dist/umbilical.exe", { "version" })
+local reported = run(binPath, { "version" })
 if not string.find(reported, version, 1, true) then
-	fail(`dist/umbilical.exe reports "{reported}", expected {version}`)
+	fail(`{binPath} reports "{reported}", expected {version}`)
 end
 
-local zip = `umbilical-{version}-windows-x86_64.zip`
-run("powershell", {
-	"-NoProfile",
-	"-Command",
-	`Compress-Archive -Path dist\\umbilical.exe -DestinationPath dist\\{zip} -Force`,
-})
-fs.removeFile("dist/umbilical.exe")
+local zip = `umbilical-{version}-{target}.zip`
+if platform.isWindows() then
+	run("powershell", {
+		"-NoProfile",
+		"-Command",
+		`Compress-Archive -Path dist\\{binName} -DestinationPath dist\\{zip} -Force`,
+	})
+else
+	run("zip", { "-j", `dist/{zip}`, binPath })
+end
+fs.removeFile(binPath)
 
 local sums: { string } = {}
 for _, name in { zip, "Umbilical.rbxm" } do
