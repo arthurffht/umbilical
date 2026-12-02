@@ -45,13 +45,16 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
 ## Code
 - Luau with `--!strict`, tabs, StyLua. Layout: `src/` (the tool; `src/lib/snapshot.luau` is the instance tree that
   build, sourcemap and serve share), `tests/` (unit, Rojo parity, fixtures), `scripts/` (`check`, `exe`); `plugin/` (Studio plugin, Roblox Luau; type-checked against
-  Roblox definitions pinned in `scripts/check.luau`). The C# watcher is embedded in `src/lib/watcher.luau`. Lune 0.11 type definitions: `~/.lune/.typedefs/0.11.1/`.
+  Roblox definitions pinned in `scripts/check.luau`). The native helper `umbilical-native` (file watching, hidden
+  Studio, opening files) is in `native/` (Zig on Windows, Swift on macOS), built and embedded by `scripts/native.luau`
+  (also run by `check` and `exe`; the Zig toolchain is cached in `%LOCALAPPDATA%\Umbilical\tools`) and located by
+  `src/lib/native.luau`. Lune 0.11 type definitions: `~/.lune/.typedefs/0.11.1/`.
 - Before committing: `lune run scripts/check.luau` (StyLua, `luau-lsp analyze`, unit tests, parity with Rojo; add
   `--exe` to also build and test `build/umbilical.exe`).
 - Run from the repository root: `lune run <script>`; Rokit provides `lune`, `stylua`, `darklua`, `luau-lsp` and
   (for the parity gate) `rojo`. Rojo 7.7.1's source (https://github.com/rojo-rbx/rojo/tree/v7.7.1): read it to match its
   behaviour exactly.
-- Platforms: Windows 10/11 x64 and macOS 13+ on Apple Silicon (from phase 5). Use `127.0.0.1`, never `localhost`. C# compiler: `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`.
+- Platforms: Windows 10/11 x64 and macOS 13+ on Apple Silicon (from phase 5). Use `127.0.0.1`, never `localhost`.
 - Reference project: Subframe at `C:\Users\arthu\Documents\Projects\subframe`. Read it; change it only in step 5.
   Studio verification without a window: in Subframe, `lune run test [--bench DriveBench]` (hidden Studio through
   its official CLI).
@@ -62,7 +65,7 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
 - `HttpService:CreateWebStreamClient(Enum.WebStreamClientType.WebSocket, { Url = "ws://127.0.0.1:PORT" })` works in
   Studio (at most 4 clients); a plugin will probably get a one-time HTTP permission prompt for 127.0.0.1.
 - Lune: `stdio.readLine()` returns `""` at end of input; `ws:next()` returns nil once closed; `ServeHandle:stop()`;
-  no file watching API (hence the C# watcher); `lune build` makes a 14.6 MB standalone exe.
+  no file watching API (hence the native helper); `lune build` makes a 14.6 MB standalone exe.
 - A hidden or unfocused Studio throttles itself unless `StudioDelayRenderThrottleOnFocusLoss` is set in
   `ClientSettings/ClientAppSettings.json` (Subframe's `.lune/test.luau` writes it).
 - `lune build` does not follow `require` ("require is not supported in this context"): bundle with darklua first
