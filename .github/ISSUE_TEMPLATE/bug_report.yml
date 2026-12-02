@@ -1,0 +1,38 @@
+name: Bug report
+description: Report a bug in Umbilical (CLI, serve, test, MCP, or Studio plugin)
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Umbilical version
+      description: Output of `umbilical version`
+      placeholder: "0.2.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Component
+      options:
+        - build / sourcemap
+        - serve / file watcher
+        - test (--open / --hidden)
+        - mcp
+        - Studio plugin / UI
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Commands, project snippet, or output logs (`GET /status` or Studio Output).
+    validations:
+      required: true

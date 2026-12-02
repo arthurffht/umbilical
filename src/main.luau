@@ -339,10 +339,13 @@ local function pluginCommand(raw: { string })
 	local target = pathLib.join(folder, "Umbilical.rbxm")
 	fs.writeFile(target, model)
 
-	local iconHex: string = require("./generated/icon") :: any
+	local icons: { dark: string, light: string } = require("./generated/icon") :: any
 	local iconInstalled = 0
-	if #iconHex > 0 then
-		local iconBytes = decodeHex(iconHex)
+	if type(icons) == "table" and type(icons.dark) == "string" and #icons.dark > 0 then
+		local darkBytes = decodeHex(icons.dark)
+		local lightBytes = if type(icons.light) == "string" and #icons.light > 0
+			then decodeHex(icons.light)
+			else darkBytes
 		local localAppData = process.env.LOCALAPPDATA
 		if localAppData and localAppData ~= "" then
 			local versions = pathLib.join(localAppData, "Roblox/Versions")
@@ -354,7 +357,9 @@ local function pluginCommand(raw: { string })
 						if not fs.isDir(iconDir) then
 							fs.writeDir(iconDir)
 						end
-						fs.writeFile(pathLib.join(iconDir, "icon.png"), iconBytes)
+						fs.writeFile(pathLib.join(iconDir, "icon-dark.png"), darkBytes)
+						fs.writeFile(pathLib.join(iconDir, "icon-light.png"), lightBytes)
+						fs.writeFile(pathLib.join(iconDir, "icon.png"), darkBytes)
 						iconInstalled += 1
 					end
 				end

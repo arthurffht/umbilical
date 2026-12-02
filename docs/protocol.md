@@ -5,9 +5,9 @@ on `ws://127.0.0.1:<port>` (default 34873, or the project's `servePort`), JSON t
 each an object with a `type`.
 
 ## The Studio plugin
-`umbilical plugin install` writes `Umbilical.rbxm` to `%LOCALAPPDATA%\Roblox\Plugins\` and installs the custom icon
-into Studio's `content\textures\Umbilical\icon.png`. It connects to port 34873, or the port typed in its widget, or,
-first of all, the port a place pins with the Workspace attribute `UmbilicalPort` (a number; set it in the project with
+`umbilical plugin install` writes `Umbilical.rbxm` to `%LOCALAPPDATA%\Roblox\Plugins\` and installs the Dark and Light
+Bayonet icons into Studio's `content\textures\Umbilical\icon-{dark,light}.png`. It connects to port 34873, or the
+port typed in its widget, or, first of all, the port a place pins with the Workspace attribute `UmbilicalPort` (a number; set it in the project with
 `$attributes`), so a test place and your own place never sync from the same server. It only syncs local places
 (`game.PlaceId == 0`) and only in Edit mode.
 

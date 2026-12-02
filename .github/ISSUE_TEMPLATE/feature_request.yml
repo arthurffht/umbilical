@@ -1,0 +1,18 @@
+name: Feature request
+description: Suggest an improvement or new capability for Umbilical
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What workflow are you trying to improve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How should it work from the CLI, MCP, or Studio plugin?
+    validations:
+      required: true

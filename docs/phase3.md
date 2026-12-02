@@ -43,15 +43,14 @@ exiting cleanly on stdin EOF, exposing six tools:
 - `umbilical_playtest`
 - `umbilical_test` (`auto` / `open` / `hidden`)
 
-### 4. Plugin UI redesign and custom icon (`plugin/UI.luau`, `assets/icon.svg`, `assets/icon.png`)
-- Custom motorsport telemetry coupler icon (`assets/icon.svg`, `assets/icon.png`, 6,328 bytes), embedded into the binary
-  by `scripts/plugin.luau` and installed into Studio's `content/textures/Umbilical/icon.png` by
-  `umbilical plugin install` (with a vector `"U"` fallback hidden as soon as `ImageLabel.IsLoaded` is true).
-- Redesigned DockWidget (`UmbilicalStatusV2`, `348 × 348`, min `286 × 280`), theme-aware for Studio Dark and Light
-  themes (deriving distinct muted text and hairline borders from the active theme palette because Studio 0.749 maps
-  `SubText == MainText` and `Border == Titlebar` in Dark mode): header with icon, version and semantic status pill;
-  telemetry summary card (`Revision`, `Instances`, `Logs`, `UIFlexItem` equal-width cells); conditional diagnostics
-  banner; port input with `PINNED` badge and `Reconnect` button; flex-filled scrollable `RECENT ACTIVITY` feed.
+### 4. Plugin UI redesign and custom icon (`plugin/UI.luau`, `assets/icon-dark.{svg,png}`, `assets/icon-light.{svg,png}`)
+- Custom Bayonet quick-disconnect icon (`assets/icon-dark.png` and `assets/icon-light.png`, ~1.9 KB each, transparent
+  canvas, flat Studio Ribbon geometry with signal-orange locking band), embedded by `scripts/plugin.luau` and
+  installed into Studio's `content/textures/Umbilical/` by `umbilical plugin install`; swaps live on `ThemeChanged`.
+- Redesigned DockWidget (`UmbilicalStatusV3`, `316 × 336`, min `200 × 160`) in Roblox Studio's Next-Gen Foundation
+  style (`BuilderSans`, flat 1px hairline dividers, Properties-style `CONNECTION` key-value rows, scrollable
+  `ACTIVITY` list, hover/focus ring): automatically adapts across floating windows, narrow 210 px sidebars (compact
+  `↻` button), and wide short bottom docks (side-by-side horizontal split).
 
 ## Verification
 - `lune run scripts/check.luau --exe --studio`: formatting, `luau-lsp` types (CLI + Roblox plugin), unit tests, Rojo
