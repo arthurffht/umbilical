@@ -12,7 +12,11 @@ local serde = require("@lune/serde")
 local ZIG_VERSION = "0.17.1"
 local ZIG_URL = `https://ziglang.org/download/{ZIG_VERSION}/zig-x86_64-windows-{ZIG_VERSION}.zip`
 local ZIG_SHA256 = "b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e"
-local ZIG_DIR = `build/tools/zig-{ZIG_VERSION}`
+-- The toolchain (about 400 MB) is shared by every checkout of this machine, so a new worktree does not download it.
+local TOOLS = if process.env.LOCALAPPDATA
+	then `{string.gsub(process.env.LOCALAPPDATA, "\\", "/")}/Umbilical/tools`
+	else "build/tools"
+local ZIG_DIR = `{TOOLS}/zig-{ZIG_VERSION}`
 local ZIG_EXE = `{ZIG_DIR}/zig.exe`
 
 local function fail(message: string): never
@@ -39,10 +43,12 @@ local function ensureZig(): string
 	if fs.isFile(ZIG_EXE) then
 		return ZIG_EXE
 	end
-	if not fs.isDir("build/tools") then
-		fs.writeDir("build/tools")
+	if not fs.isDir(TOOLS) then
+		fs.writeDir(TOOLS)
 	end
-	local zipPath = `build/tools/zig-{ZIG_VERSION}.zip`
+	-- Unique names: two checkouts may install at the same time; the first to finish wins.
+	local unique = `{os.time()}-{math.random(1, 1e9)}`
+	local zipPath = `{TOOLS}/zig-{ZIG_VERSION}-{unique}.zip`
 	local zipBytes: string? = if fs.isFile(zipPath) then fs.readFile(zipPath) else nil
 	if not zipBytes or serde.hash("sha256", zipBytes) ~= ZIG_SHA256 then
 		print(`native: downloading Zig {ZIG_VERSION} from {ZIG_URL}...`)
@@ -60,26 +66,28 @@ local function ensureZig(): string
 			fail(`sha256 mismatch for Zig {ZIG_VERSION}: expected {ZIG_SHA256}, got {actual}`)
 		end
 	end
-	local extracted = `build/tools/zig-x86_64-windows-{ZIG_VERSION}`
-	if fs.isDir(extracted) then
-		fs.removeDir(extracted)
-	end
-	local tarRes = process.exec("tar", { "-xf", zipPath, "-C", "build/tools" })
+	local staging = `{TOOLS}/staging-{unique}`
+	fs.writeDir(staging)
+	local tarRes = process.exec("tar", { "-xf", zipPath, "-C", staging })
 	if not tarRes.ok then
 		run("powershell", {
 			"-NoProfile",
 			"-Command",
-			`Expand-Archive -Path '{zipPath}' -DestinationPath 'build/tools' -Force`,
+			`Expand-Archive -Path '{zipPath}' -DestinationPath '{staging}' -Force`,
 		})
 	end
+	pcall(fs.removeFile, zipPath)
+	local extracted = `{staging}/zig-x86_64-windows-{ZIG_VERSION}`
 	if not fs.isDir(extracted) then
 		fail(`expected extracted folder {extracted}`)
 	end
-	if fs.isDir(ZIG_DIR) then
-		fs.removeDir(ZIG_DIR)
+	if not fs.isFile(ZIG_EXE) then
+		local moved = pcall(fs.move, extracted, ZIG_DIR)
+		if not moved and not fs.isFile(ZIG_EXE) then
+			fail(`could not install Zig into {ZIG_DIR}`)
+		end
 	end
-	fs.move(extracted, ZIG_DIR)
-	pcall(fs.removeFile, zipPath)
+	pcall(fs.removeDir, staging)
 	if not fs.isFile(ZIG_EXE) then
 		fail(`{ZIG_EXE} missing after extraction`)
 	end
