@@ -15,8 +15,8 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
      hidden Studio: `lune run tests/studio.luau` (or `scripts/check.luau --studio`).
   4. Done (2026-12-01, `docs/phase2.md`): CI and release workflows; v0.1.0 published (the repository is now
      public) and installed with Rokit (`arthurffht/umbilical@0.1.0`).
-  5. Subframe switches to Umbilical (`rokit.toml`, `.lune/studio.luau`), its `lune run check` and `lune run test`
-     pass; then the Rojo fork is retired.
+  5. In review (2026-12-01, `docs/phase2.md`): Subframe PR #8 switches to `arthurffht/umbilical@0.1.1`; its check,
+     Studio test and release files pass. Left: merge after the user tries it, then retire the Rojo fork.
 - Phase 3 (later): tests in the Studio you have open, `umbilical mcp` tools, log streaming, plugin UI design, icon.
 
 ## Working with the user

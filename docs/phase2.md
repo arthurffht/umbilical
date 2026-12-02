@@ -216,3 +216,23 @@ and `rokit install` installed it; that `umbilical` reports 0.1.0 and builds the 
 Rojo.
 
 To release: bump `VERSION` in `src/main.luau` (and in `plugin/init.server.luau`), commit, push a tag `vX.Y.Z`.
+
+## Step 5: Subframe switches to Umbilical (2026-12-01, pull request open)
+
+https://github.com/arthurffht/subframe/pull/8 (issue #7): `rokit.toml` pins `arthurffht/umbilical@0.1.1`; build,
+check (sourcemap), test and studio scripts call `umbilical`; docs updated (port 34873, `/status`, trap T-026 gone).
+
+Verified with the Rokit-installed 0.1.1:
+- Subframe `lune run check`: OK. `lune run test --bench DriveBench`: 51 specs passed, DriveBench ok (hidden Studio).
+- `lune run build`: `Subframe-dev.rbxm` and `Subframe-prod.rbxm` (the darklua copy with absolute `$path`s) are
+  byte-identical to Rojo 7.7.1's.
+- `lune run tests/studio.luau --exe <released exe> --project ../subframe/default.project.json`: a copy of Subframe
+  synced in a real hidden Studio (first sync fixes a place with a missing module, a stale Source and an unknown
+  instance; then an edit, an added and a deleted script); no apply errors.
+
+Found on the way and fixed in 0.1.1: Studio plugins can neither set nor read `NotScriptable` properties (Subframe's
+`Workspace.UseFixedSimulation`, `NextGenerationReplication`, `PlayerScriptsUseInputActionSystem`); the server no
+longer sends them (the built place carries them) and reports a change to one in `/status` (`rebuildNeeded`).
+
+Left: the user tries `lune run studio` in their own Studio, the pull request is merged, then the Rojo fork
+(`arthurffht/rojo`) can be archived and its Studio plugin (`RojoManagedPlugin.rbxm`) removed.
