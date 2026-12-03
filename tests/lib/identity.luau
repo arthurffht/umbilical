@@ -111,6 +111,14 @@ function identity.macBundle(check: Check, executable: string)
 		fs.isFile(icns) and fs.readFile(icns) == fs.readFile("assets/generated/umbilical.icns"),
 		icns
 	)
+	for _, name in { "tray-template.png", "tray-template@2x.png" } do
+		local image = pathLib.join(bundle, `Contents/Resources/{name}`)
+		check(
+			`bundle holds assets/generated/{name}`,
+			fs.isFile(image) and fs.readFile(image) == fs.readFile(`assets/generated/{name}`),
+			image
+		)
+	end
 	local verify = process.exec("codesign", { "--verify", "--deep", "--strict", "--verbose=2", bundle })
 	check("bundle passes codesign --verify", verify.ok, verify.stdout .. verify.stderr)
 end

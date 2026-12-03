@@ -30,3 +30,38 @@ BEGIN
         VALUE "Translation", 0x0409, 1200
     END
 END
+
+// The status icon (tray.zig): assets/generated/tray-<size>-<theme>[-<mark>].png, id 1000 + 100 * mark
+// (none, syncing, waiting, error) + 10 * theme (light, dark) + size index (16, 20, 24, 32).
+1000 RCDATA "tray-16-light.png"
+1001 RCDATA "tray-20-light.png"
+1002 RCDATA "tray-24-light.png"
+1003 RCDATA "tray-32-light.png"
+1010 RCDATA "tray-16-dark.png"
+1011 RCDATA "tray-20-dark.png"
+1012 RCDATA "tray-24-dark.png"
+1013 RCDATA "tray-32-dark.png"
+1100 RCDATA "tray-16-light-syncing.png"
+1101 RCDATA "tray-20-light-syncing.png"
+1102 RCDATA "tray-24-light-syncing.png"
+1103 RCDATA "tray-32-light-syncing.png"
+1110 RCDATA "tray-16-dark-syncing.png"
+1111 RCDATA "tray-20-dark-syncing.png"
+1112 RCDATA "tray-24-dark-syncing.png"
+1113 RCDATA "tray-32-dark-syncing.png"
+1200 RCDATA "tray-16-light-waiting.png"
+1201 RCDATA "tray-20-light-waiting.png"
+1202 RCDATA "tray-24-light-waiting.png"
+1203 RCDATA "tray-32-light-waiting.png"
+1210 RCDATA "tray-16-dark-waiting.png"
+1211 RCDATA "tray-20-dark-waiting.png"
+1212 RCDATA "tray-24-dark-waiting.png"
+1213 RCDATA "tray-32-dark-waiting.png"
+1300 RCDATA "tray-16-light-error.png"
+1301 RCDATA "tray-20-light-error.png"
+1302 RCDATA "tray-24-light-error.png"
+1303 RCDATA "tray-32-light-error.png"
+1310 RCDATA "tray-16-dark-error.png"
+1311 RCDATA "tray-20-dark-error.png"
+1312 RCDATA "tray-24-dark-error.png"
+1313 RCDATA "tray-32-dark-error.png"
