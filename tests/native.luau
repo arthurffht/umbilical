@@ -718,11 +718,21 @@ do
 		local _, found, _, foundOutput = probe({ "-Window", window })
 		local _, left, deleted, deleteOutput = probe({ "-Window", window, "-Delete" })
 		print((string.gsub(foundOutput .. deleteOutput, "%s+$", "")))
-		check(
-			"the probe sees an icon that was not removed",
-			shown and present and (found or deleted),
-			deleteOutput
-		)
+		-- Windows 10 keeps such a ghost. A newer one may drop the icon of a dead process by itself (Windows Server
+		-- 2025 on CI does), and then the removal checks here cannot tell whether the helper did it.
+		local ver = process.exec("cmd", { "/c", "ver" }).stdout
+		local build = tonumber(string.match(ver, "%d+%.%d+%.(%d+)")) or 0
+		if found or deleted or build < 22000 then
+			check(
+				"the probe sees an icon that was not removed",
+				shown and present and (found or deleted),
+				deleteOutput
+			)
+		else
+			print(
+				`note: Windows build {build} drops the icon of a killed process by itself; no ghost to detect`
+			)
+		end
 		check("... and the test cleans it up", not left and iconGone(window), deleteOutput)
 
 		-- A parent that dies without closing anything.
