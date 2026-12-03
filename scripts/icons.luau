@@ -43,7 +43,7 @@ local ICNS_ENTRIES = {
 	{ code = "ic14", size = 512 },
 }
 local TRAY_SIZES = { 16, 20, 24, 32 }
-local TRAY_COLORS = {
+local TRAY_COLORS: { [string]: string } = {
 	light = "#2B2E36",
 	dark = "#E8EAF0",
 }
@@ -136,7 +136,7 @@ local function ensureResvg(): string
 	local found = findFileRecursive(staging, spec.exe)
 	if not found then
 		pcall(fs.removeDir, staging)
-		fail(`{spec.exe} not found inside downloaded archive`)
+		return fail(`{spec.exe} not found inside downloaded archive`)
 	end
 
 	if not fs.isFile(resvgExe) then
@@ -144,7 +144,7 @@ local function ensureResvg(): string
 			fs.writeDir(resvgDir)
 		end
 		local tmpExe = pathLib.join(resvgDir, `{spec.exe}.{unique}.tmp`)
-		fs.copy(found, tmpExe, true)
+		fs.copy(found :: string, tmpExe, true)
 		if not platform.isWindows() then
 			run("chmod", { "+x", tmpExe })
 		end
