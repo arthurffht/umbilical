@@ -682,7 +682,7 @@ do
 	else
 		check("tray shows its icon or says why not", first == "ready" or unavailable, first)
 	end
-	print(`tray: {first}`)
+	print(`note: the tray's real mode printed {first}`)
 	if first == "ready" then
 		for _, kind in { "waiting", "syncing", "synced", "error", "building", "ok" } do
 			helper.send(

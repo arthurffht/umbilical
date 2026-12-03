@@ -57,6 +57,13 @@ local function report(name: string, ok: boolean, started: number, output: string
 			print(output)
 		end
 		table.insert(failed, name)
+	elseif output then
+		-- What a passing step wants seen anyway, such as what this machine could not check.
+		for line in string.gmatch(output, "[^\r\n]+") do
+			if string.sub(line, 1, 6) == "note: " then
+				print(`     {line}`)
+			end
+		end
 	end
 end
 
