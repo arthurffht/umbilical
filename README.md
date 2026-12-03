@@ -173,6 +173,8 @@ umbilical stop
 
 `serve` also keeps `sourcemap.json` up to date for luau-lsp, so your editor needs no second process. Without Studio, `umbilical build -o build/Dev.rbxl --watch` rebuilds on every save, and `umbilical build --plugin MyPlugin.rbxm --watch` writes straight into Studio's local Plugins folder while you develop a plugin.
 
+While `serve`, `build --watch` or `sourcemap --watch` runs, an Umbilical icon in the notification area (Windows) or the menu bar (macOS, experimental) shows its state: an amber mark while `serve` waits for Studio, blue while syncing or building, red when something is broken, and no mark when all is well. Its tooltip (the menu header on macOS) names the project, port, connected Studios and revision, and its menu opens the project folder or your editor, copies the port and stops the command. Add `--notify` for a notification when the project breaks and when it builds again; turn the icon off with `--no-tray` or `UMBILICAL_NO_TRAY=1`. It is never shown on CI or over SSH, and a missing or crashing icon never stops the command. Windows may put it in the hidden overflow (`^`): drag it onto the taskbar to keep it in sight.
+
 ## Studio plugin
 
 <div align="center">
@@ -276,9 +278,9 @@ flowchart LR
 <summary><strong>Full command &amp; HTTP API reference</strong></summary>
 
 ```text
-umbilical build [PROJECT] (-o <FILE> | --plugin <NAME>) [--watch]
-umbilical sourcemap [PROJECT] [-o <FILE>] [--include-non-scripts] [--absolute] [--watch]
-umbilical serve [PROJECT] [--port <PORT>] [--sourcemap <FILE> | --no-sourcemap]
+umbilical build [PROJECT] (-o <FILE> | --plugin <NAME>) [--watch [--notify] [--no-tray]]
+umbilical sourcemap [PROJECT] [-o <FILE>] [--include-non-scripts] [--absolute] [--watch [--notify] [--no-tray]]
+umbilical serve [PROJECT] [--port <PORT>] [--sourcemap <FILE> | --no-sourcemap] [--notify] [--no-tray]
 umbilical status [PROJECT] [--wait] [--port <PORT>] [--timeout <S>] [--json]
 umbilical logs [PROJECT] [-f|--follow] [--level L] [--contains S] [--since N] [--limit N] [--clear] [--json]
 umbilical eval <CODE> [--port <PORT>] [--timeout <S>] [--json]
