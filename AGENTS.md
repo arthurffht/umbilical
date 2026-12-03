@@ -24,9 +24,11 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
   `src/lib/middleware/`), references, `build --watch/--plugin`, `sourcemap --watch`, serve writes `sourcemap.json`
   and serves model projects. Gates: Rojo's 47 build tests and the 8-project corpus (`tests/corpus.json`), same bytes:
   `lune run tests/parity.luau --corpus --strict`.
-- **Phases 5 to 9 (next, `docs/roadmap.md`):** macOS on Apple Silicon (5), speed at any size (6), one tool instead of
-  the toolchain (7), live Studio-to-files sync (8), 1.0 polish and proof (9). Each phase has a measured gate; the
-  scoreboard there defines "better than Rojo".
+- **Phase 5 (done, 2026-12-02, `docs/phase5.md`, released as v0.4.0):** macOS on Apple Silicon (experimental: built
+  and tested on CI without Studio, never run on a real Mac), native helpers (Zig, Swift), incremental `serve` (phase
+  6's speed work), 25 review fixes (`docs/phase5-review.md`), icons, status icon, release layout.
+- **Phases 7 to 9 (next, `docs/roadmap.md`):** one tool instead of the toolchain (7), live Studio-to-files sync (8),
+  1.0 polish and proof (9). Each phase has a measured gate; the scoreboard there defines "better than Rojo".
 
 ## Working with the user
 - Talk to the user in Brazilian Portuguese. Code, comments, docs and commit messages are in English.
