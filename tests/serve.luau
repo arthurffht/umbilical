@@ -1857,14 +1857,18 @@ do
 	end
 
 	-- A missing helper, and one that dies at once: serve runs as without a status icon.
+	local failingHelper = WORK
+		.. (if platform.isWindows() then "/failing-helper.cmd" else "/failing-helper.sh")
+	fs.writeFile(failingHelper, if platform.isWindows() then "@exit /b 3\r\n" else "#!/bin/sh\nexit 3\n")
+	if not platform.isWindows() then
+		process.exec("chmod", { "+x", failingHelper })
+	end
 	local broken = {
 		{ name = "missing", helper = WORK .. "/no-such-helper.exe", message = "no status icon: " },
 		{
 			name = "crashing",
-			helper = if platform.isWindows()
-				then `{process.env.SystemRoot or "C:/Windows"}/System32/where.exe`
-				else "/usr/bin/false",
-			message = "the status icon stopped",
+			helper = platform.nativePath(failingHelper),
+			message = "the status icon stopped (exit code 3",
 		},
 	}
 	for _, case in broken do
