@@ -179,9 +179,11 @@ local server: process.ChildProcess
 
 -- Starts `umbilical serve` on `port` and waits until it answers.
 local function startServerOn(port: number, args: { string }, logs: { string }): process.ChildProcess
+	-- No status icon while testing.
+	local noTray = { env = { UMBILICAL_NO_TRAY = "1" } }
 	local proc = if EXE
-		then process.create(EXE, args)
-		else process.create("lune", { "run", "src/main.luau", table.unpack(args) })
+		then process.create(EXE, args, noTray)
+		else process.create("lune", { "run", "src/main.luau", table.unpack(args) }, noTray)
 	task.spawn(function()
 		while true do
 			local chunk = proc.stdout:read()

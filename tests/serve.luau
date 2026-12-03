@@ -13,7 +13,9 @@ local serde = require("@lune/serde")
 local task = require("@lune/task")
 
 local pathLib = require("../src/lib/path")
+local platform = require("../src/lib/platform")
 local snapshotLib = require("../src/lib/snapshot")
+local trayLog = require("./lib/tray_log")
 local tree = require("../src/lib/tree")
 local sourcemapLib = require("../src/lib/sourcemap")
 local values = require("../src/lib/values")
@@ -52,6 +54,8 @@ local function pickFreePort(): number
 end
 
 local PORT = pickFreePort()
+-- No status icon while testing; the tray section below drives it in its test mode.
+local NO_TRAY = { env = { UMBILICAL_NO_TRAY = "1" } }
 
 local failures = 0
 local function check(name: string, ok: boolean, detail: string?)
@@ -70,8 +74,8 @@ fs.copy("tests/fixtures/full", ROOT)
 
 local serverArgs = { "serve", PROJECT, "--port", tostring(PORT) }
 local server = if EXE
-	then process.create(EXE, serverArgs)
-	else process.create("lune", { "run", "src/main.luau", table.unpack(serverArgs) })
+	then process.create(EXE, serverArgs, NO_TRAY)
+	else process.create("lune", { "run", "src/main.luau", table.unpack(serverArgs) }, NO_TRAY)
 local serverLog: { string } = {}
 local function drainStream(stream: typeof(server.stdout), prefix: string)
 	task.spawn(function()
@@ -1649,6 +1653,282 @@ do
 	)
 end
 
+-- The status icon (docs/phase5.md, item 8), with the helper in its test mode (tests/lib/tray_log.luau).
+do
+	local TRAY_PORT = PORT + 3
+	local TRAY_ROOT = WORK .. "/tray-proj"
+	local TRAY_PROJECT = TRAY_ROOT .. "/default.project.json"
+	fs.copy("tests/fixtures/full", TRAY_ROOT)
+
+	local function up(port: number): boolean
+		local ok, response = pcall(net.request, `http://127.0.0.1:{port}/status`)
+		return ok and response.ok
+	end
+
+	local function waitUntil(timeout: number, predicate: () -> boolean): boolean
+		local started = os.clock()
+		while not predicate() do
+			if os.clock() - started > timeout then
+				return false
+			end
+			task.wait(0.02)
+		end
+		return true
+	end
+
+	local function startServe(
+		extra: { string },
+		env: { [string]: string }
+	): (process.ChildProcess, { string }, () -> string)
+		local args = { "serve", TRAY_PROJECT, "--port", tostring(TRAY_PORT), "--no-sourcemap" }
+		table.move(extra, 1, #extra, #args + 1, args)
+		local child = if EXE
+			then process.create(EXE, args, { env = env })
+			else process.create("lune", { "run", "src/main.luau", table.unpack(args) }, { env = env })
+		local lines: { string } = {}
+		for _, stream in { child.stdout, child.stderr } do
+			task.spawn(function()
+				while true do
+					local chunk = stream:read()
+					if chunk == nil or chunk == "" then
+						break
+					end
+					for line in string.gmatch(chunk, "[^\r\n]+") do
+						table.insert(lines, line)
+					end
+				end
+			end)
+		end
+		waitUntil(20, function()
+			return up(TRAY_PORT)
+		end)
+		return child, lines, function(): string
+			return "\n" .. table.concat(lines, "\n")
+		end
+	end
+
+	local function stopServe(child: process.ChildProcess)
+		pcall(
+			net.request,
+			{
+				url = `http://127.0.0.1:{TRAY_PORT}/stop`,
+				method = "POST",
+				headers = { ["content-type"] = "application/json" } :: net.HttpHeaderMap,
+				body = "{}",
+			} :: net.FetchParams
+		)
+		waitUntil(5, function()
+			return not up(TRAY_PORT)
+		end)
+		child:kill()
+	end
+
+	local function logged(lines: { string }, text: string): boolean
+		return waitUntil(5, function()
+			for _, line in lines do
+				if string.find(line, text, 1, true) then
+					return true
+				end
+			end
+			return false
+		end)
+	end
+
+	-- A program standing in for the editor or the file manager: it records what it was asked to open.
+	local function recorder(name: string): (string, string)
+		local marker = `{WORK}/{name}.txt`
+		local program: string
+		if platform.isWindows() then
+			program = `{WORK}/{name}.cmd`
+			fs.writeFile(program, `@echo off\r\necho %* > "{platform.nativePath(marker)}"\r\n`)
+		else
+			program = `{WORK}/{name}.sh`
+			fs.writeFile(program, `#!/bin/sh\nprintf '%s\\n' "$*" > "{marker}"\n`)
+			process.exec("chmod", { "+x", program })
+		end
+		return platform.nativePath(program), marker
+	end
+
+	local function opened(marker: string): boolean
+		return waitUntil(5, function()
+			local ok, text = pcall(fs.readFile, marker)
+			return ok
+				and string.find(string.lower(text), string.lower(platform.nativePath(TRAY_ROOT)), 1, true)
+					~= nil
+		end)
+	end
+
+	local trayDir = WORK .. "/tray"
+	local log = trayLog.new(trayDir)
+	local editor, editorMarker = recorder("fake-editor")
+	local manager, managerMarker = recorder("fake-file-manager")
+	local env = table.clone(log.env)
+	env.UMBILICAL_EDITOR = editor
+	env.UMBILICAL_FILE_MANAGER = manager
+	local trayServer, lines, output = startServe({ "--notify" }, env)
+	local title = `Umbilical: Fixture, port {TRAY_PORT}`
+	local one = `{title}, 1 Studio connected`
+
+	check(
+		"tray: serve starts waiting for Studio",
+		log.expect(`applied|waiting|{title}, waiting for Studio (r1)`),
+		log.text() .. output()
+	)
+	local studio = connect(TRAY_PORT)
+	check(
+		"tray: a Studio is syncing until it acknowledges",
+		log.expect(`applied|syncing|{one}, syncing (r1)`),
+		log.text()
+	)
+	check("tray: ... and then in sync", log.expect(`applied|synced|{one}, in sync (r1)`), log.text())
+
+	fs.writeFile(TRAY_ROOT .. "/src/shared/Util.luau", "return 'tray-edit'\n")
+	check("tray: every revision is shown", log.expect(`applied|synced|{one}, in sync (r2)`), log.text())
+
+	local trayProject = fs.readFile(TRAY_PROJECT)
+	fs.writeFile(TRAY_PROJECT, "{ broken")
+	check("tray: a broken project is an error", log.expect(`applied|error|{one}, error (r2): `), log.text())
+	check(
+		"tray: --notify notifies that the project broke",
+		log.has("notify|Umbilical: Fixture|The project has an error: "),
+		log.text()
+	)
+	fs.writeFile(TRAY_PROJECT, trayProject)
+	check("tray: back in sync after the fix", log.expect(`applied|synced|{one}, in sync (r3)`), log.text())
+	check(
+		"tray: --notify notifies that it builds again",
+		log.has("notify|Umbilical: Fixture|The project builds again."),
+		log.text()
+	)
+
+	-- A second Studio that cannot apply the tree.
+	local failing = net.socket(`ws://127.0.0.1:{TRAY_PORT}`)
+	failing:send(
+		serde.encode("json", { type = "hello", protocol = 1, client = "tests/serve.luau", placeId = 0 })
+	)
+	local _welcome = failing:next()
+	local failingSync = serde.decode("json", failing:next() :: string)
+	failing:send(
+		serde.encode(
+			"json",
+			{ type = "ack", revision = failingSync.revision, errors = { "Simulated apply failure" } }
+		)
+	)
+	check(
+		"tray: an apply error in Studio is an error",
+		log.expect(
+			`applied|error|{title}, 2 Studios connected, error (r3): Studio could not apply a change: Simulated`
+		),
+		log.text()
+	)
+	failing:close()
+	check("tray: ... until that Studio leaves", log.expect(`applied|synced|{one}, in sync (r3)`), log.text())
+	check("tray: apply errors send no notification", log.count("< notify|") == 2, log.text())
+
+	studio.socket:close()
+	check(
+		"tray: waiting again when Studio disconnects",
+		log.expect(`applied|waiting|{title}, waiting for Studio (r3)`),
+		log.text()
+	)
+
+	log.click("copy-port")
+	check("tray: copy-port is left to the helper", log.expect("copy-port") and up(TRAY_PORT), log.text())
+	log.click("open-editor")
+	check("tray: open-editor opens the project folder", opened(editorMarker), log.text() .. output())
+	log.click("open-folder")
+	check("tray: open-folder opens the project folder", opened(managerMarker), log.text() .. output())
+
+	log.click("stop")
+	local exitCode: number? = nil
+	task.spawn(function()
+		exitCode = trayServer:status().code
+	end)
+	check("tray: stop stops the server", log.expect("stop") and waitUntil(10, function()
+		return exitCode ~= nil and not up(TRAY_PORT)
+	end), log.text() .. output())
+	check(
+		"tray: ... cleanly",
+		exitCode == 0 and logged(lines, "stopped from the status icon"),
+		`exit code {tostring(exitCode)}{output()}`
+	)
+	if exitCode == nil then
+		stopServe(trayServer)
+	end
+
+	-- A missing helper, and one that dies at once: serve runs as without a status icon.
+	local broken = {
+		{ name = "missing", helper = WORK .. "/no-such-helper.exe", message = "no status icon: " },
+		{
+			name = "crashing",
+			helper = if platform.isWindows()
+				then `{process.env.SystemRoot or "C:/Windows"}/System32/where.exe`
+				else "/usr/bin/false",
+			message = "the status icon stopped",
+		},
+	}
+	for _, case in broken do
+		local caseEnv = table.clone(trayLog.new(`{WORK}/tray-{case.name}`).env)
+		caseEnv.UMBILICAL_TRAY_HELPER = case.helper
+		local child, childLines, childOutput = startServe({}, caseEnv)
+		check(`tray {case.name}: serve says so`, logged(childLines, case.message), childOutput())
+		local other = connect(TRAY_PORT)
+		local synced = waitFor(other, "sync", 5) ~= nil
+		fs.writeFile(TRAY_ROOT .. "/src/shared/Util.luau", `return 'tray-{case.name}'\n`)
+		local patched = waitFor(other, "patch", 5) ~= nil
+		local same, difference = inSync(other, TRAY_PROJECT)
+		check(
+			`tray {case.name}: serve keeps syncing`,
+			synced and patched and same,
+			difference or childOutput()
+		)
+		pcall(other.socket.close, other.socket)
+		stopServe(child)
+		check(`tray {case.name}: serve still stops`, not up(TRAY_PORT), childOutput())
+	end
+
+	-- Turned off: with --no-tray, with UMBILICAL_NO_TRAY and on CI. The missing helper shows whether serve tried.
+	local missingHelper = WORK .. "/no-such-helper.exe"
+	local cases: { { name: string, args: { string }, env: { [string]: string }, tried: boolean } } = {
+		{ name = "by default", args = {}, env = { UMBILICAL_NO_TRAY = "0", CI = "" }, tried = true },
+		{
+			name = "with --no-tray",
+			args = { "--no-tray" },
+			env = { UMBILICAL_NO_TRAY = "0", CI = "" },
+			tried = false,
+		},
+		{
+			name = "with UMBILICAL_NO_TRAY=1",
+			args = {},
+			env = { UMBILICAL_NO_TRAY = "1", CI = "" },
+			tried = false,
+		},
+		{ name = "on CI", args = {}, env = { UMBILICAL_NO_TRAY = "0", CI = "true" }, tried = false },
+	}
+	for _, case in cases do
+		local caseEnv = table.clone(case.env)
+		caseEnv.UMBILICAL_TRAY_HELPER = missingHelper
+		caseEnv.UMBILICAL_TRAY_TEST = ""
+		local child, childLines, childOutput = startServe(case.args, caseEnv)
+		local running = up(TRAY_PORT)
+		if case.tried then
+			check(
+				`tray {case.name}: serve starts it`,
+				running and logged(childLines, "no status icon: "),
+				childOutput()
+			)
+		else
+			task.wait(0.2)
+			check(
+				`tray off {case.name}`,
+				running and string.find(childOutput(), "status icon", 1, true) == nil,
+				childOutput()
+			)
+		end
+		stopServe(child)
+	end
+end
+
 -- Model project serve (non-DataModel root mounted under ServerStorage) + --sourcemap + --no-sourcemap.
 do
 	local MODEL_PORT = PORT + 1
@@ -1659,8 +1939,8 @@ do
 
 	local modelArgs = { "serve", MODEL_PROJECT, "--port", tostring(MODEL_PORT), "--sourcemap", CUSTOM_SM }
 	local modelServer = if EXE
-		then process.create(EXE, modelArgs)
-		else process.create("lune", { "run", "src/main.luau", table.unpack(modelArgs) })
+		then process.create(EXE, modelArgs, NO_TRAY)
+		else process.create("lune", { "run", "src/main.luau", table.unpack(modelArgs) }, NO_TRAY)
 
 	local function stopModel()
 		local req: net.FetchParams = {
@@ -1750,8 +2030,8 @@ do
 	local noArgs =
 		{ "serve", NOSMAP_ROOT .. "/model.project.json", "--port", tostring(NOSMAP_PORT), "--no-sourcemap" }
 	local noServer = if EXE
-		then process.create(EXE, noArgs)
-		else process.create("lune", { "run", "src/main.luau", table.unpack(noArgs) })
+		then process.create(EXE, noArgs, NO_TRAY)
+		else process.create("lune", { "run", "src/main.luau", table.unpack(noArgs) }, NO_TRAY)
 	local nStart = os.clock()
 	local nReady = false
 	while os.clock() - nStart < 20 do

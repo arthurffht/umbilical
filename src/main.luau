@@ -17,6 +17,7 @@ local serveLib = require("./serve")
 local snapshotLib = require("./lib/snapshot")
 local sourcemapLib = require("./lib/sourcemap")
 local testLib = require("./test")
+local trayLib = require("./lib/tray")
 local vfsLib = require("./lib/vfs")
 local watcher = require("./lib/watcher")
 
@@ -31,14 +32,18 @@ Commands:
   build [PROJECT] -o <FILE>    Build a place (.rbxl, .rbxlx) or model (.rbxm, .rbxmx) from a project
       --plugin <NAME>          Write a model (.rbxm, .rbxmx) to Studio's local Plugins folder
       --watch                  Rebuild after every relevant file change (Ctrl+C to stop)
+      --no-tray, --notify      With --watch: the status icon, as for serve
   sourcemap [PROJECT]          Write the sourcemap luau-lsp reads (stdout, or -o <FILE>)
       --include-non-scripts    Keep instances that are neither scripts nor contain scripts
       --absolute               Absolute file paths
       --watch                  Rewrite -o <FILE> when the sourcemap changes (Ctrl+C to stop)
+      --no-tray, --notify      With --watch: the status icon, as for serve
   serve [PROJECT]              Sync the project into Studio (the Umbilical plugin connects to it)
       --port <PORT>            Port on 127.0.0.1 (default: servePort, or 34873)
       --sourcemap <FILE>       Write sourcemap.json (with non-scripts) to <FILE> (default: <project>/sourcemap.json)
       --no-sourcemap           Do not write sourcemap.json
+      --no-tray                No status icon (also UMBILICAL_NO_TRAY=1; there is none on CI)
+      --notify                 Notify when the project breaks and when it builds again
   status [PROJECT]             Show sync status of a running `umbilical serve`
       --wait                   Wait until Studio acknowledges the latest revision
       --port <PORT>            Server port (default: UMBILICAL_PORT, servePort, or 34873)
@@ -177,19 +182,73 @@ local function decodeHex(hex: string): string
 	)
 end
 
+-- --no-tray and --notify, which only the commands that keep running take.
+local function trayFlags(args: Args, watching: boolean): (boolean, boolean)
+	local noTray = args.options["no-tray"] == true
+	local notify = args.options.notify == true
+	if (noTray or notify) and not watching then
+		fail(`{if notify then "--notify" else "--no-tray"} needs --watch`)
+	end
+	return noTray, notify
+end
+
 local function watchProject(
 	projectPath: string,
 	ignorePath: string?,
+	command: string,
+	noTray: boolean,
+	notify: boolean,
 	runOnce: () -> (snapshotLib.Snapshot, projectLib.Project)
 )
-	local okInit, rootOrErr, projectOrNil = pcall(runOnce)
+	-- The status icon names the project, so read its file first: the first run may take a while, or fail.
+	local okName, named = pcall(projectLib.load, projectPath, nil)
+	local name: string = if okName then named.name else pathLib.fileName(projectPath)
+	local folder: string = if okName then named.folder else pathLib.parent(projectPath)
+	local session: watcher.Session? = nil
+	local stopRequested = false
+	local icon = trayLib.start({
+		name = name,
+		disabled = noTray,
+		notify = notify,
+		folder = function(): string
+			return folder
+		end,
+		onStop = function()
+			print("stopped from the status icon")
+			stopRequested = true
+			if session then
+				session.stop()
+			end
+		end,
+		log = function(line: string)
+			print(line)
+		end,
+	})
+	-- `broken` stays unknown while building, so that --notify speaks only of changes between ok and error.
+	local function show(state: string, message: string?, broken: boolean?)
+		icon.update({ state = state, project = name, command = command, error = message, broken = broken })
+	end
+	local function attempt(): (boolean, any, any)
+		show("building")
+		local ok, root, project = pcall(runOnce)
+		if ok then
+			name = project.name
+			folder = project.folder
+			show("ok", nil, false)
+		else
+			print("error: " .. tostring(root))
+			show("error", tostring(root), true)
+		end
+		return ok, root, project
+	end
+
+	local okInit, rootOrErr, projectOrNil = attempt()
 	local relevant: { [string]: boolean }
 	local roots: { string }
 	if okInit then
 		relevant = watcher.relevantSet(rootOrErr, projectOrNil)
 		roots = watcher.watchRoots(relevant, projectOrNil.folder)
 	else
-		print("error: " .. tostring(rootOrErr))
 		local okLoad, loaded = pcall(projectLib.load, projectPath, nil)
 		if okLoad and type(loaded) == "table" then
 			relevant = watcher.relevantSet(nil, loaded)
@@ -204,26 +263,38 @@ local function watchProject(
 		then { [string.lower(ignorePath)] = true }
 		else nil
 
-	local session = watcher.createSession({
+	local watching = watcher.createSession({
 		roots = roots,
 		relevant = relevant,
 		ignorePaths = ignorePaths,
+		onStopped = function()
+			print("error: the file watcher stopped")
+			icon.stop()
+			process.exit(1)
+		end,
 		onBatch = function(_since: number): { [string]: boolean }?
-			local ok, root, project = pcall(runOnce)
+			local ok, root, project = attempt()
 			if not ok then
-				print("error: " .. tostring(root))
 				return nil
 			end
 			return watcher.relevantSet(root, project)
 		end,
 	})
-	session.start()
-	print("watching for changes (Ctrl+C to stop)")
-	session.run()
+	watching.start()
+	session = watching
+	if stopRequested then
+		watching.stop()
+	else
+		print("watching for changes (Ctrl+C to stop)")
+		watching.run()
+	end
+	icon.stop()
 end
 
 local function build(raw: { string })
-	local args = parseArgs(raw, { output = true, plugin = true, watch = true })
+	local args =
+		parseArgs(raw, { output = true, plugin = true, watch = true, ["no-tray"] = true, notify = true })
+	local noTray, notify = trayFlags(args, args.options.watch == true)
 	local output = args.options.output
 	local pluginName = args.options.plugin
 	if output ~= nil and pluginName ~= nil then
@@ -282,17 +353,24 @@ local function build(raw: { string })
 	end
 
 	if args.options.watch then
-		watchProject(projectPath, outputPath, buildOnce)
+		watchProject(projectPath, outputPath, "build --watch", noTray, notify, buildOnce)
 	else
 		buildOnce()
 	end
 end
 
 local function sourcemap(raw: { string })
-	local args =
-		parseArgs(raw, { output = true, ["include-non-scripts"] = true, absolute = true, watch = true })
+	local args = parseArgs(raw, {
+		output = true,
+		["include-non-scripts"] = true,
+		absolute = true,
+		watch = true,
+		["no-tray"] = true,
+		notify = true,
+	})
 	local output = args.options.output
 	local watch = args.options.watch == true
+	local noTray, notify = trayFlags(args, watch)
 	if watch and type(output) ~= "string" then
 		fail("sourcemap --watch needs an output file: umbilical sourcemap [PROJECT] -o <FILE> --watch")
 		return
@@ -338,14 +416,17 @@ local function sourcemap(raw: { string })
 	end
 
 	if watch then
-		watchProject(projectPath, outputPath, generateOnce)
+		watchProject(projectPath, outputPath, "sourcemap --watch", noTray, notify, generateOnce)
 	else
 		generateOnce()
 	end
 end
 
 local function serveCommand(raw: { string })
-	local args = parseArgs(raw, { port = true, sourcemap = true, ["no-sourcemap"] = true })
+	local args = parseArgs(
+		raw,
+		{ port = true, sourcemap = true, ["no-sourcemap"] = true, ["no-tray"] = true, notify = true }
+	)
 	if args.options.sourcemap ~= nil and args.options["no-sourcemap"] then
 		fail("choose either --sourcemap or --no-sourcemap, not both")
 		return
@@ -365,6 +446,8 @@ local function serveCommand(raw: { string })
 		version = VERSION,
 		sourcemapPath = sourcemapPath,
 		noSourcemap = args.options["no-sourcemap"] == true,
+		noTray = args.options["no-tray"] == true,
+		notify = args.options.notify == true,
 	})
 end
 
