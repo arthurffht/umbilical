@@ -93,6 +93,11 @@ local function spawnWatched(args: { string }, stopName: string): WatchedProc
 				fs.removeFile(stopFile)
 			end
 			local status = child:status()
+			if not status.ok then
+				-- Diagnostics for a rare failure seen once on the Windows CI runner.
+				local tail = table.move(lines, math.max(1, #lines - 5), #lines, 1, {})
+				print(`  exit code {status.code}; last output: {table.concat(tail, " | ")}`)
+			end
 			return status.ok
 		end,
 	}
