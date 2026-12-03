@@ -5,11 +5,13 @@
 #   tray_probe.ps1 -Name <tray name>       finds the window, then asks about its icon
 #   tray_probe.ps1 -Window <handle>        asks about the icon of a window that may be gone: an icon its owner did
 #                                          not delete (a "ghost") is still known to the shell
-#   tray_probe.ps1 -Window <handle> -Delete   deletes such a ghost (cleanup after the test that makes one)
+#   tray_probe.ps1 -Window <handle> -Delete   first tries to delete the icon itself (NIM_DELETE)
 #
-# Prints `window=<handle> present=<True|False> hresult=<hex> rect=<left>,<top>,<right>,<bottom>`. `present` is
-# Shell_NotifyIconGetRect succeeding: S_OK (0), or S_FALSE (1) for an icon without its own place on the taskbar (in
-# the hidden overflow), and failure (E_FAIL) once the icon is deleted.
+# Prints `window=<handle> present=<True|False> deleted=<True|False|-> hresult=<hex> rect=<left>,<top>,<right>,<bottom>`.
+# `present` is Shell_NotifyIconGetRect succeeding: S_OK (0), or S_FALSE (1) for an icon without its own place on the
+# taskbar (in the hidden overflow), and failure (E_FAIL) once the icon is deleted. Some versions of Windows also fail
+# it for an icon whose process was killed, so `deleted` is the second opinion: NIM_DELETE succeeds only while the
+# shell still holds the icon, which after the helper removed it itself it does not.
 param([string]$Name = "", [long]$Window = 0, [switch]$Delete)
 
 $ErrorActionPreference = "Stop"
@@ -63,12 +65,13 @@ $handle = [IntPtr]$Window
 if ($Name -ne "") {
     $handle = [TrayProbe]::FindWindowW("UmbilicalTrayWindow", $Name)
 }
+$deleted = "-"
 if ($Delete) {
     $data = New-Object TrayProbe+Data
     $data.cbSize = [System.Runtime.InteropServices.Marshal]::SizeOf($data)
     $data.hWnd = $handle
     $data.uID = 1
-    [void][TrayProbe]::Shell_NotifyIconW(2, [ref]$data)
+    $deleted = [TrayProbe]::Shell_NotifyIconW(2, [ref]$data)
 }
 $present = $false
 $hresult = -1
@@ -81,4 +84,4 @@ if ($handle -ne [IntPtr]::Zero) {
     $hresult = [TrayProbe]::Shell_NotifyIconGetRect([ref]$identifier, [ref]$rect)
     $present = $hresult -ge 0
 }
-Write-Output ("window={0} present={1} hresult=0x{2:X8} rect={3},{4},{5},{6}" -f $handle.ToInt64(), $present, $hresult, $rect.left, $rect.top, $rect.right, $rect.bottom)
+Write-Output ("window={0} present={1} deleted={2} hresult=0x{3:X8} rect={4},{5},{6},{7}" -f $handle.ToInt64(), $present, $deleted, $hresult, $rect.left, $rect.top, $rect.right, $rect.bottom)

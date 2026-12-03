@@ -651,7 +651,8 @@ end
 local onCi = (process.env.CI or "") ~= ""
 local trayName = `umbilical-test-{STAMP}`
 
-local function probe(args: { string }): (string, boolean, string)
+-- Returns the window, whether the shell finds the icon, whether `-Delete` still found one to delete, and the output.
+local function probe(args: { string }): (string, boolean, boolean, string)
 	local full = {
 		"-NoProfile",
 		"-ExecutionPolicy",
@@ -661,8 +662,15 @@ local function probe(args: { string }): (string, boolean, string)
 	}
 	table.move(args, 1, #args, #full + 1, full)
 	local result = process.exec("powershell", full)
-	local window, present = string.match(result.stdout, "window=(%d+) present=(%a+)")
-	return window or "0", present == "True", result.stdout .. result.stderr
+	local window, present, deleted = string.match(result.stdout, "window=(%d+) present=(%a+) deleted=(%S+)")
+	return window or "0", present == "True", deleted == "True", result.stdout .. result.stderr
+end
+
+-- Nothing of the icon of `window` is left in the shell (and if something is, this removes it).
+local function iconGone(window: string): (boolean, string)
+	local _, present, deleted, output = probe({ "-Window", window, "-Delete" })
+	return window ~= "0" and string.find(output, "present=", 1, true) ~= nil and not present and not deleted,
+		output
 end
 
 do
@@ -684,7 +692,7 @@ do
 		task.wait(0.5)
 		local window = "0"
 		if platform.isWindows() then
-			local found, present, output = probe({ "-Name", trayName })
+			local found, present, _, output = probe({ "-Name", trayName })
 			window = found
 			check("tray icon is known to the shell", present, output)
 			print((string.gsub(output, "%s+$", "")))
@@ -693,8 +701,7 @@ do
 		local code = helper.wait()
 		check("tray exits cleanly when stdin closes", code == 0, tostring(code))
 		if platform.isWindows() then
-			local _, present, output = probe({ "-Window", window })
-			check("tray removed its icon", window ~= "0" and not present, output)
+			check("tray removed its icon", iconGone(window))
 		end
 	elseif unavailable then
 		local code = helper.wait()
@@ -708,10 +715,15 @@ do
 		local window, present = probe({ "-Name", trayName .. "-ghost" })
 		killed.child:kill()
 		killed.wait()
-		local _, ghost, ghostOutput = probe({ "-Window", window })
-		local _, left, leftOutput = probe({ "-Window", window, "-Delete" })
-		check("the probe sees an icon that was not removed", shown and present and ghost, ghostOutput)
-		check("... and the test cleans it up", not left, leftOutput)
+		local _, found, _, foundOutput = probe({ "-Window", window })
+		local _, left, deleted, deleteOutput = probe({ "-Window", window, "-Delete" })
+		print((string.gsub(foundOutput .. deleteOutput, "%s+$", "")))
+		check(
+			"the probe sees an icon that was not removed",
+			shown and present and (found or deleted),
+			deleteOutput
+		)
+		check("... and the test cleans it up", not left and iconGone(window), deleteOutput)
 
 		-- A parent that dies without closing anything.
 		local parent = process.create("powershell", {
@@ -748,10 +760,10 @@ do
 		while pid and running() and os.clock() - killedAt < 10 do
 			task.wait(0.1)
 		end
-		local _, stillThere, goneOutput = probe({ "-Window", orphanWindow })
+		local gone, goneOutput = iconGone(orphanWindow)
 		check(
 			"tray exits and removes its icon when its parent is killed",
-			pid ~= nil and orphanPresent and not running() and not stillThere,
+			pid ~= nil and orphanPresent and not running() and gone,
 			`{output} {goneOutput}`
 		)
 	end
