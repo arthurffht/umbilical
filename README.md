@@ -38,10 +38,10 @@ If you build Roblox games from an external editor with Git and coding agents, fo
 
 ### How it compares to Rojo
 
-| Capability | Umbilical `v0.3.0` | Rojo `7.7.1` |
+| Capability | Umbilical `v0.4.0` | Rojo `7.7.1` |
 |---|---|---|
 | Every Rojo file type and project feature: scripts, `.meta.json`, `.model.json`, `.json`, `.toml`, `.yaml`, `.csv`/`init.csv`, `.txt`, `.rbxm`/`.rbxmx`, `syncRules`, references (`$id`, `Rojo_Target_*`), JSONC, `globIgnorePaths` | Byte-identical `build` & `sourcemap`, checked on Rojo's 47 build tests and 8 open-source projects | Reference implementation |
-| Live file sync to Roblox Studio (`serve`) | Full-tree diff on every save batch, every revision acknowledged | Incremental middleware watcher |
+| Live file sync to Roblox Studio (`serve`) | Incremental re-snapshot and tree diff (p95 66 ms on 5,000 files), every revision acknowledged | Incremental middleware watcher |
 | Editor sourcemap for luau-lsp | `serve` keeps `sourcemap.json` current, no second process | Separate `rojo sourcemap --watch` |
 | Model and plugin projects | `serve` mounts them under `ServerStorage`; `build --plugin --watch` for plugin development | `build --plugin`, `--watch` |
 | Live `LogService.MessageOut` streaming to CLI | `umbilical logs [-f]` | — |
@@ -51,7 +51,7 @@ If you build Roblox games from an external editor with Git and coding agents, fo
 | Environment health check | `umbilical doctor` | — |
 | Platforms | Windows 10/11 x64; macOS on Apple Silicon is [experimental](#platform-support) (from 0.4.0) | Windows, macOS, Linux |
 | Two-way sync (Studio → disk) | Planned ([roadmap](docs/roadmap.md), phase 8) | `rojo syncback` from a place file |
-| Build and sourcemap speed | up to 1.9× Rojo's time on large projects today ([benchmarks](#benchmarks)); matching Rojo is the next performance goal | Reference |
+| Build and sourcemap speed | `sourcemap` faster than Rojo on all 10 benchmark projects; `build` faster on large ones, within Lune's ~51 ms start-up on small ones ([benchmarks](#benchmarks)) | Reference |
 
 ## Install
 
@@ -98,12 +98,12 @@ Intel Macs and Linux are not supported. If you try Umbilical on a Mac, please [o
 `umbilical doctor` verifies your entire setup in under a second:
 
 ```text
-umbilical doctor (v0.3.0)
+umbilical doctor (v0.4.0)
   ok   Roblox Studio: 1 install(s) found (version-7f4fdf0456f844a4)
-  ok   Studio plugin: up to date (0.3.0, 28155 bytes)
+  ok   Studio plugin: up to date (0.4.0)
   ok   Plugin icons: Dark and Light icons installed
   ok   Hidden test flags: StudioDelayRenderThrottleOnFocusLoss configured
-  ok   File watcher (csc.exe): available
+  ok   Native helper: windows-x86_64 (%LOCALAPPDATA%\Umbilical\umbilical-native-<hash>.exe)
   ok   Project file: Subframe (default.project.json)
   ok   Live server: running on 127.0.0.1:34873 (Subframe, r4, 1 Studio client(s))
 ```
@@ -254,7 +254,7 @@ Pass `"args": ["mcp", "--port", "34873"]` or set `UMBILICAL_PORT` if your server
 
 ```mermaid
 flowchart LR
-  Files["Project Files<br/>(*.luau, *.meta.json,<br/>default.project.json)"] --> Watcher["C# File Watcher<br/>(0% idle CPU)"]
+  Files["Project Files<br/>(*.luau, *.meta.json,<br/>default.project.json)"] --> Watcher["umbilical-native<br/>(Zig · Swift, 0% idle CPU)"]
   Watcher --> Serve["umbilical serve<br/>127.0.0.1:34873"]
 
   Serve -- "WebSocket JSON<br/>sync · patch · request" --> Plugin["Studio Plugin<br/>Apply · Bridge · Logs · UI"]
@@ -268,7 +268,7 @@ flowchart LR
   CLI -. "--hidden RunScript CLI" .-> Studio
 ```
 
-- **One binary, zero runtime dependencies.** `umbilical.exe` bundles the Luau runtime, the Studio plugin (`Umbilical.rbxm`), both Dark/Light Bayonet icons, the hidden-Studio runner, and the C# `FileSystemWatcher` source (compiled once on first run with Windows' built-in `csc.exe` into `%LOCALAPPDATA%\Umbilical\`).
+- **One binary, zero runtime dependencies.** `umbilical.exe` (or `umbilical` on macOS) bundles the Luau runtime, the Studio plugin, its Dark/Light icons and the native helper `umbilical-native` (Zig on Windows, Swift on macOS: file watching with no idle CPU and hidden Studio launches), extracted once by content hash into `%LOCALAPPDATA%\Umbilical\` (or `~/Library/Caches/Umbilical/`).
 - **Full Luau `eval` without `LoadStringEnabled`.** Snippets compile inside a temporary unparented `ModuleScript` that is immediately destroyed, giving full Luau syntax and type support in Edit mode.
 - **Unthrottled hidden playtests.** `--hidden` ensures `StudioDelayRenderThrottleOnFocusLoss` is enabled in Studio's `ClientAppSettings.json`, hides every Studio window, and returns keyboard focus to whatever you were using.
 
@@ -309,24 +309,29 @@ HTTP endpoints on `http://127.0.0.1:<port>` (full spec in [docs/protocol.md](doc
 
 ## Benchmarks
 
-Measured on Windows 10 (i7-3770, 16 GB RAM), `umbilical.exe` 0.3.0 against Rojo 7.7.1, best of 3 runs, same output bytes:
+Measured on Windows 10 (i7-3770, 16 GB RAM), `umbilical.exe` 0.4.0 against Rojo 7.7.1, best of 3 runs, same output bytes (`lune run tests/bench.luau --exe`, details in [docs/bench.md](docs/bench.md)):
 
-| Project (instances) | `build`: Rojo / Umbilical | `sourcemap --include-non-scripts`: Rojo / Umbilical |
+| Project | `build`: Rojo / Umbilical | `sourcemap --include-non-scripts`: Rojo / Umbilical |
 |---|---:|---:|
-| [Subframe](https://github.com/arthurffht/subframe) (112) | 158 / 205 ms | 171 / 167 ms |
-| RbxUtil (117) | 171 / 242 ms | 170 / 229 ms |
-| Vesteria (443) | 286 / 483 ms | 289 / 457 ms |
-| Adonis (2,638) | 862 / 1,622 ms | 852 / 1,423 ms |
-| NevermoreEngine (2,447) | 1,449 / 2,509 ms | 1,519 / 2,427 ms |
+| [Subframe](https://github.com/arthurffht/subframe) | 104 / 109 ms | 106 / 70 ms |
+| RbxUtil | 123 / 141 ms | 126 / 76 ms |
+| Vesteria | 237 / 245 ms | 234 / 107 ms |
+| Iris | 95 / 108 ms | 95 / 59 ms |
+| roblox-gear | 81 / 91 ms | 83 / 60 ms |
+| vmf-importer-plugin | 103 / 96 ms | 89 / 60 ms |
+| rbx-bufferize | 115 / 96 ms | 122 / 67 ms |
+| Adonis | 773 / 992 ms | 750 / 283 ms |
+| NevermoreEngine | 1,334 / 1,045 ms | 1,420 / 724 ms |
+| Generated, 5,000 files | 1,591 / 1,363 ms | 1,886 / 698 ms |
 
-Rojo is still faster on large projects; equal or better speed on every project is the gate of the next performance phase ([roadmap](docs/roadmap.md), phase 6).
+`sourcemap` is faster than Rojo everywhere. `build` is faster on large projects; on small ones the gap is Lune's ~51 ms process start-up, and Adonis is bound by Lune's single-threaded XML reader (76 `.rbxmx` files, 7.9 MB) where Rojo parses in parallel.
 
-| Live sync (Subframe) | Measured |
+| Live sync | Measured |
 |---|---:|
-| File save → live patch delivered (includes 30 ms debounce) | 47 ms median |
-| Branch switch (41 files replaced at once) | 80–146 ms |
-| Idle footprint (`umbilical serve` + C# watcher) | 0% CPU, 31 MB RAM |
-| Release archive (`umbilical-0.3.0-windows-x86_64.zip`) | 5.6 MB |
+| File save → live patch, 5,000-file project (includes the 30 ms debounce) | p50 48 ms, p95 66 ms |
+| First sync of a 5,000-file project | 2.7 s |
+| Idle footprint (`umbilical serve` + native helper) | 0% CPU, 23.5 MB RAM |
+| Release archive (`umbilical-0.4.0-windows-x86_64.zip`) | 5.8 MB |
 
 ## Building from source
 
