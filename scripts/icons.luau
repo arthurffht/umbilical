@@ -6,6 +6,9 @@
 --   umbilical.icns           the macOS helper bundle: app-icon-small.svg up to 32 px, app-icon.svg above
 --   tray-<size>-light.png    status icon for a light taskbar (dark glyph), from tray.svg
 --   tray-<size>-dark.png     status icon for a dark taskbar (light glyph)
+--   tray-<size>-<theme>-<mark>.png
+--                            the same with a state mark (syncing, waiting, error) in its bottom right corner (on
+--                            macOS the helper draws the marks over the template image itself)
 --   tray-template[@2x].png   macOS menu bar template image (black; the system recolours it)
 --
 --   lune run scripts/icons.luau            -- write assets/generated/ and the preview
@@ -62,6 +65,16 @@ local TRAY_THEMES = {
 	{ name = "light", color = "#2B2E36" },
 	{ name = "dark", color = "#F2F3F7" },
 }
+-- The state marks of the Windows status icon: a dot in a gap cut out of the glyph (native/windows/tray.zig).
+local TRAY_MARKS = {
+	{ name = "syncing", light = "#2563EB", dark = "#60A5FA" },
+	{ name = "waiting", light = "#D97706", dark = "#FBBF24" },
+	{ name = "error", light = "#DC2626", dark = "#F04848" },
+}
+-- In the 48 unit view box of tray.svg: the centre of the dot, its radius and the radius of the gap around it.
+local MARK_CENTER = 37.5
+local MARK_RADIUS = 9.5
+local MARK_GAP = 12
 local TEMPLATE_SIZE = 18
 
 local CHECK = table.find(process.args, "--check") ~= nil
@@ -358,10 +371,33 @@ for _, entry in ICNS_ENTRIES do
 end
 outputs[`{OUT}/umbilical.icns`] = encodeIcns(icnsEntries)
 
+-- The glyph of `svg` with a gap cut out of it and a dot of `color` in the gap.
+local function withMark(svg: string, color: string): string
+	local _, openEnd = string.find(svg, "<svg[^>]*>")
+	local closeStart = string.find(svg, "</svg>", 1, true)
+	if not openEnd or not closeStart then
+		return fail("expected an <svg> element in assets/tray.svg")
+	end
+	return table.concat({
+		string.sub(svg, 1, openEnd),
+		'<mask id="gap" maskUnits="userSpaceOnUse" x="0" y="0" width="48" height="48">',
+		'<rect width="48" height="48" fill="#FFFFFF"/>',
+		`<circle cx="{MARK_CENTER}" cy="{MARK_CENTER}" r="{MARK_GAP}" fill="#000000"/></mask>`,
+		'<g mask="url(#gap)">',
+		string.sub(svg, openEnd + 1, closeStart - 1),
+		`</g><circle cx="{MARK_CENTER}" cy="{MARK_CENTER}" r="{MARK_RADIUS}" fill="{color}"/></svg>`,
+		"",
+	}, "\n")
+end
+
 for _, theme in TRAY_THEMES do
 	local svg = (string.gsub(traySvg, "#000000", theme.color))
 	for _, size in TRAY_SIZES do
 		outputs[`{OUT}/tray-{size}-{theme.name}.png`] = render(svg, size)
+		for _, mark in TRAY_MARKS do
+			local color = if theme.name == "light" then mark.light else mark.dark
+			outputs[`{OUT}/tray-{size}-{theme.name}-{mark.name}.png`] = render(withMark(svg, color), size)
+		end
 	end
 end
 outputs[`{OUT}/tray-template.png`] = render(traySvg, TEMPLATE_SIZE)
@@ -443,6 +479,20 @@ local function trayPictures(theme: string): { Picture }
 	return pictures
 end
 
+local function markPictures(theme: string): { Picture }
+	local pictures: { Picture } = {}
+	for _, mark in TRAY_MARKS do
+		for _, size in { 16, 32 } do
+			local png = outputs[`{OUT}/tray-{size}-{theme}-{mark.name}.png`]
+			table.insert(pictures, { label = `{mark.name} {size}`, size = size, png = png })
+			if size == 16 then
+				table.insert(pictures, { label = `{size} x6`, size = size, png = png, zoom = 6 })
+			end
+		end
+	end
+	return pictures
+end
+
 local template: { Picture } = {
 	{ label = "template", size = TEMPLATE_SIZE, png = outputs[`{OUT}/tray-template.png`] },
 	{ label = "template x6", size = TEMPLATE_SIZE, png = outputs[`{OUT}/tray-template.png`], zoom = 6 },
@@ -469,6 +519,23 @@ local sections: { Section } = {
 				pictures = trayPictures("dark"),
 			},
 			{ name = "template", background = "#E7E7E9", text = LIGHT.text, pictures = template },
+		},
+	},
+	{
+		title = "Status icon with its state marks: light taskbar, dark taskbar",
+		surfaces = {
+			{
+				name = "light",
+				background = LIGHT.background,
+				text = LIGHT.text,
+				pictures = markPictures("light"),
+			},
+			{
+				name = "dark",
+				background = DARK.background,
+				text = DARK.text,
+				pictures = markPictures("dark"),
+			},
 		},
 	},
 	onBothSurfaces("macOS Umbilical.icns up to 256 px (entry type and size in points)", icnsSmall),
