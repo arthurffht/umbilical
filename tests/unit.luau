@@ -11,12 +11,14 @@ local attributes = require("../src/lib/attributes")
 local cli = require("../src/cli")
 local dom = require("../src/lib/dom")
 local glob = require("../src/lib/glob")
+local identity = require("./lib/identity")
 local incremental = require("../src/lib/incremental")
 local jsonc = require("../src/lib/jsonc")
 local luaLiteral = require("../src/lib/middleware/lua_literal")
 local pathLib = require("../src/lib/path")
 local platform = require("../src/lib/platform")
 local release = require("../scripts/lib/release")
+local native = require("../src/lib/native")
 local snapshot = require("../src/lib/snapshot")
 local studioRunner = require("../src/lib/studio_runner")
 local sourcemap = require("../src/lib/sourcemap")
@@ -1433,6 +1435,14 @@ do
 		release.zipProblem(zipOf({ "stage/umbilical", "LICENSE", "README.txt" }), "macos-aarch64") ~= nil
 	)
 	check("release not a zip", release.zipList("hello") == nil)
+end
+
+-- The name and icon of the native helper (umbilical.exe is checked right after it is built, by
+-- `tests/native.luau --exe`)
+if platform.isWindows() then
+	identity.windows(check, "umbilical-native.exe", native.devExecutablePath(), "umbilical-native.exe")
+elseif platform.isMacOS() then
+	identity.macBundle(check, native.extractCached())
 end
 
 print(`{passed} passed, {failed} failed`)

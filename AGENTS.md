@@ -44,7 +44,7 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
 
 ## Code
 - Luau with `--!strict`, tabs, StyLua. Layout: `src/` (the tool; `src/lib/snapshot.luau` is the instance tree that
-  build, sourcemap and serve share), `tests/` (unit, Rojo parity, fixtures), `scripts/` (`check`, `exe`); `plugin/` (Studio plugin, Roblox Luau; type-checked against
+  build, sourcemap and serve share), `tests/` (unit, Rojo parity, fixtures), `scripts/` (`check`, `exe`, `icons`); `plugin/` (Studio plugin, Roblox Luau; type-checked against
   Roblox definitions pinned in `scripts/check.luau`). The native helper `umbilical-native` (file watching, hidden
   Studio, opening files) is in `native/` (Zig on Windows, Swift on macOS), built and embedded by `scripts/native.luau`
   (also run by `check` and `exe`; the Zig toolchain is cached in `%LOCALAPPDATA%\Umbilical\tools`) and located by
@@ -68,6 +68,10 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
   no file watching API (hence the native helper); `lune build` makes a 14.6 MB standalone exe.
 - A hidden or unfocused Studio throttles itself unless `StudioDelayRenderThrottleOnFocusLoss` is set in
   `ClientSettings/ClientAppSettings.json` (Subframe's `.lune/test.luau` writes it).
+- A `lune build` executable is Lune's PE image followed by the payload (found from the end of the file, `cr3sc3nt`
+  magic). Updating Windows resources drops the payload: `scripts/exe.luau` splits it off and appends it again.
+- Artwork changes (`assets/*.svg`) need `lune run scripts/icons.luau`; `check.luau` fails while
+  `assets/generated/` is stale.
 - `lune build` does not follow `require` ("require is not supported in this context"): bundle with darklua first
   (`scripts/exe.luau`, `.darklua.json`).
 - Lune's `Instance:SetAttribute` stores whole numbers as Int32 (`2^40` reads back as 0): builds write

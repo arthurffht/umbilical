@@ -97,16 +97,85 @@ end
 local target = platform.target()
 local outDir = `build/native/{target}`
 local outBin = `{outDir}/umbilical-native{platform.exeSuffix()}`
+local version: string = string.match(fs.readFile("src/main.luau"), 'local VERSION = "([^"]+)"')
+	or fail("no VERSION in src/main.luau")
+
+local function versionQuad(ver: string): string
+	local numeric = string.match(ver, "^([0-9%.]+)") or "0.0.0"
+	local parts: { number } = {}
+	for part in string.gmatch(numeric, "([0-9]+)") do
+		table.insert(parts, math.min(tonumber(part) or 0, 65535))
+		if #parts == 4 then
+			break
+		end
+	end
+	while #parts < 4 do
+		table.insert(parts, 0)
+	end
+	return `{parts[1]},{parts[2]},{parts[3]},{parts[4]}`
+end
+
+-- The Info.plist of the helper's app bundle on macOS (src/lib/native.luau writes the bundle).
+local function infoPlist(): string
+	local entries = {
+		{ "CFBundleDevelopmentRegion", "<string>en</string>" },
+		{ "CFBundleDisplayName", "<string>Umbilical</string>" },
+		{ "CFBundleExecutable", "<string>umbilical-native</string>" },
+		{ "CFBundleIconFile", "<string>Umbilical</string>" },
+		{ "CFBundleIdentifier", "<string>dev.umbilical.helper</string>" },
+		{ "CFBundleInfoDictionaryVersion", "<string>6.0</string>" },
+		{ "CFBundleName", "<string>Umbilical</string>" },
+		{ "CFBundlePackageType", "<string>APPL</string>" },
+		{ "CFBundleShortVersionString", `<string>{version}</string>` },
+		{ "CFBundleVersion", `<string>{version}</string>` },
+		{ "LSMinimumSystemVersion", "<string>13.0</string>" },
+		{ "LSUIElement", "<true/>" },
+		{ "NSHighResolutionCapable", "<true/>" },
+	}
+	local lines = {
+		'<?xml version="1.0" encoding="UTF-8"?>',
+		'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+		'<plist version="1.0">',
+		"<dict>",
+	}
+	for _, entry in entries do
+		table.insert(lines, `\t<key>{entry[1]}</key>`)
+		table.insert(lines, `\t{entry[2]}`)
+	end
+	table.insert(lines, "</dict>")
+	table.insert(lines, "</plist>")
+	table.insert(lines, "")
+	return table.concat(lines, "\n")
+end
 
 local started = os.clock()
 if platform.isWindows() then
 	if not fs.isDir(outDir) then
 		fs.writeDir(outDir)
 	end
+	if not fs.isFile("assets/generated/umbilical.ico") then
+		fail("assets/generated/umbilical.ico missing (run `lune run scripts/icons.luau`)")
+	end
+	fs.writeFile(
+		`{outDir}/version.h`,
+		table.concat({
+			`#define UMBILICAL_VER_COMMA {versionQuad(version)}`,
+			`#define UMBILICAL_VER_STR "{version}\\0"`,
+			"",
+		}, "\n")
+	)
 	local zig = ensureZig()
 	run(zig, {
 		"build-exe",
 		"native/windows/main.zig",
+		"-rcincludes=gnu",
+		"-rcflags",
+		"-i",
+		outDir,
+		"-i",
+		"assets/generated",
+		"--",
+		"native/windows/umbilical.rc",
 		"-O",
 		"ReleaseSmall",
 		"-target",
@@ -116,18 +185,19 @@ if platform.isWindows() then
 		"-luser32",
 		"-lshell32",
 	})
-	-- Remove intermediate pdb/obj if zig emits any alongside outBin.
-	local pdb = `{outDir}/umbilical-native.pdb`
-	if fs.isFile(pdb) then
-		pcall(fs.removeFile, pdb)
-	end
-	local obj = `{outDir}/umbilical-native.exe.obj`
-	if fs.isFile(obj) then
-		pcall(fs.removeFile, obj)
+	-- Remove intermediate pdb/obj/res if zig emits any alongside outBin.
+	for _, extra in { "umbilical-native.pdb", "umbilical-native.exe.obj", "umbilical.res" } do
+		local p = `{outDir}/{extra}`
+		if fs.isFile(p) then
+			pcall(fs.removeFile, p)
+		end
 	end
 elseif platform.isMacOS() then
 	if not fs.isDir(outDir) then
 		fs.writeDir(outDir)
+	end
+	if not fs.isFile("assets/generated/umbilical.icns") then
+		fail("assets/generated/umbilical.icns missing (run `lune run scripts/icons.luau`)")
 	end
 	run("swiftc", {
 		"-O",
@@ -149,7 +219,10 @@ else
 end
 
 local binBytes = fs.readFile(outBin)
-local binHash = serde.hash("sha256", binBytes)
+-- On macOS the helper runs from an app bundle, extracted by the hash of everything that goes into it.
+local plist = if platform.isMacOS() then infoPlist() else ""
+local icns = if platform.isMacOS() then fs.readFile("assets/generated/umbilical.icns") else ""
+local binHash = serde.hash("sha256", binBytes .. plist .. icns)
 if not fs.isDir("src/generated") then
 	fs.writeDir("src/generated")
 end
@@ -162,6 +235,9 @@ fs.writeFile(
 		`\ttarget = "{target}",`,
 		`\tsha256 = "{binHash}",`,
 		`\thex = [[{toHex(binBytes)}]],`,
+		"\t-- The rest of the macOS app bundle; empty on Windows.",
+		`\tinfoPlist = [==[{plist}]==],`,
+		`\ticnsHex = [[{toHex(icns)}]],`,
 		"}",
 		"",
 	}, "\n")

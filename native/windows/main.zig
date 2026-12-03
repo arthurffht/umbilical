@@ -175,9 +175,21 @@ extern "kernel32" fn CreateJobObjectW(lpJobAttributes: ?*anyopaque, lpName: ?LPC
 extern "kernel32" fn SetInformationJobObject(hJob: HANDLE, JobObjectInformationClass: INT, lpJobObjectInformation: *anyopaque, cbJobObjectInformationLength: DWORD) callconv(.winapi) BOOL;
 extern "kernel32" fn AssignProcessToJobObject(hJob: HANDLE, hProcess: HANDLE) callconv(.winapi) BOOL;
 extern "kernel32" fn K32GetProcessMemoryInfo(Process: HANDLE, ppsmemCounters: *PROCESS_MEMORY_COUNTERS, cb: DWORD) callconv(.winapi) BOOL;
+const RESWSTR = [*:0]align(1) const u16;
+
 extern "kernel32" fn GetEnvironmentVariableW(lpName: LPCWSTR, lpBuffer: ?[*]u16, nSize: DWORD) callconv(.winapi) DWORD;
 extern "kernel32" fn SearchPathW(lpPath: ?LPCWSTR, lpFileName: LPCWSTR, lpExtension: ?LPCWSTR, nBufferLength: DWORD, lpBuffer: [*]u16, lpFilePart: ?*?LPWSTR) callconv(.winapi) DWORD;
 extern "kernel32" fn GetFileAttributesW(lpFileName: LPCWSTR) callconv(.winapi) DWORD;
+extern "kernel32" fn BeginUpdateResourceW(pFileName: LPCWSTR, bDeleteExistingResources: BOOL) callconv(.winapi) ?HANDLE;
+extern "kernel32" fn UpdateResourceW(hUpdate: HANDLE, lpType: RESWSTR, lpName: RESWSTR, wLanguage: WORD, lpData: ?*const anyopaque, cb: DWORD) callconv(.winapi) BOOL;
+extern "kernel32" fn EndUpdateResourceW(hUpdate: HANDLE, fDiscard: BOOL) callconv(.winapi) BOOL;
+
+const GENERIC_READ: DWORD = 0x80000000;
+const FILE_ATTRIBUTE_NORMAL: DWORD = 0x00000080;
+const LANG_EN_US: WORD = 0x0409;
+const RT_ICON_ID: usize = 3;
+const RT_GROUP_ICON_ID: usize = 14;
+const RT_VERSION_ID: usize = 16;
 
 extern "user32" fn EnumWindows(lpEnumFunc: WNDENUMPROC, lParam: isize) callconv(.winapi) BOOL;
 extern "user32" fn GetWindowThreadProcessId(hWnd: HWND, lpdwProcessId: ?*DWORD) callconv(.winapi) DWORD;
@@ -886,6 +898,254 @@ fn runOpen(alloc: std.mem.Allocator, args: [][*:0]u16) u8 {
     return 0;
 }
 
+// ---- resources ------------------------------------------------------------
+// `resources <exe> <ico> <version>`: gives `umbilical.exe` its icon and VERSIONINFO (scripts/exe.luau). The
+// helper gets its own from umbilical.rc.
+
+fn readEntireFileW(alloc: std.mem.Allocator, path_w: LPCWSTR) ![]u8 {
+    const h = CreateFileW(
+        path_w,
+        GENERIC_READ,
+        FILE_SHARE_READ,
+        null,
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL,
+        null,
+    );
+    if (h == INVALID_HANDLE_VALUE) return error.OpenFailed;
+    defer _ = CloseHandle(h);
+
+    var out: std.ArrayList(u8) = .empty;
+    var tmp: [65536]u8 = undefined;
+    while (true) {
+        var n: DWORD = 0;
+        if (ReadFile(h, &tmp, tmp.len, &n, null) == 0) return error.ReadFailed;
+        if (n == 0) break;
+        try out.appendSlice(alloc, tmp[0..n]);
+    }
+    return out.items;
+}
+
+fn appendU16LE(buf: *std.ArrayList(u8), alloc: std.mem.Allocator, val: u16) !void {
+    var b: [2]u8 = undefined;
+    std.mem.writeInt(u16, &b, val, .little);
+    try buf.appendSlice(alloc, &b);
+}
+
+fn appendU32LE(buf: *std.ArrayList(u8), alloc: std.mem.Allocator, val: u32) !void {
+    var b: [4]u8 = undefined;
+    std.mem.writeInt(u32, &b, val, .little);
+    try buf.appendSlice(alloc, &b);
+}
+
+fn alignBuf4(buf: *std.ArrayList(u8), alloc: std.mem.Allocator) !void {
+    while (buf.items.len % 4 != 0) {
+        try buf.append(alloc, 0);
+    }
+}
+
+fn appendWideZ(buf: *std.ArrayList(u8), alloc: std.mem.Allocator, wide: []const u16) !void {
+    for (wide) |c| {
+        try appendU16LE(buf, alloc, c);
+    }
+    try appendU16LE(buf, alloc, 0);
+}
+
+fn beginVerNode(buf: *std.ArrayList(u8), alloc: std.mem.Allocator, value_len: u16, node_type: u16, key_utf8: []const u8) !usize {
+    try alignBuf4(buf, alloc);
+    const start = buf.items.len;
+    try appendU16LE(buf, alloc, 0); // wLength placeholder
+    try appendU16LE(buf, alloc, value_len);
+    try appendU16LE(buf, alloc, node_type);
+    const key_w = try utf8ToUtf16Z(alloc, key_utf8);
+    try appendWideZ(buf, alloc, key_w[0..key_w.len]);
+    try alignBuf4(buf, alloc);
+    return start;
+}
+
+fn endVerNode(buf: *std.ArrayList(u8), start: usize) void {
+    const len: u16 = @intCast(buf.items.len - start);
+    std.mem.writeInt(u16, buf.items[start .. start + 2][0..2], len, .little);
+}
+
+fn appendVerString(buf: *std.ArrayList(u8), alloc: std.mem.Allocator, key_utf8: []const u8, val_utf8: []const u8) !void {
+    const val_w = try utf8ToUtf16Z(alloc, val_utf8);
+    const val_wchars: u16 = @intCast(val_w.len + 1);
+    const start = try beginVerNode(buf, alloc, val_wchars, 1, key_utf8);
+    try appendWideZ(buf, alloc, val_w[0..val_w.len]);
+    endVerNode(buf, start);
+}
+
+fn parseVersionQuad(ver_utf8: []const u8) [4]u16 {
+    var parts = [4]u16{ 0, 0, 0, 0 };
+    var idx: usize = 0;
+    var cur: u32 = 0;
+    var has_digit = false;
+    for (ver_utf8) |c| {
+        if (c >= '0' and c <= '9') {
+            cur = cur * 10 + (c - '0');
+            if (cur > 65535) cur = 65535;
+            has_digit = true;
+        } else if (c == '.' and idx < 3) {
+            parts[idx] = @intCast(cur);
+            idx += 1;
+            cur = 0;
+            has_digit = false;
+        } else {
+            break;
+        }
+    }
+    if (has_digit and idx < 4) {
+        parts[idx] = @intCast(cur);
+    }
+    return parts;
+}
+
+fn buildVersionInfo(alloc: std.mem.Allocator, version_utf8: []const u8) ![]u8 {
+    const quad = parseVersionQuad(version_utf8);
+    const ver_ms: u32 = (@as(u32, quad[0]) << 16) | @as(u32, quad[1]);
+    const ver_ls: u32 = (@as(u32, quad[2]) << 16) | @as(u32, quad[3]);
+
+    var buf: std.ArrayList(u8) = .empty;
+    const root_start = try beginVerNode(&buf, alloc, 52, 0, "VS_VERSION_INFO");
+
+    // VS_FIXEDFILEINFO (52 bytes)
+    try appendU32LE(&buf, alloc, 0xFEEF04BD); // dwSignature
+    try appendU32LE(&buf, alloc, 0x00010000); // dwStrucVersion
+    try appendU32LE(&buf, alloc, ver_ms); // dwFileVersionMS
+    try appendU32LE(&buf, alloc, ver_ls); // dwFileVersionLS
+    try appendU32LE(&buf, alloc, ver_ms); // dwProductVersionMS
+    try appendU32LE(&buf, alloc, ver_ls); // dwProductVersionLS
+    try appendU32LE(&buf, alloc, 0x0000003F); // dwFileFlagsMask
+    try appendU32LE(&buf, alloc, 0); // dwFileFlags
+    try appendU32LE(&buf, alloc, 0x00040004); // dwFileOS (VOS_NT_WINDOWS32)
+    try appendU32LE(&buf, alloc, 0x00000001); // dwFileType (VFT_APP)
+    try appendU32LE(&buf, alloc, 0); // dwFileSubtype
+    try appendU32LE(&buf, alloc, 0); // dwFileDateMS
+    try appendU32LE(&buf, alloc, 0); // dwFileDateLS
+
+    const sfi_start = try beginVerNode(&buf, alloc, 0, 1, "StringFileInfo");
+    const tbl_start = try beginVerNode(&buf, alloc, 0, 1, "040904b0");
+    try appendVerString(&buf, alloc, "CompanyName", "Umbilical");
+    try appendVerString(&buf, alloc, "FileDescription", "Umbilical");
+    try appendVerString(&buf, alloc, "FileVersion", version_utf8);
+    try appendVerString(&buf, alloc, "InternalName", "umbilical");
+    try appendVerString(&buf, alloc, "OriginalFilename", "umbilical.exe");
+    try appendVerString(&buf, alloc, "ProductName", "Umbilical");
+    try appendVerString(&buf, alloc, "ProductVersion", version_utf8);
+    endVerNode(&buf, tbl_start);
+    endVerNode(&buf, sfi_start);
+
+    const vfi_start = try beginVerNode(&buf, alloc, 0, 1, "VarFileInfo");
+    const var_start = try beginVerNode(&buf, alloc, 4, 0, "Translation");
+    try appendU16LE(&buf, alloc, 0x0409);
+    try appendU16LE(&buf, alloc, 0x04B0);
+    endVerNode(&buf, var_start);
+    endVerNode(&buf, vfi_start);
+
+    endVerNode(&buf, root_start);
+    return buf.items;
+}
+
+fn runResources(alloc: std.mem.Allocator, args: [][*:0]u16) u8 {
+    if (args.len < 3) {
+        writeStderr("usage: umbilical-native resources <exe> <ico> <version>\n");
+        return 1;
+    }
+
+    const exe_w = args[0];
+    const ico_w = args[1];
+    const version_utf8 = utf16ZToUtf8(alloc, args[2]) catch {
+        writeStderr("error: invalid version string\n");
+        return 1;
+    };
+    const ico_bytes = readEntireFileW(alloc, ico_w) catch {
+        writeStderr("error: failed to read ico file\n");
+        return 1;
+    };
+    if (ico_bytes.len < 6) {
+        writeStderr("error: ico file too small\n");
+        return 1;
+    }
+    const reserved = std.mem.readInt(u16, ico_bytes[0..2], .little);
+    const ico_type = std.mem.readInt(u16, ico_bytes[2..4], .little);
+    const count = std.mem.readInt(u16, ico_bytes[4..6], .little);
+    if (reserved != 0 or ico_type != 1 or count == 0 or ico_bytes.len < 6 + @as(usize, count) * 16) {
+        writeStderr("error: invalid ico header\n");
+        return 1;
+    }
+
+    var grp_buf: std.ArrayList(u8) = .empty;
+    grp_buf.appendSlice(alloc, ico_bytes[0..6]) catch return 1;
+
+    // 0: keep any other resource the executable has (a manifest, say).
+    const hUpdate = BeginUpdateResourceW(exe_w, 0) orelse {
+        writeStderr("error: BeginUpdateResourceW failed\n");
+        return 1;
+    };
+
+    const rt_icon: RESWSTR = @ptrFromInt(RT_ICON_ID);
+    const rt_group_icon: RESWSTR = @ptrFromInt(RT_GROUP_ICON_ID);
+    const rt_version: RESWSTR = @ptrFromInt(RT_VERSION_ID);
+
+    var i: usize = 0;
+    while (i < count) : (i += 1) {
+        const entry_off = 6 + i * 16;
+        const entry = ico_bytes[entry_off .. entry_off + 16];
+        const img_size = std.mem.readInt(u32, entry[8..12], .little);
+        const img_off = std.mem.readInt(u32, entry[12..16], .little);
+        if (@as(usize, img_off) + @as(usize, img_size) > ico_bytes.len) {
+            writeStderr("error: ico entry out of bounds\n");
+            _ = EndUpdateResourceW(hUpdate, 1);
+            return 1;
+        }
+        const icon_id: u16 = @intCast(i + 1);
+        grp_buf.appendSlice(alloc, entry[0..12]) catch return 1;
+        appendU16LE(&grp_buf, alloc, icon_id) catch return 1;
+
+        const img_slice = ico_bytes[img_off .. img_off + img_size];
+        if (UpdateResourceW(hUpdate, rt_icon, @ptrFromInt(icon_id), LANG_EN_US, img_slice.ptr, img_size) == 0) {
+            writeStderr("error: UpdateResourceW (RT_ICON) failed\n");
+            _ = EndUpdateResourceW(hUpdate, 1);
+            return 1;
+        }
+    }
+
+    if (UpdateResourceW(
+        hUpdate,
+        rt_group_icon,
+        @ptrFromInt(1),
+        LANG_EN_US,
+        grp_buf.items.ptr,
+        @intCast(grp_buf.items.len),
+    ) == 0) {
+        writeStderr("error: UpdateResourceW (RT_GROUP_ICON) failed\n");
+        _ = EndUpdateResourceW(hUpdate, 1);
+        return 1;
+    }
+
+    const ver_bytes = buildVersionInfo(alloc, version_utf8) catch return 1;
+    if (UpdateResourceW(
+        hUpdate,
+        rt_version,
+        @ptrFromInt(1),
+        LANG_EN_US,
+        ver_bytes.ptr,
+        @intCast(ver_bytes.len),
+    ) == 0) {
+        writeStderr("error: UpdateResourceW (RT_VERSION) failed\n");
+        _ = EndUpdateResourceW(hUpdate, 1);
+        return 1;
+    }
+
+    if (EndUpdateResourceW(hUpdate, 0) == 0) {
+        writeStderr("error: EndUpdateResourceW failed\n");
+        return 1;
+    }
+
+    return 0;
+}
+
 // ---- main -----------------------------------------------------------------
 
 pub fn main() void {
@@ -901,7 +1161,7 @@ pub fn main() void {
 
     const n: usize = @intCast(argc);
     if (n < 2) {
-        writeStderr("usage: umbilical-native <watch|studio|open> ...\n");
+        writeStderr("usage: umbilical-native <watch|studio|open|resources> ...\n");
         ExitProcess(1);
     }
 
@@ -917,8 +1177,10 @@ pub fn main() void {
         runStudio(alloc, rest)
     else if (std.mem.eql(u8, cmd_utf8, "open"))
         runOpen(alloc, rest)
+    else if (std.mem.eql(u8, cmd_utf8, "resources"))
+        runResources(alloc, rest)
     else blk: {
-        writeStderr("unknown command (expected watch, studio, or open)\n");
+        writeStderr("unknown command (expected watch, studio, open, or resources)\n");
         break :blk 1;
     };
 

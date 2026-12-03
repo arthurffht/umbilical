@@ -1,9 +1,9 @@
 --!strict
 -- Locates the `umbilical-native` helper binary.
--- When running from source (`lune run`), uses `build/native/<target>/umbilical-native[.exe]` if present.
--- In the compiled `umbilical` binary (or when the dev build is absent), extracts the embedded binary once
--- into the user cache folder (`%LOCALAPPDATA%\Umbilical` on Windows, `~/Library/Caches/Umbilical` on macOS),
--- named by its content hash.
+-- On Windows, running from source (`lune run`) uses `build/native/<target>/umbilical-native.exe` if present.
+-- Otherwise the embedded helper is extracted once into the user cache folder, named by its content hash:
+-- `%LOCALAPPDATA%\Umbilical\umbilical-native-<hash>.exe`, or `~/Library/Caches/Umbilical/Umbilical-<hash>.app` on
+-- macOS (also when running from source, so the helper always runs inside its bundle).
 
 local fs = require("@lune/fs")
 local process = require("@lune/process")
@@ -46,6 +46,39 @@ function native.devExecutablePath(): string
 	return pathLib.absolute(`build/native/{target}/umbilical-native{platform.exeSuffix()}`)
 end
 
+-- macOS shows a helper's name and icon (menu bar, notifications, Activity Monitor) only when it runs from an app
+-- bundle: writes `<folder>/Umbilical-<hash>.app` once, ad hoc signed, and returns the executable inside it.
+local function extractMacBundle(folder: string, hash: string): string
+	local bundle = pathLib.join(folder, `Umbilical-{hash}.app`)
+	local exe = pathLib.join(bundle, "Contents/MacOS/umbilical-native")
+	if fs.isFile(exe) then
+		return exe
+	end
+	-- Written and signed aside, then renamed into place: a bundle at the final path is always complete.
+	local staging = pathLib.join(folder, `Umbilical-{hash}-{os.time()}-{math.random(1, 1e9)}.tmp.app`)
+	local stagedExe = pathLib.join(staging, "Contents/MacOS/umbilical-native")
+	fs.writeDir(pathLib.join(staging, "Contents/MacOS"))
+	fs.writeDir(pathLib.join(staging, "Contents/Resources"))
+	fs.writeFile(stagedExe, decodeHex(embedded.hex))
+	fs.writeFile(pathLib.join(staging, "Contents/Info.plist"), embedded.infoPlist)
+	fs.writeFile(pathLib.join(staging, "Contents/Resources/Umbilical.icns"), decodeHex(embedded.icnsHex))
+	for _, command in { { "chmod", "+x", stagedExe }, { "codesign", "--force", "--sign", "-", staging } } do
+		local result = process.exec(command[1], { table.unpack(command, 2) })
+		if not result.ok then
+			fs.removeDir(staging)
+			error(`{command[1]} failed on {staging}: {result.stdout}{result.stderr}`, 0)
+		end
+	end
+	-- Another process may have installed the same bundle meanwhile.
+	if not pcall(fs.move, staging, bundle, false) then
+		pcall(fs.removeDir, staging)
+	end
+	if not fs.isFile(exe) then
+		error(`could not install the Umbilical helper at {bundle}`, 0)
+	end
+	return exe
+end
+
 function native.extractCached(): string
 	local target = platform.target()
 	if embedded.target ~= target then
@@ -53,6 +86,9 @@ function native.extractCached(): string
 	end
 	local hash = string.sub(embedded.sha256, 1, 12)
 	local folder = platform.cacheDir()
+	if platform.isMacOS() then
+		return extractMacBundle(folder, hash)
+	end
 	local exe = pathLib.join(folder, `umbilical-native-{hash}{platform.exeSuffix()}`)
 	if fs.isFile(exe) then
 		return exe
@@ -65,9 +101,6 @@ function native.extractCached(): string
 		`umbilical-native-{hash}-{os.time()}-{math.floor((os.clock() % 1000) * 1000)}.tmp`
 	)
 	fs.writeFile(tmp, decodeHex(embedded.hex))
-	if not platform.isWindows() then
-		process.exec("chmod", { "+x", tmp })
-	end
 	fs.move(tmp, exe, true)
 	return exe
 end
@@ -76,7 +109,7 @@ function native.executable(): string
 	if cachedPath and fs.isFile(cachedPath) then
 		return cachedPath
 	end
-	if isRunningFromSource() then
+	if not platform.isMacOS() and isRunningFromSource() then
 		local dev = native.devExecutablePath()
 		if fs.isFile(dev) then
 			cachedPath = dev

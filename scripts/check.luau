@@ -112,6 +112,7 @@ if not fs.isDir(`{home}/.lune/.typedefs/{luneVersion}`) then
 	report("lune setup (typedefs)", result.ok, started, result.stdout .. result.stderr)
 end
 
+step("icons", "lune", { "run", "scripts/icons.luau", "--check" })
 step("plugin build", "lune", { "run", "scripts/plugin.luau" })
 step("native helper", "lune", { "run", "scripts/native.luau" })
 step(

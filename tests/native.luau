@@ -11,6 +11,7 @@ local serde = require("@lune/serde")
 local task = require("@lune/task")
 
 local native = require("../src/lib/native")
+local identity = require("./lib/identity")
 local pathLib = require("../src/lib/path")
 local platform = require("../src/lib/platform")
 
@@ -50,6 +51,13 @@ if EXE then
 		doc.stdout .. doc.stderr
 	)
 	helperPath = doctorNativePath or native.extractCached()
+
+	if platform.isWindows() then
+		identity.windows(check, "umbilical.exe", EXE :: string, "umbilical.exe")
+		identity.windows(check, "extracted umbilical-native.exe", helperPath, "umbilical-native.exe")
+	else
+		identity.macBundle(check, helperPath)
+	end
 else
 	helperPath = native.executable()
 end

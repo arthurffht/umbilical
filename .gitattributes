@@ -1,5 +1,8 @@
 * text=auto eol=lf
 *.rbxl binary
+*.png binary
+*.ico binary
+*.icns binary
 *.rbxm binary
 *.ps1 text eol=crlf
 tests/fixtures/**/Crlf.luau text eol=crlf
