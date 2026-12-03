@@ -41,7 +41,7 @@ If you build Roblox games from an external editor with Git and coding agents, fo
 | Capability | Umbilical `v0.4.0` | Rojo `7.7.1` |
 |---|---|---|
 | Every Rojo file type and project feature: scripts, `.meta.json`, `.model.json`, `.json`, `.toml`, `.yaml`, `.csv`/`init.csv`, `.txt`, `.rbxm`/`.rbxmx`, `syncRules`, references (`$id`, `Rojo_Target_*`), JSONC, `globIgnorePaths` | Byte-identical `build` & `sourcemap`, checked on Rojo's 47 build tests and 8 open-source projects | Reference implementation |
-| Live file sync to Roblox Studio (`serve`) | Incremental re-snapshot and tree diff (p95 66 ms on 5,000 files), every revision acknowledged | Incremental middleware watcher |
+| Live file sync to Roblox Studio (`serve`) | Incremental re-snapshot and tree diff (p95 75 ms on 5,000 files), every revision acknowledged | Incremental middleware watcher |
 | Editor sourcemap for luau-lsp | `serve` keeps `sourcemap.json` current, no second process | Separate `rojo sourcemap --watch` |
 | Model and plugin projects | `serve` mounts them under `ServerStorage`; `build --plugin --watch` for plugin development | `build --plugin`, `--watch` |
 | Live `LogService.MessageOut` streaming to CLI | `umbilical logs [-f]` | — |
@@ -330,7 +330,7 @@ Measured on Windows 10 (i7-3770, 16 GB RAM), `umbilical.exe` 0.4.0 against Rojo 
 
 | Live sync | Measured |
 |---|---:|
-| File save → live patch, 5,000-file project (includes the 30 ms debounce) | p50 48 ms, p95 66 ms |
+| File save → live patch, 5,000-file project (includes the 30 ms debounce) | p50 57 ms, p95 75 ms |
 | First sync of a 5,000-file project | 2.7 s |
 | Idle footprint (`umbilical serve` + native helper) | 0% CPU, 23.5 MB RAM |
 | Release archive (`umbilical-0.4.0-windows-x86_64.zip`) | 5.8 MB |

@@ -8,7 +8,7 @@ Each section starts with a one-line summary; the release workflow builds the Git
 `docs/release-notes.md`). The entries for 0.1.0 to 0.3.0 were written after those releases, from the Git history
 and the phase logs in `docs/`.
 
-## [0.4.0] - Unreleased
+## [0.4.0] - 2026-12-02
 
 macOS on Apple Silicon (experimental), native helpers, a much faster incremental `serve`, a hardened server and
 plugin, and a clearer release layout.
@@ -34,7 +34,7 @@ plugin, and a clearer release layout.
 
 ### Changed
 - `serve` snapshots and diffs incrementally: on a generated 5,000-file project, change-to-patch latency went from
-  p95 8.4 s to p95 66 ms (including the 30 ms quiet wait), and the first sync from 5.3 s to 2.7 s.
+  p95 8.4 s to p95 75 ms (including the 30 ms quiet wait), and the first sync from 5.3 s to 2.7 s.
 - `sourcemap` is faster than Rojo 7.7.1 on all ten benchmark projects (0.37x to 0.72x of its time). `build` is
   faster on four of them; on five small ones it is 5 to 18 ms slower (Lune starts in about 51 ms), and on Adonis it
   takes 992 ms against Rojo's 773 ms. Details in `docs/bench.md`.
@@ -63,6 +63,9 @@ A review of the whole code base produced 25 findings, all fixed (`docs/phase5-re
   `sourcemap` and MCP output; an unreadable `ClientAppSettings.json` was overwritten.
 - Parsing: a byte order mark broke CSV and TOML files; some YAML sequences, multiline scalars and tags differed from
   Rojo; UNC paths were corrupted.
+- Also fixed during the phase: the incremental `serve` left an old path in `sourcemap.json` when a script became a
+  folder module (`foo.luau` -> `foo/init.luau`); `build --watch` and `sourcemap --watch` could miss a change made
+  right after their first result, before the file watcher had started.
 
 ## [0.3.0] - 2026-12-02
 
@@ -124,7 +127,7 @@ First release: `build`, `sourcemap` and live `serve` for Rojo-style projects, wi
 - Studio plugin and `umbilical plugin install`.
 - One Windows x64 executable (`umbilical-0.1.0-windows-x86_64.zip`), installable with Rokit.
 
-[0.4.0]: https://github.com/arthurffht/umbilical/compare/v0.3.0...HEAD
+[0.4.0]: https://github.com/arthurffht/umbilical/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/arthurffht/umbilical/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/arthurffht/umbilical/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/arthurffht/umbilical/compare/v0.1.0...v0.1.1
