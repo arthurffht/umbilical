@@ -62,6 +62,9 @@ local function extractMacBundle(folder: string, hash: string): string
 	fs.writeFile(stagedExe, decodeHex(embedded.hex))
 	fs.writeFile(pathLib.join(staging, "Contents/Info.plist"), embedded.infoPlist)
 	fs.writeFile(pathLib.join(staging, "Contents/Resources/Umbilical.icns"), decodeHex(embedded.icnsHex))
+	for _, resource in embedded.resources do
+		fs.writeFile(pathLib.join(staging, `Contents/Resources/{resource.name}`), decodeHex(resource.hex))
+	end
 	for _, command in { { "chmod", "+x", stagedExe }, { "codesign", "--force", "--sign", "-", staging } } do
 		local result = process.exec(command[1], { table.unpack(command, 2) })
 		if not result.ok then

@@ -184,6 +184,7 @@ if platform.isWindows() then
 		"-lkernel32",
 		"-luser32",
 		"-lshell32",
+		"-ladvapi32",
 	})
 	-- Remove intermediate pdb/obj/res if zig emits any alongside outBin.
 	for _, extra in { "umbilical-native.pdb", "umbilical-native.exe.obj", "umbilical.res" } do
@@ -209,7 +210,10 @@ elseif platform.isMacOS() then
 		"AppKit",
 		"-framework",
 		"Foundation",
+		"-framework",
+		"UserNotifications",
 		"native/macos/main.swift",
+		"native/macos/tray.swift",
 		"-o",
 		outBin,
 	})
@@ -222,7 +226,17 @@ local binBytes = fs.readFile(outBin)
 -- On macOS the helper runs from an app bundle, extracted by the hash of everything that goes into it.
 local plist = if platform.isMacOS() then infoPlist() else ""
 local icns = if platform.isMacOS() then fs.readFile("assets/generated/umbilical.icns") else ""
-local binHash = serde.hash("sha256", binBytes .. plist .. icns)
+-- The menu bar template image of the status item (native/macos/tray.swift), also in the bundle.
+local resources: { string } = {}
+local resourceBytes = ""
+if platform.isMacOS() then
+	for _, name in { "tray-template.png", "tray-template@2x.png" } do
+		local bytes = fs.readFile(`assets/generated/{name}`)
+		resourceBytes ..= bytes
+		table.insert(resources, `\t\t\{ name = "{name}", hex = [[{toHex(bytes)}]] },`)
+	end
+end
+local binHash = serde.hash("sha256", binBytes .. plist .. icns .. resourceBytes)
 if not fs.isDir("src/generated") then
 	fs.writeDir("src/generated")
 end
@@ -238,6 +252,9 @@ fs.writeFile(
 		"\t-- The rest of the macOS app bundle; empty on Windows.",
 		`\tinfoPlist = [==[{plist}]==],`,
 		`\ticnsHex = [[{toHex(icns)}]],`,
+		"\tresources = {",
+		table.concat(resources, "\n"),
+		"\t} :: { { name: string, hex: string } },",
 		"}",
 		"",
 	}, "\n")

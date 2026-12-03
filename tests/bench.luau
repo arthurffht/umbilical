@@ -316,9 +316,11 @@ local function benchServe(synth: SynthInfo): ServeBenchResult
 	local port = pickFreePort(SYNTH_DIR)
 	local serverArgs = { "serve", synth.project, "--port", tostring(port) }
 	local spawnAt = os.clock()
+	-- No status icon while benchmarking.
+	local noTray = { env = { UMBILICAL_NO_TRAY = "1" } }
 	local server = if exePath
-		then process.create(exePath, serverArgs)
-		else process.create("lune", { "run", "src/main.luau", table.unpack(serverArgs) })
+		then process.create(exePath, serverArgs, noTray)
+		else process.create("lune", { "run", "src/main.luau", table.unpack(serverArgs) }, noTray)
 
 	local serverReadyMs: number? = nil
 	local serverLog: { string } = {}

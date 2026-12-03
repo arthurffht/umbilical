@@ -12,6 +12,7 @@ local task = require("@lune/task")
 
 local cli = require("../src/cli")
 local pathLib = require("../src/lib/path")
+local trayLog = require("./lib/tray_log")
 
 local exeIndex = table.find(process.args, "--exe")
 local EXE = if exeIndex then process.args[exeIndex + 1] else nil
@@ -46,7 +47,7 @@ type WatchedProc = {
 	stop: () -> boolean,
 }
 
-local function spawnWatched(args: { string }, stopName: string): WatchedProc
+local function spawnWatched(args: { string }, stopName: string, extra: { [string]: string }?): WatchedProc
 	local stopFile = pathLib.join(WORK, stopName)
 	fs.writeFile(stopFile, "run\n")
 	local env: { [string]: string } = {}
@@ -56,6 +57,13 @@ local function spawnWatched(args: { string }, stopName: string): WatchedProc
 		end
 	end
 	env.UMBILICAL_STOP_FILE = stopFile
+	-- No status icon while testing; section 5 drives it in its test mode.
+	env.UMBILICAL_NO_TRAY = "1"
+	if extra then
+		for name, value in extra do
+			env[name] = value
+		end
+	end
 
 	local child = if EXE
 		then process.create(EXE, args, { env = env })
@@ -416,6 +424,103 @@ do
 
 	local serveBoth = runCli({ "serve", projFile, "--sourcemap", "a.json", "--no-sourcemap" })
 	check("serve rejects --sourcemap and --no-sourcemap together", not serveBoth.ok)
+end
+
+-- 5. The status icon of the --watch commands, with the helper in its test mode (tests/lib/tray_log.luau).
+do
+	local projDir = WORK .. "/tray-proj"
+	local projFile = projDir .. "/default.project.json"
+	fs.copy("tests/fixtures/full", projDir)
+	local goodProj = fs.readFile(projFile)
+
+	local trayDir = WORK .. "/tray-build"
+	local log = trayLog.new(trayDir)
+	local proc = spawnWatched(
+		{ "build", projFile, "-o", WORK .. "/out/Tray.rbxl", "--watch", "--notify" },
+		"stop-tray",
+		log.env
+	)
+	check(
+		"build --watch shows building, then ok",
+		log.expect("applied|building|Umbilical: Fixture, build --watch, building")
+			and log.expect("applied|ok|Umbilical: Fixture, build --watch, up to date"),
+		log.text()
+	)
+
+	fs.writeFile(projFile, "{ broken")
+	check(
+		"build --watch shows a broken project as error",
+		log.expect("applied|error|Umbilical: Fixture, build --watch, error: "),
+		log.text()
+	)
+	check(
+		"build --watch --notify notifies that the project broke",
+		log.expect("notify|Umbilical: Fixture|The project has an error: "),
+		log.text()
+	)
+
+	fs.writeFile(projFile, goodProj)
+	check(
+		"build --watch shows ok again",
+		log.expect("applied|ok|Umbilical: Fixture, build --watch, up to date"),
+		log.text()
+	)
+	check(
+		"build --watch --notify notifies that it builds again",
+		log.expect("notify|Umbilical: Fixture|The project builds again."),
+		log.text()
+	)
+	check(
+		"build --watch --notify notifies once per change, not on each build",
+		log.count("< notify|") == 2,
+		log.text()
+	)
+
+	log.click("stop")
+	local exited = false
+	task.spawn(function()
+		proc.child:status()
+		exited = true
+	end)
+	check(
+		"build --watch stops from the status icon",
+		waitUntil(10, function()
+			return exited
+		end),
+		log.text()
+	)
+	if not exited then
+		proc.stop()
+	end
+
+	local smDir = WORK .. "/tray-sourcemap"
+	local smLog = trayLog.new(smDir)
+	local smProc = spawnWatched(
+		{ "sourcemap", projFile, "-o", WORK .. "/out/tray-sourcemap.json", "--watch" },
+		"stop-tray-sm",
+		smLog.env
+	)
+	check(
+		"sourcemap --watch shows ok",
+		smLog.expect("applied|ok|Umbilical: Fixture, sourcemap --watch, up to date"),
+		smLog.text()
+	)
+	fs.writeFile(projFile, "{ broken")
+	check(
+		"sourcemap --watch shows error",
+		smLog.expect("applied|error|Umbilical: Fixture, sourcemap --watch, error: "),
+		smLog.text()
+	)
+	check(
+		"sourcemap --watch sends no notification without --notify",
+		smLog.count("< notify|") == 0,
+		smLog.text()
+	)
+	fs.writeFile(projFile, goodProj)
+	check("sourcemap --watch exits cleanly with a status icon", smProc.stop())
+
+	local noNotify = runCli({ "build", projFile, "-o", WORK .. "/x.rbxl", "--notify" })
+	check("build --notify needs --watch", not noNotify.ok)
 end
 
 if failures > 0 then

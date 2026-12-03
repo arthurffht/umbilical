@@ -22,6 +22,7 @@ local native = require("../src/lib/native")
 local snapshot = require("../src/lib/snapshot")
 local studioRunner = require("../src/lib/studio_runner")
 local sourcemap = require("../src/lib/sourcemap")
+local trayLib = require("../src/lib/tray")
 local treeLib = require("../src/lib/tree")
 local values = require("../src/lib/values")
 local vfsLib = require("../src/lib/vfs")
@@ -1435,6 +1436,29 @@ do
 		release.zipProblem(zipOf({ "stage/umbilical", "LICENSE", "README.txt" }), "macos-aarch64") ~= nil
 	)
 	check("release not a zip", release.zipList("hello") == nil)
+end
+
+-- The status icon (src/lib/tray.luau); tests/native.luau, serve.luau and watch.luau drive it.
+equal("tray on by default", trayLib.mode(false, {}), "on")
+equal("tray off with --no-tray", trayLib.mode(true, {}), "off")
+equal("tray off with UMBILICAL_NO_TRAY", trayLib.mode(false, { UMBILICAL_NO_TRAY = "1" }), "off")
+equal("tray on with UMBILICAL_NO_TRAY=0", trayLib.mode(false, { UMBILICAL_NO_TRAY = "0" }), "on")
+equal("tray off on CI", trayLib.mode(false, { CI = "true" }), "off")
+equal("tray on with an empty CI", trayLib.mode(false, { CI = "" }), "on")
+equal("tray test mode even on CI", trayLib.mode(false, { CI = "true", UMBILICAL_TRAY_TEST = "x" }), "test")
+equal("tray test mode yields to --no-tray", trayLib.mode(true, { UMBILICAL_TRAY_TEST = "x" }), "off")
+do
+	-- An error message cut inside a multi-byte character, or not UTF-8 at all, still encodes.
+	local long = string.rep("a", 999) .. "é and more"
+	local line = trayLib.encode({ state = "error", project = "P", error = long }, "broken")
+	local state: any = serde.decode("json", line)
+	equal("tray cuts a long message at a character", state.error, string.rep("a", 999))
+	equal("tray asks for a notification", state.notify, "broken")
+	local bad: any = serde.decode(
+		"json",
+		trayLib.encode({ state = "error", project = "P", error = "\xFF\xFE\xFD\xFC\xFB" })
+	)
+	equal("tray replaces a message that is not UTF-8", bad.error, "the message is not valid UTF-8")
 end
 
 -- The name and icon of the native helper (umbilical.exe is checked right after it is built, by

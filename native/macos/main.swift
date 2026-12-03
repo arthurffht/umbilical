@@ -23,13 +23,13 @@ private func writeFd(_ fd: Int32, _ text: String) {
     }
 }
 
-private func writeStdout(_ text: String) {
+func writeStdout(_ text: String) {
     stdoutLock.lock()
     defer { stdoutLock.unlock() }
     writeFd(STDOUT_FILENO, text)
 }
 
-private func writeStderr(_ text: String) {
+func writeStderr(_ text: String) {
     writeFd(STDERR_FILENO, text)
 }
 
@@ -507,6 +507,8 @@ case "studio":
     runStudio(rest)
 case "open":
     runOpen(rest)
+case "tray":
+    MainActor.assumeIsolated { runTray(rest) }
 case "selftest":
     runSelfTest()
 default:

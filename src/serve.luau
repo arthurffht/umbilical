@@ -15,6 +15,7 @@ local pathLib = require("./lib/path")
 local projectLib = require("./lib/project")
 local snapshotLib = require("./lib/snapshot")
 local sourcemapLib = require("./lib/sourcemap")
+local tray = require("./lib/tray")
 local tree = require("./lib/tree")
 local vfsLib = require("./lib/vfs")
 local watcher = require("./lib/watcher")
@@ -35,6 +36,9 @@ export type Options = {
 	log: ((string) -> ())?,
 	sourcemapPath: string?,
 	noSourcemap: boolean?,
+	-- The status icon (src/lib/tray.luau): turned off, or with notifications when the project breaks and recovers.
+	noTray: boolean?,
+	notify: boolean?,
 }
 
 type Client = {
@@ -193,6 +197,9 @@ function serve.run(projectPath: string, options: Options)
 		return matched
 	end
 
+	-- Sends the status icon the current state; replaced once the icon starts.
+	local updateTray: () -> () = function() end
+
 	local function disconnectClient(client: Client)
 		client.ready = false
 		local index = table.find(clients, client)
@@ -210,6 +217,7 @@ function serve.run(projectPath: string, options: Options)
 		end
 		if index or failedPending then
 			log(`client {client.id} disconnected`)
+			updateTray()
 		end
 	end
 
@@ -450,6 +458,7 @@ function serve.run(projectPath: string, options: Options)
 			if not send(client, welcome) or not send(client, sync) then
 				return nil
 			end
+			updateTray()
 			if
 				lastError and not send(client, serde.encode("json", { type = "error", message = lastError }))
 			then
@@ -492,6 +501,7 @@ function serve.run(projectPath: string, options: Options)
 						for _, err in incomingErrors do
 							log(`client {client.id} could not apply revision {ackRev}: {err}`)
 						end
+						updateTray()
 					elseif message.type == "logs" and type(message.entries) == "table" then
 						appendLogs(client.id, message.entries)
 					elseif message.type == "response" and type(message.id) == "string" then
@@ -528,9 +538,13 @@ function serve.run(projectPath: string, options: Options)
 	local stopFile = process.env.UMBILICAL_STOP_FILE
 	local watchStopFile = type(stopFile) == "string" and stopFile ~= ""
 
+	-- Removes the status icon before the process ends; set once there is one.
+	local onWatcherDied: () -> () = function() end
+
 	local function onWatchEvent(event: watcher.Event)
 		if event.kind == "Stopped" then
 			log("error: the file watcher stopped")
+			onWatcherDied()
 			process.exit(1)
 			return
 		end
@@ -576,6 +590,30 @@ function serve.run(projectPath: string, options: Options)
 		end,
 	}
 	watchSession.start()
+
+	local serveHandle: net.ServeHandle? = nil
+	local trayIcon: tray.Tray? = nil
+
+	local function stopTray()
+		if trayIcon then
+			trayIcon.stop()
+		end
+	end
+
+	local function shutdown(reason: string)
+		log(reason)
+		watchSession.stop()
+		-- Delayed, so that the answer to POST /stop is sent first.
+		task.delay(0.1, function()
+			stopTray()
+			if serveHandle then
+				pcall(function()
+					serveHandle:stop()
+				end)
+			end
+			process.exit(0)
+		end)
+	end
 
 	local function jsonResponse(code: number, payload: { [string]: any }): net.ServeResponse
 		return {
@@ -650,7 +688,6 @@ function serve.run(projectPath: string, options: Options)
 		return decoded, nil
 	end
 
-	local serveHandle: net.ServeHandle? = nil
 	local okServe, handle = pcall(net.serve, port, {
 		address = "http://127.0.0.1",
 		handleRequest = function(request)
@@ -662,16 +699,7 @@ function serve.run(projectPath: string, options: Options)
 				return jsonResponse(200, status())
 			elseif request.method == "POST" and request.path == "/stop" then
 				-- Lets a script or an agent stop a server it did not start (a Rokit shim's kill does not reach it).
-				log("stopped by POST /stop")
-				watchSession.stop()
-				task.delay(0.1, function()
-					if serveHandle then
-						pcall(function()
-							serveHandle:stop()
-						end)
-					end
-					process.exit(0)
-				end)
+				shutdown("stopped by POST /stop")
 				return {
 					status = 200,
 					headers = { ["content-type"] = "application/json" },
@@ -818,6 +846,55 @@ function serve.run(projectPath: string, options: Options)
 	)
 
 	local syncRequired = false
+
+	local function trayState(): tray.State
+		local connected = 0
+		local behind = false
+		local applyError: string? = nil
+		for _, client in clients do
+			if client.ready then
+				connected += 1
+				behind = behind or client.ackedRevision < revision
+				applyError = applyError or client.errors[1]
+			end
+		end
+		local state = if lastError or applyError
+			then "error"
+			elseif connected == 0 then "waiting"
+			elseif busy or behind then "syncing"
+			else "synced"
+		return {
+			state = state,
+			project = project.name,
+			port = port,
+			clients = connected,
+			revision = revision,
+			error = lastError
+				or (if applyError then `Studio could not apply a change: {applyError}` else nil),
+			broken = lastError ~= nil,
+		}
+	end
+
+	local icon = tray.start({
+		name = project.name,
+		disabled = options.noTray,
+		notify = options.notify,
+		folder = function(): string
+			return project.folder
+		end,
+		onStop = function()
+			shutdown("stopped from the status icon")
+		end,
+		log = log,
+	})
+	trayIcon = icon
+	updateTray = function()
+		if running then
+			icon.update(trayState())
+		end
+	end
+	onWatcherDied = stopTray
+	updateTray()
 
 	local function safeErrorText(message: string): string
 		if utf8.len(message) then
@@ -994,11 +1071,14 @@ function serve.run(projectPath: string, options: Options)
 				local events = batchEvents
 				batchEvents = {}
 				busy = true
+				updateTray()
 				resnapshot(since, events)
 				busy = false
+				updateTray()
 			end
 		end
 	end
+	stopTray()
 end
 
 return serve

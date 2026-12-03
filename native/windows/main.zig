@@ -1,26 +1,27 @@
 const std = @import("std");
+const tray = @import("tray.zig");
 
-const BOOL = i32;
+pub const BOOL = i32;
 const BYTE = u8;
-const WORD = u16;
-const DWORD = u32;
-const UINT = u32;
-const INT = i32;
-const LONG = i32;
+pub const WORD = u16;
+pub const DWORD = u32;
+pub const UINT = u32;
+pub const INT = i32;
+pub const LONG = i32;
 const ULONG_PTR = usize;
 const SIZE_T = usize;
-const HANDLE = *anyopaque;
-const HWND = *anyopaque;
+pub const HANDLE = *anyopaque;
+pub const HWND = *anyopaque;
 const HINSTANCE = *anyopaque;
 const LPWSTR = [*:0]u16;
-const LPCWSTR = [*:0]const u16;
+pub const LPCWSTR = [*:0]const u16;
 const LPSTR = [*]u8;
 const LPCSTR = [*]const u8;
 const LPVOID = ?*anyopaque;
 const LPCVOID = ?*const anyopaque;
 
-const INVALID_HANDLE_VALUE: HANDLE = @ptrFromInt(std.math.maxInt(usize));
-const STD_INPUT_HANDLE: DWORD = @bitCast(@as(i32, -10));
+pub const INVALID_HANDLE_VALUE: HANDLE = @ptrFromInt(std.math.maxInt(usize));
+pub const STD_INPUT_HANDLE: DWORD = @bitCast(@as(i32, -10));
 const STD_OUTPUT_HANDLE: DWORD = @bitCast(@as(i32, -11));
 const STD_ERROR_HANDLE: DWORD = @bitCast(@as(i32, -12));
 
@@ -152,17 +153,17 @@ const LPTHREAD_START_ROUTINE = *const fn (?*anyopaque) callconv(.winapi) DWORD;
 
 extern "kernel32" fn GetCommandLineW() callconv(.winapi) LPCWSTR;
 extern "kernel32" fn GetLastError() callconv(.winapi) DWORD;
-extern "kernel32" fn GetStdHandle(nStdHandle: DWORD) callconv(.winapi) HANDLE;
-extern "kernel32" fn ReadFile(hFile: HANDLE, lpBuffer: [*]u8, nNumberOfBytesToRead: DWORD, lpNumberOfBytesRead: ?*DWORD, lpOverlapped: ?*OVERLAPPED) callconv(.winapi) BOOL;
+pub extern "kernel32" fn GetStdHandle(nStdHandle: DWORD) callconv(.winapi) HANDLE;
+pub extern "kernel32" fn ReadFile(hFile: HANDLE, lpBuffer: [*]u8, nNumberOfBytesToRead: DWORD, lpNumberOfBytesRead: ?*DWORD, lpOverlapped: ?*OVERLAPPED) callconv(.winapi) BOOL;
 extern "kernel32" fn WriteFile(hFile: HANDLE, lpBuffer: [*]const u8, nNumberOfBytesToWrite: DWORD, lpNumberOfBytesWritten: ?*DWORD, lpOverlapped: ?*OVERLAPPED) callconv(.winapi) BOOL;
-extern "kernel32" fn CloseHandle(hObject: HANDLE) callconv(.winapi) BOOL;
+pub extern "kernel32" fn CloseHandle(hObject: HANDLE) callconv(.winapi) BOOL;
 extern "kernel32" fn CreateFileW(lpFileName: LPCWSTR, dwDesiredAccess: DWORD, dwShareMode: DWORD, lpSecurityAttributes: ?*anyopaque, dwCreationDisposition: DWORD, dwFlagsAndAttributes: DWORD, hTemplateFile: ?HANDLE) callconv(.winapi) HANDLE;
 extern "kernel32" fn GetFullPathNameW(lpFileName: LPCWSTR, nBufferLength: DWORD, lpBuffer: [*]u16, lpFilePart: ?*?LPWSTR) callconv(.winapi) DWORD;
 extern "kernel32" fn CreateIoCompletionPort(FileHandle: HANDLE, ExistingCompletionPort: ?HANDLE, CompletionKey: ULONG_PTR, NumberOfConcurrentThreads: DWORD) callconv(.winapi) ?HANDLE;
 extern "kernel32" fn GetQueuedCompletionStatus(CompletionPort: HANDLE, lpNumberOfBytesTransferred: *DWORD, lpCompletionKey: *ULONG_PTR, lpOverlapped: *?*OVERLAPPED, dwMilliseconds: DWORD) callconv(.winapi) BOOL;
 extern "kernel32" fn PostQueuedCompletionStatus(CompletionPort: HANDLE, dwNumberOfBytesTransferred: DWORD, dwCompletionKey: ULONG_PTR, lpOverlapped: ?*OVERLAPPED) callconv(.winapi) BOOL;
 extern "kernel32" fn ReadDirectoryChangesW(hDirectory: HANDLE, lpBuffer: [*]u8, nBufferLength: DWORD, bWatchSubtree: BOOL, dwNotifyFilter: DWORD, lpBytesReturned: ?*DWORD, lpOverlapped: ?*OVERLAPPED, lpCompletionRoutine: ?*anyopaque) callconv(.winapi) BOOL;
-extern "kernel32" fn CreateThread(lpThreadAttributes: ?*anyopaque, dwStackSize: SIZE_T, lpStartAddress: LPTHREAD_START_ROUTINE, lpParameter: ?*anyopaque, dwCreationFlags: DWORD, lpThreadId: ?*DWORD) callconv(.winapi) ?HANDLE;
+pub extern "kernel32" fn CreateThread(lpThreadAttributes: ?*anyopaque, dwStackSize: SIZE_T, lpStartAddress: LPTHREAD_START_ROUTINE, lpParameter: ?*anyopaque, dwCreationFlags: DWORD, lpThreadId: ?*DWORD) callconv(.winapi) ?HANDLE;
 extern "kernel32" fn WideCharToMultiByte(CodePage: UINT, dwFlags: DWORD, lpWideCharStr: [*]const u16, cchWideChar: INT, lpMultiByteStr: ?[*]u8, cbMultiByte: INT, lpDefaultChar: ?[*]const u8, lpUsedDefaultChar: ?*BOOL) callconv(.winapi) INT;
 extern "kernel32" fn MultiByteToWideChar(CodePage: UINT, dwFlags: DWORD, lpMultiByteStr: [*]const u8, cbMultiByte: INT, lpWideCharStr: ?[*]u16, cchWideChar: INT) callconv(.winapi) INT;
 extern "kernel32" fn CreateProcessW(lpApplicationName: ?LPCWSTR, lpCommandLine: ?LPWSTR, lpProcessAttributes: ?*anyopaque, lpThreadAttributes: ?*anyopaque, bInheritHandles: BOOL, dwCreationFlags: DWORD, lpEnvironment: ?*anyopaque, lpCurrentDirectory: ?LPCWSTR, lpStartupInfo: *STARTUPINFOW, lpProcessInformation: *PROCESS_INFORMATION) callconv(.winapi) BOOL;
@@ -177,7 +178,7 @@ extern "kernel32" fn AssignProcessToJobObject(hJob: HANDLE, hProcess: HANDLE) ca
 extern "kernel32" fn K32GetProcessMemoryInfo(Process: HANDLE, ppsmemCounters: *PROCESS_MEMORY_COUNTERS, cb: DWORD) callconv(.winapi) BOOL;
 const RESWSTR = [*:0]align(1) const u16;
 
-extern "kernel32" fn GetEnvironmentVariableW(lpName: LPCWSTR, lpBuffer: ?[*]u16, nSize: DWORD) callconv(.winapi) DWORD;
+pub extern "kernel32" fn GetEnvironmentVariableW(lpName: LPCWSTR, lpBuffer: ?[*]u16, nSize: DWORD) callconv(.winapi) DWORD;
 extern "kernel32" fn SearchPathW(lpPath: ?LPCWSTR, lpFileName: LPCWSTR, lpExtension: ?LPCWSTR, nBufferLength: DWORD, lpBuffer: [*]u16, lpFilePart: ?*?LPWSTR) callconv(.winapi) DWORD;
 extern "kernel32" fn GetFileAttributesW(lpFileName: LPCWSTR) callconv(.winapi) DWORD;
 extern "kernel32" fn BeginUpdateResourceW(pFileName: LPCWSTR, bDeleteExistingResources: BOOL) callconv(.winapi) ?HANDLE;
@@ -216,14 +217,14 @@ fn writeAll(handle: HANDLE, bytes: []const u8) void {
     }
 }
 
-fn writeStdout(bytes: []const u8) void {
+pub fn writeStdout(bytes: []const u8) void {
     const h = GetStdHandle(STD_OUTPUT_HANDLE);
     if (h != INVALID_HANDLE_VALUE) {
         writeAll(h, bytes);
     }
 }
 
-fn writeStderr(bytes: []const u8) void {
+pub fn writeStderr(bytes: []const u8) void {
     const h = GetStdHandle(STD_ERROR_HANDLE);
     if (h != INVALID_HANDLE_VALUE) {
         writeAll(h, bytes);
@@ -240,13 +241,13 @@ fn utf16SliceToUtf8(alloc: std.mem.Allocator, wide: []const u16) ![]u8 {
     return buf[0..@intCast(wrote)];
 }
 
-fn utf16ZToUtf8(alloc: std.mem.Allocator, wide: [*:0]const u16) ![]u8 {
+pub fn utf16ZToUtf8(alloc: std.mem.Allocator, wide: [*:0]const u16) ![]u8 {
     var len: usize = 0;
     while (wide[len] != 0) : (len += 1) {}
     return utf16SliceToUtf8(alloc, wide[0..len]);
 }
 
-fn utf8ToUtf16Z(alloc: std.mem.Allocator, utf8: []const u8) ![:0]u16 {
+pub fn utf8ToUtf16Z(alloc: std.mem.Allocator, utf8: []const u8) ![:0]u16 {
     if (utf8.len == 0) {
         const empty = try alloc.allocSentinel(u16, 0, 0);
         return empty;
@@ -1177,6 +1178,8 @@ pub fn main() void {
         runStudio(alloc, rest)
     else if (std.mem.eql(u8, cmd_utf8, "open"))
         runOpen(alloc, rest)
+    else if (std.mem.eql(u8, cmd_utf8, "tray"))
+        tray.run(alloc, rest)
     else if (std.mem.eql(u8, cmd_utf8, "resources"))
         runResources(alloc, rest)
     else blk: {

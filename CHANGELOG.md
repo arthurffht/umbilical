@@ -24,6 +24,10 @@ plugin, and a clearer release layout.
   instance, a Disable Sync control, and a last-sync row with the apply latency.
 - Icons: the executables carry the Umbilical icon and version information on Windows; on macOS (experimental) the
   native helper is an app bundle with the icon.
+- Status icon: while `serve`, `build --watch` or `sourcemap --watch` runs, an icon in the Windows notification area
+  or the macOS menu bar (experimental) shows the state, with a menu to open the project folder or the editor, copy
+  the port and stop the command. `--notify` announces when the project breaks and when it builds again; `--no-tray`
+  or `UMBILICAL_NO_TRAY=1` turns the icon off, and it stays off on CI.
 - Release layout: the plugin is `umbilical-studio-plugin-<version>.rbxm`, each zip also holds `LICENSE` and
   `README.txt`, checksums are in `SHA256SUMS.txt`, every asset has a GitHub build provenance attestation, and the
   release notes come from this file.

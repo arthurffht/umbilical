@@ -36,9 +36,11 @@ fs.writeDir(WORK)
 fs.copy("tests/fixtures/full", ROOT)
 
 local serverArgs = { "serve", PROJECT, "--port", tostring(PORT) }
+-- No status icon while testing.
+local NO_TRAY = { env = { UMBILICAL_NO_TRAY = "1" } }
 local server = if EXE
-	then process.create(EXE, serverArgs)
-	else process.create("lune", { "run", "src/main.luau", table.unpack(serverArgs) })
+	then process.create(EXE, serverArgs, NO_TRAY)
+	else process.create("lune", { "run", "src/main.luau", table.unpack(serverArgs) }, NO_TRAY)
 
 local function stopServer()
 	local req: net.FetchParams = {

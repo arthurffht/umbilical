@@ -24,11 +24,14 @@ and the Studio plugin. This file is the working plan and the log of results.
   `tests/studio/studio-hidden.ps1`), prints the process id, waits for it, exits with its code.
 - `open <file> [line]`: opens a file in the user's editor (`UMBILICAL_EDITOR`, else VS Code if installed, else the
   OS default).
-- `tray <name>` (item 8): shows the status icon until stdin closes. Reads one JSON line per state change on stdin
-  (`{"state":"synced","project":"Subframe","port":34873,"clients":1,"revision":42,"error":null}`, states `waiting`,
-  `syncing`, `synced`, `error`); prints one line per menu choice on stdout (`stop`, `open-folder`, `open-editor`,
-  `copy-port`). Prints `ready` once the icon is shown, or `unavailable|<reason>` and exits 0 when there is no
-  desktop session (CI, SSH), so serve never depends on it.
+- `tray <name> [--test]` (item 8): shows the status icon until stdin closes. Reads one JSON line per state change on
+  stdin (`{"state":"synced","project":"Subframe","port":34873,"clients":1,"revision":42,"error":null}`, states
+  `waiting`, `syncing`, `synced`, `error`, and `building`, `ok` for the watch commands; optional `command`, such as
+  `"build --watch"`, and `notify`, `"broken"` or `"fixed"`); prints one line per menu choice on stdout (`stop`,
+  `open-folder`, `open-editor`, `copy-port`; the helper copies the port itself). Prints `ready` once the icon is
+  shown, or `unavailable|<reason>` and exits 0 when there is no desktop session (SSH, a service session), so serve
+  never depends on it. With `--test` there is no UI: it prints `ready`, answers each state with
+  `applied|<state>|<tooltip>` (and `notify|<title>|<body>`), and takes `click|<choice>` lines as menu clicks.
 
 ## Icons and the status indicator (items 7 and 8, asked 2026-12-02)
 **Item 7: every executable has its own icon, never a generic one.**
@@ -118,7 +121,7 @@ with no explanation and generated notes listing commits. From v0.4.0 every relea
 | 4 | Plugin: port bug, bug audit, interface and design, new features, Studio tests | E | done: port fix, 7 review bugs, UI polish, pause/resume, history, errors tab, disable sync; open-in-editor left for later |
 | 5 | Bug hunt over the whole code base (read only), then fixes (`docs/phase5-review.md`) | Claude Sonnet review, E fixes | review done (25 findings); fixes in batches A and B |
 | 7 | Icons: app icon, `.ico` and `.icns`, resources in `umbilical.exe` and the helper, macOS helper bundle | E (Claude Sonnet once Gemini's quota ends) | done, artwork waiting for review |
-| 8 | Status icon: notification area (Windows) and menu bar (macOS) while serve or a watch runs | E (same) | planned, after 7 |
+| 8 | Status icon: notification area (Windows) and menu bar (macOS) while serve or a watch runs | E (Claude Sonnet) | done, waiting for review (menu and notifications not tried by a person) |
 | 9 | Release layout: clear asset names, release notes from `CHANGELOG.md`, platform table (macOS experimental), checksums and provenance | E (Claude Sonnet) | done (dry run green; first tag build is v0.4.0) |
 | 6 | Review, mutations, docs, release v0.4.0 (after 7 and 8) | P | |
 
@@ -157,6 +160,25 @@ with no explanation and generated notes listing commits. From v0.4.0 every relea
   Windows-generated files byte for byte. Mutation: skipping the resource step of `scripts/exe.luau` fails
   `tests/native.luau --exe` ("missing PE resource directory"). Not seen by a person: Explorer and Task Manager (the
   icon and strings were read back through Windows' own APIs), and anything on a real Mac.
+- **Item 8, status icon.** `native/windows/tray.zig` and `native/macos/tray.swift` (the contract above),
+  `src/lib/tray.luau` (starts the helper, sends states, acts on the menu; best effort), wired into `serve` and the
+  `--watch` commands. The state marks are 24 pre-rendered PNGs on Windows (`scripts/icons.luau`, 36 files in
+  `--check`); macOS draws them over the template image at run time. `umbilical-native.exe` grew from 94,720 to
+  178,688 bytes, `umbilical.exe` to 15,508,922 bytes. Real icon on Windows 10 (19045): `ready` after 42 ms, 0 ms of
+  CPU over 10 idle seconds, 7.55 MB working set (1.62 MB private).
+  - `check.luau --exe` and `tests/studio.luau` green; CI run 47011105795 green on windows-latest and macos-15, and
+    the real mode printed `ready` on both runners.
+  - Presence is checked from outside the helper (`tests/lib/tray_probe.ps1`): `Shell_NotifyIconGetRect` on the
+    helper's hidden window, plus whether `NIM_DELETE` still finds something to delete. On Windows 10 a killed helper
+    leaves a ghost that both see (the control in `tests/native.luau`); Windows Server 2025 (26100, CI) drops it by
+    itself, so only the Windows 10 run proves that the helper removes its icon. Removed on stdin close, when the
+    helper's parent is killed, and when a real `umbilical serve` is force-killed.
+  - Found by the tests: the `--watch` commands showed their first result before the file watcher had started, so a
+    change made right then was missed. The result is now shown once the watcher runs.
+  - Mutation: dropping the `error` state from `serve` fails `tests/serve.luau` ("tray: a broken project is an error",
+    "tray: an apply error in Studio is an error").
+  - Not tried by a person: clicking the menu, the notifications, a taskbar theme change while the icon is shown, and
+    anything on a real Mac (the menu bar item, its marks, the notification permission prompt).
 - **Item 2, platform layer and macOS.** `src/lib/platform.luau` centralizes OS detection, cache/temp/tools dirs,
   executable suffix, Studio installs (Windows `Versions/*/RobloxStudioBeta.exe` and macOS
   `/Applications/RobloxStudio.app` then `~/Applications/RobloxStudio.app`), `ClientAppSettings.json`, content icons
