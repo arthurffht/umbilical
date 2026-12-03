@@ -1,7 +1,8 @@
 --!strict
 -- Tests the `umbilical-native` helper: file watching (create, modify, delete, rename file & folder,
 -- nested folders, non-ASCII names, 2,000-file burst, stdin EOF exit, latency, idle CPU, RAM) and
--- `studio` exit-code forwarding.
+-- `studio` exit-code forwarding, `open`, and `tray` (test mode on every OS; the real icon where there is a desktop,
+-- checked from outside on Windows with tests/lib/tray_probe.ps1).
 --
 --   lune run tests/native.luau [--exe <umbilical.exe>]
 
@@ -432,6 +433,328 @@ do
 		child:kill()
 	end
 	check("watch exits cleanly when stdin closes", exited and exitOk)
+end
+
+-- 3. `tray` subcommand: the status icon.
+type Helper = {
+	child: process.ChildProcess,
+	send: (line: string) -> (),
+	-- The next line of the helper, or nil.
+	read: (timeout: number?) -> string?,
+	-- Waits for the helper to exit and returns its exit code, or nil if it does not exit.
+	wait: () -> number?,
+}
+
+local function spawnHelper(args: { string }, env: { [string]: string }?): Helper
+	local proc = process.create(helperPath, args, if env then { env = env } else nil)
+	local lines: { string } = {}
+	local cursor = 0
+	task.spawn(function()
+		local pending = ""
+		while true do
+			local chunk = proc.stdout:read()
+			if chunk == nil or chunk == "" then
+				break
+			end
+			pending ..= chunk
+			while true do
+				local nl = string.find(pending, "\n", 1, true)
+				if not nl then
+					break
+				end
+				table.insert(lines, (string.gsub(string.sub(pending, 1, nl - 1), "\r$", "")))
+				pending = string.sub(pending, nl + 1)
+			end
+		end
+	end)
+	task.spawn(function()
+		while true do
+			local chunk = proc.stderr:read()
+			if chunk == nil or chunk == "" then
+				break
+			end
+		end
+	end)
+	return {
+		child = proc,
+		send = function(line: string)
+			proc.stdin:write(line .. "\n")
+		end,
+		read = function(timeout: number?): string?
+			local started = os.clock()
+			while cursor >= #lines do
+				if os.clock() - started > (timeout or 5) then
+					return nil
+				end
+				task.wait(0.005)
+			end
+			cursor += 1
+			return lines[cursor]
+		end,
+		wait = function(): number?
+			local code: number? = nil
+			task.spawn(function()
+				code = proc:status().code
+			end)
+			local started = os.clock()
+			while code == nil and os.clock() - started < 5 do
+				task.wait(0.01)
+			end
+			if code == nil then
+				proc:kill()
+			end
+			return code
+		end,
+	}
+end
+
+local function utf16Length(text: string): number
+	local units = 0
+	for _, codepoint in utf8.codes(text) do
+		units += if codepoint >= 0x10000 then 2 else 1
+	end
+	return units
+end
+
+-- Test mode: no UI, every applied state is echoed and menu clicks are simulated.
+do
+	local helper = spawnHelper({ "tray", "Näme", "--test" })
+	local first = helper.read(10)
+	check("tray --test is ready", first == "ready", tostring(first))
+
+	local function applied(label: string, line: string, expected: { string })
+		helper.send(line)
+		for _, want in expected do
+			local got = helper.read()
+			check(`tray --test {label}`, got == want, `got {tostring(got)}`)
+		end
+	end
+	local function state(fields: { [string]: any }): string
+		return serde.encode("json", fields)
+	end
+
+	applied(
+		"waiting",
+		'{"state":"waiting","project":"Subframe","port":34873,"clients":0,"revision":1,"error":null}',
+		{ "applied|waiting|Umbilical: Subframe, port 34873, waiting for Studio (r1)" }
+	)
+	applied(
+		"synced",
+		'{"state":"synced","project":"Subframe","port":34873,"clients":1,"revision":42,"error":null}',
+		{ "applied|synced|Umbilical: Subframe, port 34873, 1 Studio connected, in sync (r42)" }
+	)
+	applied(
+		"syncing",
+		state({ state = "syncing", project = "Subframe", port = 34873, clients = 2, revision = 43 }),
+		{ "applied|syncing|Umbilical: Subframe, port 34873, 2 Studios connected, syncing (r43)" }
+	)
+	applied(
+		"error shows the first line of the message",
+		state({
+			state = "error",
+			project = "Subframe",
+			port = 34873,
+			clients = 1,
+			revision = 43,
+			error = "default.project.json:\tinvalid JSON\r\nsecond line",
+		}),
+		{
+			"applied|error|Umbilical: Subframe, port 34873, 1 Studio connected, error (r43): default.project.json: invalid JSON",
+		}
+	)
+	applied(
+		"building",
+		state({ state = "building", project = "Fixture", command = "build --watch" }),
+		{ "applied|building|Umbilical: Fixture, build --watch, building" }
+	)
+	applied(
+		"ok",
+		state({ state = "ok", project = "Fixture", command = "sourcemap --watch" }),
+		{ "applied|ok|Umbilical: Fixture, sourcemap --watch, up to date" }
+	)
+	applied(
+		"names the tray when the state names no project",
+		state({ state = "waiting", port = 1 }),
+		{ "applied|waiting|Umbilical: Näme, port 1, waiting for Studio" }
+	)
+	applied(
+		"notifies a break",
+		state({
+			state = "error",
+			project = "Fixture",
+			command = "build --watch",
+			error = "boom",
+			notify = "broken",
+		}),
+		{
+			"applied|error|Umbilical: Fixture, build --watch, error: boom",
+			"notify|Umbilical: Fixture|The project has an error: boom",
+		}
+	)
+	applied(
+		"notifies a recovery",
+		state({ state = "ok", project = "Fixture", command = "build --watch", notify = "fixed" }),
+		{
+			"applied|ok|Umbilical: Fixture, build --watch, up to date",
+			"notify|Umbilical: Fixture|The project builds again.",
+		}
+	)
+
+	helper.send(
+		state({ state = "error", project = "Fixture", port = 5, error = string.rep("日本語🚀 ", 60) })
+	)
+	local long = helper.read() or ""
+	local tooltip = string.match(long, "^applied|error|(.*)$") or ""
+	check(
+		"tray --test cuts a long tooltip to what Windows holds",
+		utf8.len(tooltip) ~= nil
+			and utf16Length(tooltip) <= 127
+			and utf16Length(tooltip) >= 126
+			and string.sub(tooltip, -3) == "…",
+		long
+	)
+
+	helper.send("not json")
+	helper.send('{"state":"nonsense"}')
+	helper.send("[1, 2]")
+	applied(
+		"ignores lines that are not states",
+		state({ state = "synced", project = "P", port = 7, clients = 1, revision = 2 }),
+		{ "applied|synced|Umbilical: P, port 7, 1 Studio connected, in sync (r2)" }
+	)
+	for _, choice in { "stop", "open-folder", "open-editor", "copy-port" } do
+		applied(`click {choice}`, `click|{choice}`, { choice })
+	end
+	helper.send("click|format-disk")
+	helper.send(state({ state = "ok", project = "P", command = "build --watch" }))
+	check(
+		"tray --test ignores unknown clicks",
+		helper.read() == "applied|ok|Umbilical: P, build --watch, up to date"
+	)
+	helper.send("click|copy-port")
+	applied("offers no port to copy without a port", "click|stop", { "stop" })
+
+	helper.child.stdin:close()
+	local code = helper.wait()
+	check("tray --test exits cleanly when stdin closes", code == 0, tostring(code))
+end
+
+-- Over SSH there is no desktop to show the icon on.
+do
+	local helper = spawnHelper({ "tray", "ssh" }, { SSH_CONNECTION = "10.0.0.2 50000 10.0.0.1 22" })
+	local line = helper.read(10)
+	local code = helper.wait()
+	check("tray is unavailable over SSH", line == "unavailable|SSH session" and code == 0, `{line} {code}`)
+end
+
+-- The real icon. On CI there may be no desktop session; on this Windows machine there must be one.
+local onCi = (process.env.CI or "") ~= ""
+local trayName = `umbilical-test-{STAMP}`
+
+local function probe(args: { string }): (string, boolean, string)
+	local full = {
+		"-NoProfile",
+		"-ExecutionPolicy",
+		"Bypass",
+		"-File",
+		platform.nativePath(pathLib.absolute("tests/lib/tray_probe.ps1")),
+	}
+	table.move(args, 1, #args, #full + 1, full)
+	local result = process.exec("powershell", full)
+	local window, present = string.match(result.stdout, "window=(%d+) present=(%a+)")
+	return window or "0", present == "True", result.stdout .. result.stderr
+end
+
+do
+	local helper = spawnHelper({ "tray", trayName })
+	local first = helper.read(20) or ""
+	local unavailable = string.sub(first, 1, 12) == "unavailable|"
+	if platform.isWindows() and not onCi then
+		check("tray shows its icon", first == "ready", first)
+	else
+		check("tray shows its icon or says why not", first == "ready" or unavailable, first)
+	end
+	print(`tray: {first}`)
+	if first == "ready" then
+		for _, kind in { "waiting", "syncing", "synced", "error", "building", "ok" } do
+			helper.send(
+				serde.encode("json", { state = kind, project = "Fixture", port = 34873, error = "boom" })
+			)
+		end
+		task.wait(0.5)
+		local window = "0"
+		if platform.isWindows() then
+			local found, present, output = probe({ "-Name", trayName })
+			window = found
+			check("tray icon is known to the shell", present, output)
+			print((string.gsub(output, "%s+$", "")))
+		end
+		helper.child.stdin:close()
+		local code = helper.wait()
+		check("tray exits cleanly when stdin closes", code == 0, tostring(code))
+		if platform.isWindows() then
+			local _, present, output = probe({ "-Window", window })
+			check("tray removed its icon", window ~= "0" and not present, output)
+		end
+	elseif unavailable then
+		local code = helper.wait()
+		check("an unavailable tray exits cleanly", code == 0, tostring(code))
+	end
+
+	if first == "ready" and platform.isWindows() then
+		-- The control: a helper ended without a chance to clean up leaves a ghost, which the probe must see.
+		local killed = spawnHelper({ "tray", trayName .. "-ghost" })
+		local shown = killed.read(20) == "ready"
+		local window, present = probe({ "-Name", trayName .. "-ghost" })
+		killed.child:kill()
+		killed.wait()
+		local _, ghost, ghostOutput = probe({ "-Window", window })
+		local _, left, leftOutput = probe({ "-Window", window, "-Delete" })
+		check("the probe sees an icon that was not removed", shown and present and ghost, ghostOutput)
+		check("... and the test cleans it up", not left, leftOutput)
+
+		-- A parent that dies without closing anything.
+		local parent = process.create("powershell", {
+			"-NoProfile",
+			"-ExecutionPolicy",
+			"Bypass",
+			"-File",
+			platform.nativePath(pathLib.absolute("tests/lib/tray_parent.ps1")),
+			platform.nativePath(helperPath),
+			trayName .. "-orphan",
+		})
+		local output = ""
+		task.spawn(function()
+			while true do
+				local chunk = parent.stdout:read()
+				if chunk == nil or chunk == "" then
+					break
+				end
+				output ..= chunk
+			end
+		end)
+		local started = os.clock()
+		while not string.find(output, "\n", 1, true) and os.clock() - started < 20 do
+			task.wait(0.05)
+		end
+		local pid = string.match(output, "^ready (%d+)")
+		local orphanWindow, orphanPresent = probe({ "-Name", trayName .. "-orphan" })
+		parent:kill()
+		local function running(): boolean
+			local list = process.exec("tasklist", { "/FI", `PID eq {pid}`, "/NH" })
+			return string.find(list.stdout, "umbilical-native", 1, true) ~= nil
+		end
+		local killedAt = os.clock()
+		while pid and running() and os.clock() - killedAt < 10 do
+			task.wait(0.1)
+		end
+		local _, stillThere, goneOutput = probe({ "-Window", orphanWindow })
+		check(
+			"tray exits and removes its icon when its parent is killed",
+			pid ~= nil and orphanPresent and not running() and not stillThere,
+			`{output} {goneOutput}`
+		)
+	end
 end
 
 pcall(fs.removeDir, WORK)
