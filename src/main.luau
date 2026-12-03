@@ -228,21 +228,27 @@ local function watchProject(
 	local function show(state: string, message: string?, broken: boolean?)
 		icon.update({ state = state, project = name, command = command, error = message, broken = broken })
 	end
-	local function attempt(): (boolean, any, any)
+	-- Runs once; the returned function shows the result on the status icon.
+	local function attempt(): (boolean, any, any, () -> ())
 		show("building")
 		local ok, root, project = pcall(runOnce)
 		if ok then
 			name = project.name
 			folder = project.folder
-			show("ok", nil, false)
 		else
 			print("error: " .. tostring(root))
-			show("error", tostring(root), true)
 		end
-		return ok, root, project
+		local function showResult()
+			if ok then
+				show("ok", nil, false)
+			else
+				show("error", tostring(root), true)
+			end
+		end
+		return ok, root, project, showResult
 	end
 
-	local okInit, rootOrErr, projectOrNil = attempt()
+	local okInit, rootOrErr, projectOrNil, showInitial = attempt()
 	local relevant: { [string]: boolean }
 	local roots: { string }
 	if okInit then
@@ -273,7 +279,8 @@ local function watchProject(
 			process.exit(1)
 		end,
 		onBatch = function(_since: number): { [string]: boolean }?
-			local ok, root, project = attempt()
+			local ok, root, project, showResult = attempt()
+			showResult()
 			if not ok then
 				return nil
 			end
@@ -282,6 +289,8 @@ local function watchProject(
 	})
 	watching.start()
 	session = watching
+	-- Only now: a change made once the icon says "ok" or "error" is seen.
+	showInitial()
 	if stopRequested then
 		watching.stop()
 	else
