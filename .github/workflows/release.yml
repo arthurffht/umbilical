@@ -122,3 +122,37 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" build/release/assets/* --repo "$GITHUB_REPOSITORY" \
             --title "Umbilical ${GITHUB_REF_NAME#v}" --notes-file build/release/notes.md --verify-tag
+
+  # Roadmap phase 6 gate: the published release installs with Rokit and runs on every target.
+  install:
+    name: install with Rokit (${{ matrix.os }})
+    needs: publish
+    if: github.ref_type == 'tag'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm, macos-15, macos-15-intel, ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: CompeyDev/setup-rokit@1d9390883f7ebce19d48f5b8d006e11d387c92ab # v0.2.1
+        with:
+          version: v1.2.0
+          cache: "false"
+      - name: Install the release and build a fixture with it
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          mkdir -p build/rokit-install
+          cd build/rokit-install
+          printf '[tools]\numbilical = "%s@%s"\n' "$GITHUB_REPOSITORY" "$version" > rokit.toml
+          rokit install --no-trust-check
+          umbilical --version | tee version.txt
+          grep -F "$version" version.txt
+          umbilical build ../../tests/fixtures/full/default.project.json -o out.rbxl
+          { echo "### Rokit install (${{ matrix.os }})"; echo '```'; cat version.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

@@ -68,6 +68,11 @@ vanishes) in rounds of 30 s; after each round the server must answer, report no 
 The workflow runs it for an hour on all six runners when a `soak/**` branch is pushed. Locally (Windows x64, one
 minute): 2,373 changes in 4 rounds, the server caught up within 0.18 s each time, no failure.
 
+## Rokit on every target
+The release workflow's `install` job runs after a tag is published: on each of the six runners it installs the new
+version with Rokit (`rokit install --no-trust-check` in a folder whose `rokit.toml` names it), checks
+`umbilical --version` and builds the `full` fixture with it. Rehearsed locally on Windows x64 with 0.5.0.
+
 ## No crash on input
 The suite's last case writes 19 broken files while serving, one at a time (truncated and empty JSON in every JSON
 kind, a wrong property type, unknown classes and properties, broken TOML, YAML and CSV, garbage and empty `.rbxm`,
