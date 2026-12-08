@@ -30,10 +30,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # setup-rokit's own cache is keyed by OS only, so an Arm and an x64 runner of the same OS would share
+      # binaries: cache the tool storage per OS and architecture instead, before Rokit installs.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.rokit/tool-storage
+          key: rokit-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rokit.toml') }}
       - uses: CompeyDev/setup-rokit@1d9390883f7ebce19d48f5b8d006e11d387c92ab # v0.2.1
         with:
           version: v1.2.0
-          cache: "true"
+          cache: "false"
       # Format, types (tool and plugin), unit tests, parity with Rojo (fixture; Subframe is not checked out here),
       # serve end to end; from source and from the compiled umbilical executable. The Studio test needs Studio: run it
       # locally with `lune run scripts/check.luau --studio`.
