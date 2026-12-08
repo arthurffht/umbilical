@@ -234,6 +234,17 @@ local function touchesPendingOptional(pending: { [string]: boolean }, lowerPath:
 	return false
 end
 
+-- Whether one of `node`'s paths is `lowerPath` with the file name spelled exactly `name`. Paths are keyed in lower
+-- case; on a case-sensitive file system `Shared` and `shared` are two entries with one key (rojo#640).
+local function spelledAs(node: Snapshot, lowerPath: string, name: string): boolean
+	for _, p in node.relevantPaths do
+		if string.lower(p) == lowerPath and pathLib.fileName(p) == name then
+			return true
+		end
+	end
+	return false
+end
+
 -- Applies a batch of watcher events incrementally. Returns (changed, newRoot, project, vfs, didFullFallback).
 -- Any error raised while re-snapshotting leaves `state` unmutated.
 function incremental.applyEvents(
@@ -263,11 +274,21 @@ function incremental.applyEvents(
 
 		local directHits = state.pathToNodes[lower]
 		if directHits then
+			local eventName = pathLib.fileName(event.path)
 			for _, node in directHits do
 				if not state.origins.nodes[node] or node == state.root then
 					return fullSnapshot(state)
 				end
 				dirtySet[node] = true
+				-- An entry spelled differently from the node's (a case-only rename): the node alone would be
+				-- re-read under its old name, so the parent re-reads its folder.
+				if event.kind ~= "Changed" and not spelledAs(node, lower, eventName) then
+					local parent = state.parents[node]
+					if not parent or parent == state.root or not state.origins.nodes[parent] then
+						return fullSnapshot(state)
+					end
+					dirtySet[parent] = true
+				end
 			end
 		else
 			local cur = pathLib.parent(lower)

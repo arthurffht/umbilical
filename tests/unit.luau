@@ -1148,6 +1148,50 @@ do
 	checkIncMatchesFull("script delete", { { kind = "Deleted", path = newPath } })
 end
 
+-- A case-only rename on a case-sensitive file system (Linux; on Windows, a folder with case sensitivity turned
+-- on): the watcher reports the old and the new name, which share one lower-case key (rojo#640).
+do
+	local caseDir = ROOT .. "/inc-case"
+	if fs.isDir(caseDir) then
+		fs.removeDir(caseDir)
+	end
+	fs.writeDir(caseDir)
+	local caseSensitive = process.os == "linux"
+	if process.os == "windows" then
+		local nativeDir = string.gsub(caseDir, "/", "\\")
+		caseSensitive = process.exec("fsutil.exe", { "file", "setCaseSensitiveInfo", nativeDir, "enable" }).ok
+	end
+	if not caseSensitive then
+		print("note: no case-sensitive folder on this machine; the case-only rename test did not run")
+	else
+		local caseProj = caseDir .. "/default.project.json"
+		fs.writeFile(
+			caseProj,
+			'{"name":"Case","tree":{"$className":"DataModel","ReplicatedStorage":{"$className":"ReplicatedStorage","Src":{"$path":"src"}}}}'
+		)
+		fs.writeDir(caseDir .. "/src")
+		fs.writeDir(caseDir .. "/src/shared")
+		fs.writeFile(caseDir .. "/src/shared/Util.luau", "return 1\n")
+		local state = incremental.init(caseProj)
+		fs.move(caseDir .. "/src/shared", caseDir .. "/src/Shared")
+		local changed, newRoot = incremental.applyEvents(state, {
+			{ kind = "Renamed", path = caseDir .. "/src/shared" },
+			{ kind = "Renamed", path = caseDir .. "/src/Shared" },
+		})
+		local names: { string } = {}
+		local src = newRoot.children[1] and newRoot.children[1].children[1]
+		local srcChildren: { any } = if src then src.children else {}
+		for _, child in srcChildren do
+			table.insert(names, `{child.name}({#child.children})`)
+		end
+		check(
+			"incremental case-only rename on a case-sensitive file system",
+			changed and table.concat(names, ",") == "Shared(1)",
+			`children of Src: {table.concat(names, ",")}`
+		)
+	end
+end
+
 -- #3: Non-finite numbers round-trip through JSON via sentinel strings across wire types.
 do
 	local Rw = roblox :: any
