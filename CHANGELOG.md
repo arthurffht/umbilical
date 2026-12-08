@@ -8,6 +8,39 @@ Each section starts with a one-line summary; the release workflow builds the Git
 `docs/release-notes.md`). The entries for 0.1.0 to 0.3.0 were written after those releases, from the Git history
 and the phase logs in `docs/`.
 
+## [0.6.0] - Unreleased
+
+Every platform Rojo ships (Linux, Windows on Arm and Intel Macs are experimental), a suite of Rojo's open bugs, and
+a four times faster `serve` for large models.
+
+### Added
+- **Linux (x64 and arm64), Windows on Arm and Intel Macs, experimental:** `umbilical-<version>-linux-x86_64.zip`,
+  `linux-aarch64`, `windows-aarch64` and `macos-x86_64`, built and tested on GitHub's runners of each kind; none of
+  them has run on real hardware with Studio yet. On Linux the native helper watches files with inotify, falls back
+  to polling where events do not arrive (WSL's `/mnt` drives, network and FUSE file systems, the inotify watch
+  limit, or `UMBILICAL_WATCH=poll`), and `plugin install` finds Studio under WSL (the Windows profile), Vinegar and
+  Wine. `test --hidden` and the status icon are not available on Linux.
+- `doctor` checks file watching on Linux: the method in use, WSL drives that need polling, and a low inotify limit.
+- `UMBILICAL_STUDIO_PLUGINS` sets Studio's plugins folder on every platform.
+- Rojo bug suite (`tests/rojobugs.luau`, part of `check`): 21 open Rojo bugs reproduced against `build` and
+  `serve`, from UTF-8 byte order marks to a 10,000-instance model added while serving.
+
+### Changed
+- `serve` reads the properties of model files (`.rbxm`, `.rbxmx`) about four times faster: each class's defaults
+  are read once, properties the protocol cannot carry are skipped, and in binary models the properties without a
+  default are probed once per class. A 10,000-part model reaches the plugin in 2.7 s instead of 10.7 s; what is
+  sent does not change.
+
+### Fixed
+- `.rbxmx` files that start with an XML declaration (`<?xml version="1.0"?>`), a byte order mark or a comment were
+  refused as "Unknown document format"; Rojo reads them.
+- JSON files (projects, `.model.json`, `.meta.json`, JSON modules) may start with a UTF-8 byte order mark
+  (rojo#1307).
+- `"Color3uint8": [r, g, b]` is accepted in project and model files, as Rojo's syncback writes it (rojo#1356).
+- Studio plugin: a sync no longer deletes `workspace.CurrentCamera` when the project maps Workspace without it
+  (rojo#981).
+- Errors from a malformed model file no longer include a Lune stack trace.
+
 ## [0.5.0] - 2026-12-08
 
 The Studio plugin syncs published (cloud) places, as Rojo does, after you click Enable Sync.

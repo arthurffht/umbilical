@@ -1,0 +1,60 @@
+# Phase 6: every platform, no crashes (-> v0.6)
+
+Roadmap phase 6 (`docs/roadmap.md`). This file is the working plan and the log of results.
+
+## Decisions (2026-12-08)
+- **No hardware: CI is the only test bed.** The maintainer has a Windows x64 PC with Studio and nothing else. Every
+  other target is built and tested on GitHub's runners of that kind (`windows-11-arm`, `macos-15`,
+  `macos-15-intel`, `ubuntu-latest`, `ubuntu-24.04-arm`) and is called experimental in the release notes and the
+  README until someone runs it with Studio. The roadmap's manual Vinegar check is dropped from the gate.
+- **Linux native helper in Zig**, like Windows (raw syscalls, static musl binary, about 80 KB): inotify with one
+  watch per folder, polling where events do not arrive (statfs types of NFS, SMB/CIFS, 9P for WSL's `/mnt`, FUSE,
+  NTFS), at the watch limit, or with `UMBILICAL_WATCH=poll` (`UMBILICAL_POLL_MS`, default 300). Same output lines
+  as on Windows and macOS. The status icon's state model moved to `native/common/tray_state.zig`; Linux has no
+  status icon (`tray` answers `unavailable`).
+- **Studio on Linux** means Studio under WSL (the Windows profile's `%LOCALAPPDATA%`), Vinegar (native and Flatpak)
+  or Wine; `UMBILICAL_STUDIO_PLUGINS` overrides the plugins folder everywhere. No hidden Studio on Linux:
+  `test --hidden` says so; `test --cloud` (phase 7) will be the Linux path.
+- **Only Claude works on this phase** (the user's choice on 2026-12-08); the Rojo bug suite was started by the
+  Gemini executor and finished by the planner.
+
+## Rojo bug suite (`tests/rojobugs.luau`)
+Each case reproduces an open Rojo 7.7.1 bug (checked open on 2026-12-08) against `build` or `serve` (a Lune client
+mirrors the tree, as in `tests/serve.luau`). It runs in `check`, with and without `--exe`, in about 60 s.
+
+| Rojo issue | What the case does | Result |
+|---|---|---|
+| #1307 | BOM in project, `.model.json`, `init.meta.json`, JSON module | fixed (`jsonc.luau` strips it) |
+| #1356 | `"Color3uint8": [91, 154, 76]`, explicit and implicit | fixed (`values.luau`) |
+| #1017 | Tags in `.model.json` and `init.meta.json` | passed already |
+| #1318 | U+E002 (Robux sign) and emoji in names and text, `.rbxl`, `.rbxlx`, serve | passed already |
+| #1219 | StyleSheet with a StyleRule in `.rbxmx`, build and serve | passed already |
+| #1332 | property removed from `.model.json` is reset while serving | passed already |
+| #1292 | `PrimaryPart` kept and retargeted while editing `.model.json` | passed already |
+| #1309, #1338, #1305 | delete scripts, a folder right after creating it, a required `$path`, restore it | passed already |
+| #640 | rename `shared` to `Shared` while serving | passed already |
+| #1359 | nested project whose `$path` leaves its folder with `..` | passed already |
+| #1190 | `$path` to another project file: edits update the instance in place | passed already |
+| #1300 | files in new nested folders after `serve` starts | passed already |
+| #1235 | `.model.jsonc` with comments and `ClassName`, build and serve | passed already |
+| #1336, #1357 | TweenInfo (Studio's bytes from the issue) and InstanceHandle attributes kept by builds, `.rbxmx` and `.rbxm` | fixed: `.rbxmx` with `<?xml ...?>` was refused |
+| #1336 (serve) | the StyleSheet's other attributes reach the plugin | **expected failure**: Lune cannot decode the attributes, so serve sends none; needs models as rbxm bytes (phase 9) |
+| #1324, #1346, #1377 | 4 s of random file churn (about 250 changes, a nested project vanishing), then equal to a fresh snapshot | passed already |
+| #1136 | a 10,000-part model added, changed and deleted while serving | passed, now 2.7 s per step (was 10.7 s) |
+
+Not covered yet:
+- **#1312 (Mass 0 on parts from old models):** Umbilical writes the same bytes as Rojo 7.7.1 for the issue's
+  repro, so it has the bug. Cause, from the issue's files: the source MeshPart has no `InertiaMigrated`, and
+  rbx-dom's default (`true`) tells Studio to trust the cached `UnscaledVolume` default (about 1e-18), so the mass
+  is 0; Rojo 7.5.1 wrote `false` and NaN. A fix needs to know which properties the file holds (a binary chunk
+  reader) and a check of the mass in Studio.
+- **#1347 (ExpandedTerrain):** needs Studio to see the terrain; not reproduced.
+
+## Measurements
+- `serve` on a 10,000-part binary model (`build/prof/`, Windows x64): `encodeNode` 9.2 s -> 2.2 s for a model
+  with sparse properties, 9.0 s -> 2.8 s for one with every property set; snapshot 110 ms, JSON 100 to 200 ms.
+  Cause: a Lune property read costs about 3.3 µs, and 18 µs when it fails (properties without a default), and each
+  part read about 67 properties twice (instance and default). Now: defaults once per class, properties whose type
+  the wire cannot carry skipped, failing properties probed once per class in binary models (where all instances of
+  a class have the same properties). The encoded tree is byte-identical before and after for the 32 model files in
+  Rojo's tests, Umbilical's fixtures and the issue repros.

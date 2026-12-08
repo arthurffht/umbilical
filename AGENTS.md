@@ -32,6 +32,8 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
   Rojo bug suite (6), Roblox cloud: publish, cloud tests, assets (7), one tool instead of the toolchain (8), safe
   two-way sync (9), agents and editors (10), 1.0 (11). Each phase has a measured gate; the scoreboard there defines
   "better than Rojo", now also against Roblox's own Script Sync and Studio MCP.
+- **Phase 6 (in progress on branch `phase6`, `docs/phase6.md`):** Linux x64/arm64, Windows on Arm and Intel Macs
+  (experimental: tested only on GitHub's runners, no hardware), the Rojo bug suite (`tests/rojobugs.luau`).
 
 ## Working with the user
 - Talk to the user in Brazilian Portuguese. Code, comments, docs and commit messages are in English.
@@ -51,7 +53,7 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
 - Luau with `--!strict`, tabs, StyLua. Layout: `src/` (the tool; `src/lib/snapshot.luau` is the instance tree that
   build, sourcemap and serve share), `tests/` (unit, Rojo parity, fixtures), `scripts/` (`check`, `exe`, `icons`); `plugin/` (Studio plugin, Roblox Luau; type-checked against
   Roblox definitions pinned in `scripts/check.luau`). The native helper `umbilical-native` (file watching, hidden
-  Studio, opening files) is in `native/` (Zig on Windows, Swift on macOS), built and embedded by `scripts/native.luau`
+  Studio, opening files) is in `native/` (Zig on Windows and Linux, Swift on macOS), built and embedded by `scripts/native.luau`
   (also run by `check` and `exe`; the Zig toolchain is cached in `%LOCALAPPDATA%\Umbilical\tools`) and located by
   `src/lib/native.luau`. Lune 0.11 type definitions: `~/.lune/.typedefs/0.11.1/`.
 - Before committing: `lune run scripts/check.luau` (StyLua, `luau-lsp analyze`, unit tests, parity with Rojo; add
@@ -59,7 +61,8 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
 - Run from the repository root: `lune run <script>`; Rokit provides `lune`, `stylua`, `darklua`, `luau-lsp` and
   (for the parity gate) `rojo`. Rojo 7.7.1's source (https://github.com/rojo-rbx/rojo/tree/v7.7.1): read it to match its
   behaviour exactly.
-- Platforms: Windows 10/11 x64 and macOS 13+ on Apple Silicon (from phase 5). Use `127.0.0.1`, never `localhost`.
+- Platforms: Windows 10/11 x64 and macOS 13+ on Apple Silicon (from phase 5); from phase 6, experimental Linux
+  (x64, arm64), Windows on Arm and Intel Macs, tested only on CI. Use `127.0.0.1`, never `localhost`.
 - Reference project: Subframe at `C:\Users\arthu\Documents\Projects\subframe`. Read it; change it only in step 5.
   Studio verification without a window: in Subframe, `lune run test [--bench DriveBench]` (hidden Studio through
   its official CLI).
@@ -96,3 +99,8 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
   XML reader rejects control characters such as U+0010 that Rojo writes in scripts.
 - Parallel worktrees run the same tests at once: never hard-code a port in a test (tests/serve.luau picks a free one).
 - The parity gate's `--corpus` fetches 8 projects into `build/corpus/` (first run about 3 minutes, then cached).
+- Lune's `deserializeModel` recognises XML only when the text starts with `<roblox`: strip a BOM, `<?xml ...?>` and
+  comments first (`src/lib/middleware/rbxm.luau`). It cannot decode TweenInfo (0x24) or InstanceHandle (0x25)
+  attributes: `GetAttributes()` is then empty, and builds keep the raw bytes.
+- A Lune property read costs about 3.3 µs, 18 µs when it fails (no default value): read defaults once per class
+  (`src/lib/tree.luau`).

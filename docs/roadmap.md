@@ -108,14 +108,15 @@ requests (per-file conflict choice, one invalid name not blocking a folder) are 
 - **WSL, dev containers, Codespaces:** the Linux build inside WSL with Studio on Windows (port forwarding,
   `plugin install` into the Windows profile); a dev container recipe; Codespaces through VS Code's port forwarding
   to the local 127.0.0.1. The server still binds only 127.0.0.1.
-- **Rojo bug suite** (`tests/rojobugs/`): each open Rojo bug from section 3 that applies to Umbilical, reproduced as
+- **Rojo bug suite** (`tests/rojobugs.luau`): each open Rojo bug from section 3 that applies to Umbilical, reproduced as
   a test of build, serve or the plugin; it runs in `check`. Plus file system faults: a file deleted mid-snapshot, a
   folder renamed by case only, symlinks (rojo#278, #392), BOM, emoji and `R$` in names, a 50,000-instance project.
 - **No crash on input:** every file system and decode error becomes a diagnostic that names the file and what to do;
   `serve` keeps running and reports it in `/status`, the plugin and MCP.
 - Gate: CI green on all six targets (check without Studio, parity, serve, watch tests); `rokit install` on each;
-  the Rojo bug suite green; a one-hour churn run with zero crashes on Windows, macOS and Linux; the plugin syncs a
-  place under Vinegar on a Linux desktop (manual, recorded in `docs/phase6.md`).
+  the Rojo bug suite green; a one-hour churn run with zero crashes on Windows, macOS and Linux. There is no
+  hardware besides a Windows x64 PC (2026-12-08): the other five targets are tested only on CI and stay
+  experimental until someone runs them with Studio (Vinegar, WSL). Log: `docs/phase6.md`.
 
 ### Phase 7. Roblox cloud: publish, test, assets (M to L; P) -> v0.7
 - **Credentials:** `umbilical login` stores an Open Cloud API key in the OS keychain (Windows Credential Manager,
@@ -164,6 +165,10 @@ requests (per-file conflict choice, one invalid name not blocking a folder) are 
   instance a sync removes is saved under `.umbilical/trash/` as `.rbxm` and stays undoable in Studio. A file
   changed on disk and in Studio since the last agreed revision is a conflict, never an overwrite; it shows in the
   plugin, `/status` and MCP. An invalid name skips that instance and reports it; it does not block its siblings.
+- **Models with every property:** a model file whose instances the wire cannot describe (TweenInfo and
+  InstanceHandle attributes, rojo#1336, #1357; mesh and physics data) goes to the plugin as rbxm bytes and is
+  inserted with `SerializationService:DeserializeInstancesAsync` (to verify in Studio). It is also the fast path
+  for large maps (rojo#1136: 2.7 s for 10,000 parts through the property-by-property wire today).
 - **Import and interop:** `umbilical import` turns a place file or a Script Sync folder into a project (the
   migration path for teams that start with Script Sync); `serve` warns when Studio's Script Sync manages instances
   that the project also maps.

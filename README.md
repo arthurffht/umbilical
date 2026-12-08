@@ -15,7 +15,7 @@
 [![Downloads](https://img.shields.io/github/downloads/arthurffht/umbilical/total?style=flat-square&color=10b981)](https://github.com/arthurffht/umbilical/releases)
 [![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-3b82f6?style=flat-square)](LICENSE)
 [![Windows 10/11](https://img.shields.io/badge/Windows-10%20%2F%2011-0ea5e9?style=flat-square)](#platform-support)
-[![macOS: experimental](https://img.shields.io/badge/macOS%20Apple%20Silicon-experimental-eab308?style=flat-square)](#platform-support)
+[![macOS and Linux: experimental](https://img.shields.io/badge/macOS%20%C2%B7%20Linux%20%C2%B7%20Arm-experimental-eab308?style=flat-square)](#platform-support)
 
 [Why it exists](#why-it-exists) · [Install](#install) · [Platform support](#platform-support) · [Rojo compatibility](#rojo-compatibility) · [Daily workflow](#daily-workflow) · [Studio plugin](#studio-plugin) · [AI agents (MCP)](#ai-agents-mcp) · [How it works](#how-it-works)
 
@@ -25,7 +25,7 @@
 
 In motorsport, the umbilical is the cable plugged into a car in the garage: firmware goes in, telemetry comes out, and checks run before the car leaves the pit lane.
 
-Umbilical is a single executable (Windows; macOS on Apple Silicon is [experimental](#platform-support)) written in Luau on [Lune](https://lune-org.github.io/docs) that replaces Rojo for local Roblox Studio development. It reads any existing Rojo project (every file type, `syncRules` and references) and builds it to the same bytes as Rojo 7.7.1, keeps Studio synced across git branch switches, streams Studio Output to your terminal, runs Studio specs and Play Solo tests from the CLI, and exposes the whole thing over [MCP](https://modelcontextprotocol.io) so AI coding agents can see and verify their changes directly in Studio.
+Umbilical is a single executable (Windows x64; Windows on Arm, macOS and Linux are [experimental](#platform-support)) written in Luau on [Lune](https://lune-org.github.io/docs) that replaces Rojo for local Roblox Studio development. It reads any existing Rojo project (every file type, `syncRules` and references) and builds it to the same bytes as Rojo 7.7.1, keeps Studio synced across git branch switches, streams Studio Output to your terminal, runs Studio specs and Play Solo tests from the CLI, and exposes the whole thing over [MCP](https://modelcontextprotocol.io) so AI coding agents can see and verify their changes directly in Studio.
 
 ## Why it exists
 
@@ -49,13 +49,13 @@ If you build Roblox games from an external editor with Git and coding agents, fo
 | Automated open & hidden Studio test runner | `umbilical test --open` / `--hidden` | — |
 | Built-in MCP server for AI coding agents | `umbilical mcp` (6 tools) | — |
 | Environment health check | `umbilical doctor` | — |
-| Platforms | Windows 10/11 x64; macOS on Apple Silicon is [experimental](#platform-support) (from 0.4.0) | Windows, macOS, Linux |
+| Platforms | The same six as Rojo (Windows, macOS, Linux; x64 and Arm), all but Windows x64 [experimental](#platform-support) (from 0.6.0) | Windows, macOS, Linux |
 | Two-way sync (Studio → disk) | Planned ([roadmap](docs/roadmap.md), phase 8) | `rojo syncback` from a place file |
 | Build and sourcemap speed | `sourcemap` faster than Rojo on all 10 benchmark projects; `build` faster on large ones, within Lune's ~51 ms start-up on small ones ([benchmarks](#benchmarks)) | Reference |
 
 ## Install
 
-Install with [Rokit](https://github.com/rojo-rbx/rokit) on Windows (x86_64), or on macOS (Apple Silicon, [experimental](#platform-support), from 0.4.0):
+Install with [Rokit](https://github.com/rojo-rbx/rokit) on Windows, macOS or Linux (all but Windows x64 are [experimental](#platform-support)):
 
 ```bash
 rokit add arthurffht/umbilical
@@ -72,11 +72,15 @@ From 0.4.0, every [release](https://github.com/arthurffht/umbilical/releases/lat
 | File | Who needs it |
 |---|---|
 | `umbilical-<version>-windows-x86_64.zip` | Windows 10/11 x64: `umbilical.exe`, `LICENSE`, `README.txt` |
+| `umbilical-<version>-windows-aarch64.zip` | Windows 11 on Arm (**experimental**, from 0.6.0) |
 | `umbilical-<version>-macos-aarch64.zip` | macOS on Apple Silicon (**experimental**): `umbilical`, `LICENSE`, `README.txt` |
+| `umbilical-<version>-macos-x86_64.zip` | macOS on Intel (**experimental**, from 0.6.0) |
+| `umbilical-<version>-linux-x86_64.zip` | Linux x64, static, any distribution (**experimental**, from 0.6.0) |
+| `umbilical-<version>-linux-aarch64.zip` | Linux arm64, static, any distribution (**experimental**, from 0.6.0) |
 | `umbilical-studio-plugin-<version>.rbxm` | the Roblox Studio plugin, only for a manual install |
 | `SHA256SUMS.txt` | SHA-256 of the three files above |
 
-Without Rokit, unzip the file for your system, put the executable on your `PATH` and run `umbilical plugin install`. To install only the plugin by hand, copy the `.rbxm` into the plugins folder (`%LOCALAPPDATA%\Roblox\Plugins` on Windows, `~/Documents/Roblox/Plugins` on macOS, experimental) and name it `Umbilical.rbxm`; a manual copy has no toolbar icon.
+Without Rokit, unzip the file for your system, put the executable on your `PATH` and run `umbilical plugin install`. To install only the plugin by hand, copy the `.rbxm` into the plugins folder (`%LOCALAPPDATA%\Roblox\Plugins` on Windows, `~/Documents/Roblox/Plugins` on macOS; on Linux, Studio's own folder under WSL or Wine, see [Linux](#linux)) and name it `Umbilical.rbxm`; a manual copy has no toolbar icon.
 
 To verify a download, check it against the checksums (`sha256sum -c --ignore-missing SHA256SUMS.txt`, or `shasum -a 256 -c --ignore-missing SHA256SUMS.txt` on macOS) and its build provenance with the [GitHub CLI](https://cli.github.com):
 
@@ -91,9 +95,23 @@ Changes of every version: [CHANGELOG.md](CHANGELOG.md).
 | Platform | Status | How it is tested |
 |---|---|---|
 | Windows 10/11 x64 | Tested | CI on GitHub's Windows runners, and a real Roblox Studio on the maintainer's machine. |
-| macOS 13+ on Apple Silicon | **Experimental** | Built and tested on GitHub's macOS runners without Roblox Studio. It has never run on a real Mac with Studio, because the maintainer has no Mac. |
+| Windows 11 on Arm | **Experimental** | Built and tested on GitHub's Windows Arm runners, without Roblox Studio. |
+| macOS 13+ on Apple Silicon | **Experimental** | Built and tested on GitHub's macOS runners without Roblox Studio. It has never run on a real Mac with Studio. |
+| macOS 13+ on Intel | **Experimental** | Built and tested on GitHub's Intel macOS runners, without Roblox Studio. |
+| Linux x64 and arm64 | **Experimental** | Built and tested on GitHub's Ubuntu runners (x64 and Arm). Studio itself never tried: see [Linux](#linux). |
 
-Intel Macs and Linux are not supported. If you try Umbilical on a Mac, please [open an issue](https://github.com/arthurffht/umbilical/issues/new) with what worked and what did not. A browser download of the macOS executable is not notarized; if macOS blocks it, run `xattr -d com.apple.quarantine umbilical`.
+The maintainer has only a Windows x64 machine, so every other platform is tested by CI alone. If you try Umbilical anywhere else, please [open an issue](https://github.com/arthurffht/umbilical/issues/new) with what worked and what did not. A browser download of the macOS executable is not notarized; if macOS blocks it, run `xattr -d com.apple.quarantine umbilical`.
+
+### Linux
+
+Roblox Studio does not run on Linux itself, so Umbilical on Linux is the command line (`build`, `sourcemap`, `serve`, `mcp`, `doctor`, the `--watch` commands) plus the Studio you have elsewhere:
+
+- **WSL:** run Umbilical inside WSL and Studio on Windows. `serve` listens on 127.0.0.1, which Studio should reach through WSL's localhost forwarding (not tried yet; if the plugin cannot connect, turn on WSL's mirrored networking mode). `umbilical plugin install` finds the Windows user's plugins folder. Keep the project in WSL's own file system (`~/...`): on a Windows drive (`/mnt/c/...`) inotify misses changes, so Umbilical polls, which is slower (`umbilical doctor` says which mode it uses).
+- **Studio under Wine (Vinegar and similar):** `plugin install` finds the plugins folder in Vinegar's prefix (`~/.local/share/vinegar`, or the Flatpak's under `~/.var/app/org.vinegarhq.Vinegar`), `$WINEPREFIX` or `~/.wine`. Wine shares the host's network, so the plugin reaches `serve` on 127.0.0.1.
+- **Dev containers and Codespaces:** run `serve` in the container and forward its port to your machine's 127.0.0.1 (VS Code does it when asked); the Studio plugin then connects as usual.
+- **Anywhere:** `UMBILICAL_STUDIO_PLUGINS=<folder>` chooses the plugins folder, and `UMBILICAL_WATCH=poll` forces polling (on network drives, WSL's `/mnt` and FUSE mounts Umbilical polls by itself).
+
+`umbilical test --hidden` needs a Studio that Umbilical can launch, so it is Windows and macOS only; on Linux, use `test --open` with the Studio you have connected. There is no status icon on Linux yet.
 
 `umbilical doctor` verifies your entire setup in under a second:
 
@@ -270,7 +288,7 @@ flowchart LR
   CLI -. "--hidden RunScript CLI" .-> Studio
 ```
 
-- **One binary, zero runtime dependencies.** `umbilical.exe` (or `umbilical` on macOS) bundles the Luau runtime, the Studio plugin, its Dark/Light icons and the native helper `umbilical-native` (Zig on Windows, Swift on macOS: file watching with no idle CPU and hidden Studio launches), extracted once by content hash into `%LOCALAPPDATA%\Umbilical\` (or `~/Library/Caches/Umbilical/`).
+- **One binary, zero runtime dependencies.** `umbilical.exe` (or `umbilical` on macOS) bundles the Luau runtime, the Studio plugin, its Dark/Light icons and the native helper `umbilical-native` (Zig on Windows and Linux, Swift on macOS: file watching with no idle CPU and hidden Studio launches), extracted once by content hash into `%LOCALAPPDATA%\Umbilical\` (`~/Library/Caches/Umbilical/` on macOS, `~/.cache/umbilical/` on Linux).
 - **Full Luau `eval` without `LoadStringEnabled`.** Snippets compile inside a temporary unparented `ModuleScript` that is immediately destroyed, giving full Luau syntax and type support in Edit mode.
 - **Unthrottled hidden playtests.** `--hidden` ensures `StudioDelayRenderThrottleOnFocusLoss` is enabled in Studio's `ClientAppSettings.json`, hides every Studio window, and returns keyboard focus to whatever you were using.
 
@@ -338,7 +356,7 @@ Measured on Windows 10 (i7-3770, 16 GB RAM), `umbilical.exe` 0.4.0 against Rojo 
 
 ## Building from source
 
-Requires [Rokit](https://github.com/rojo-rbx/rokit) on Windows 10/11, or on macOS on Apple Silicon ([experimental](#platform-support)), and `rokit install`:
+Requires [Rokit](https://github.com/rojo-rbx/rokit) on any of the [platforms](#platform-support), and `rokit install`:
 
 ```bash
 lune run scripts/check.luau                 # format, types (CLI + plugin), unit, Rojo parity, serve, mcp
