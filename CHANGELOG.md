@@ -24,6 +24,8 @@ a four times faster `serve` for large models.
 - `UMBILICAL_STUDIO_PLUGINS` sets Studio's plugins folder on every platform.
 - Rojo bug suite (`tests/rojobugs.luau`, part of `check`): 21 open Rojo bugs reproduced against `build` and
   `serve`, from UTF-8 byte order marks to a 10,000-instance model added while serving.
+- Soak test (`tests/soak.luau`): random file churn against `serve` for as long as asked, checking after every round
+  that the server answers and matches a fresh snapshot; CI runs it for an hour on every target.
 
 ### Changed
 - `serve` reads the properties of model files (`.rbxm`, `.rbxmx`) about four times faster: each class's defaults
@@ -40,6 +42,8 @@ a four times faster `serve` for large models.
 - Studio plugin: a sync no longer deletes `workspace.CurrentCamera` when the project maps Workspace without it
   (rojo#981).
 - Errors from a malformed model file no longer include a Lune stack trace.
+- `serve` on a case-sensitive file system (Linux): renaming a file or folder by case only (`shared` to `Shared`)
+  removed it from the served tree (rojo#640).
 
 ## [0.5.0] - 2026-12-08
 

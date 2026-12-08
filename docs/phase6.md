@@ -32,7 +32,7 @@ mirrors the tree, as in `tests/serve.luau`). It runs in `check`, with and withou
 | #1332 | property removed from `.model.json` is reset while serving | passed already |
 | #1292 | `PrimaryPart` kept and retargeted while editing `.model.json` | passed already |
 | #1309, #1338, #1305 | delete scripts, a folder right after creating it, a required `$path`, restore it | passed already |
-| #640 | rename `shared` to `Shared` while serving | passed already |
+| #640 | rename `shared` to `Shared` while serving (on Windows in a case-sensitive folder) | fixed for Linux: the new name was lost (`incremental.luau`, found by the Linux runners) |
 | #1359 | nested project whose `$path` leaves its folder with `..` | passed already |
 | #1190 | `$path` to another project file: edits update the instance in place | passed already |
 | #1300 | files in new nested folders after `serve` starts | passed already |
@@ -44,11 +44,29 @@ mirrors the tree, as in `tests/serve.luau`). It runs in `check`, with and withou
 
 Not covered yet:
 - **#1312 (Mass 0 on parts from old models):** Umbilical writes the same bytes as Rojo 7.7.1 for the issue's
-  repro, so it has the bug. Cause, from the issue's files: the source MeshPart has no `InertiaMigrated`, and
-  rbx-dom's default (`true`) tells Studio to trust the cached `UnscaledVolume` default (about 1e-18), so the mass
-  is 0; Rojo 7.5.1 wrote `false` and NaN. A fix needs to know which properties the file holds (a binary chunk
-  reader) and a check of the mass in Studio.
+  repro. Likely cause, from the issue's files: the source MeshPart has no `InertiaMigrated`, and rbx-dom's default
+  (`true`) tells Studio to trust the cached `UnscaledVolume` default (about 1e-18); Rojo 7.5.1, which the issue
+  says works, wrote `false` and NaN. In a hidden Studio (2026-12-08) a place built by Umbilical from the
+  repro shows `Ball.Mass` 23.070, with `InertiaMigrated` true or false: loading a place is fine. The issue's path,
+  inserting the built `.rbxm` into Studio, cannot be scripted through RunScript (`InsertService:LoadLocalAsset`
+  needs the RobloxScript capability), so it stays unverified; a fix (write `false` when the file lacks the
+  property) needs a reader of the binary file's property names and that check.
 - **#1347 (ExpandedTerrain):** needs Studio to see the terrain; not reproduced.
+
+## Case-only renames on Linux (rojo#640)
+The Linux runners failed the #640 case: after `shared` became `Shared`, the served tree had no folder at all.
+Paths are keyed in lower case (right on Windows and macOS), so inotify's two events, the old and the new name, both
+hit the `shared` node; only that node was read again, under its old name, which no longer exists on a
+case-sensitive file system, and its parent never listed the new one. Now an event whose file name is spelled
+differently from the node's also re-reads the parent folder. Windows can turn on case sensitivity per folder
+(`fsutil file setCaseSensitiveInfo`, no administrator needed), so a unit test replays inotify's events there: it
+fails without the fix (no children) and passes with it. The Windows watcher's own events did not show the bug.
+
+## Soak (`tests/soak.luau`, `.github/workflows/soak.yml`)
+Random churn against `serve` (scripts, folders, meta and model files, JSON, `.rbxm`, moves, a nested project that
+vanishes) in rounds of 30 s; after each round the server must answer, report no error and equal a fresh snapshot.
+The workflow runs it for an hour on all six runners when a `soak/**` branch is pushed. Locally (Windows x64, one
+minute): 2,373 changes in 4 rounds, the server caught up within 0.18 s each time, no failure.
 
 ## Measurements
 - `serve` on a 10,000-part binary model (`build/prof/`, Windows x64): `encodeNode` 9.2 s -> 2.2 s for a model
