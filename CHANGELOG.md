@@ -42,6 +42,8 @@ a four times faster `serve` for large models.
 - Studio plugin: a sync no longer deletes `workspace.CurrentCamera` when the project maps Workspace without it
   (rojo#981).
 - Errors from a malformed model file no longer include a Lune stack trace.
+- `build` writes instances of classes that Lune's reflection database does not know (a class Roblox added
+  recently, say) as Rojo does, byte for byte, instead of failing with a stack trace.
 - `serve` on a case-sensitive file system (Linux): renaming a file or folder by case only (`shared` to `Shared`)
   removed it from the served tree (rojo#640).
 

@@ -68,6 +68,16 @@ vanishes) in rounds of 30 s; after each round the server must answer, report no 
 The workflow runs it for an hour on all six runners when a `soak/**` branch is pushed. Locally (Windows x64, one
 minute): 2,373 changes in 4 rounds, the server caught up within 0.18 s each time, no failure.
 
+## No crash on input
+The suite's last case writes 19 broken files while serving, one at a time (truncated and empty JSON in every JSON
+kind, a wrong property type, unknown classes and properties, broken TOML, YAML and CSV, garbage and empty `.rbxm`,
+truncated `.rbxmx`, invalid UTF-8 in `.luau` and `.txt`, broken `init.meta.json`, nested projects with a missing
+`$path` or invalid JSON), builds each one, and deletes it again. Required: the server answers, every error names
+the file and carries no Lune stack trace, and the tree is back after the deletion. One defect found and fixed: a
+`.model.json` with a class unknown to Lune's database made `build` fail with a stack trace, while Rojo writes the
+class as it is. `dom.luau` now creates such instances through Lune's XML reader, and the output is byte-identical
+to Rojo's in `.rbxl` and `.rbxlx`.
+
 ## Measurements
 - `serve` on a 10,000-part binary model (`build/prof/`, Windows x64): `encodeNode` 9.2 s -> 2.2 s for a model
   with sparse properties, 9.0 s -> 2.8 s for one with every property set; snapshot 110 ms, JSON 100 to 200 ms.
