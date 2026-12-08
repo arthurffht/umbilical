@@ -310,7 +310,7 @@ ui = UI.create(pluginObject, {
 		end
 	end,
 	onReconnect = function()
-		record("info", "Reconnecting...")
+		record("info", "Reconnecting…")
 		if not syncDisabled then
 			setState("connecting", `ws://127.0.0.1:{currentPort()}`)
 			forceReconnect()
@@ -328,7 +328,7 @@ ui = UI.create(pluginObject, {
 			local hadPending = pendingRevisions > 0
 			paused = false
 			pendingRevisions = 0
-			record("info", if hadPending then "Resuming — requesting full sync..." else "Sync resumed")
+			record("info", if hadPending then "Resuming with a full sync…" else "Sync resumed")
 			if hadPending or not sessionReady then
 				setState("connecting", `ws://127.0.0.1:{currentPort()}`)
 				forceReconnect()
@@ -506,11 +506,16 @@ local function applied(newRevision: number, errors: { string }, kind: string, la
 		log(err)
 	end
 	send({ type = "ack", revision = newRevision, errors = errors })
-	local roundedMs = math.max(0, math.floor(latencyMs + 0.5))
+	local took = if latencyMs < 0.5 then "<1 ms" else `{math.floor(latencyMs + 0.5)} ms`
 	if #errors > 0 then
-		record("error", `{kind} r{newRevision}: {#errors} error(s) ({roundedMs} ms)`)
+		record(
+			"error",
+			`r{newRevision}: {#errors} change{if #errors == 1 then "" else "s"} failed to apply ({took})`
+		)
+	elseif kind == "Synced" then
+		record("ok", `Full sync r{newRevision}: {Apply.count()} instances in {took}`)
 	else
-		record("ok", `{kind} r{newRevision} ({Apply.count()} inst, {roundedMs} ms)`)
+		record("ok", `Synced r{newRevision} in {took}`)
 	end
 end
 

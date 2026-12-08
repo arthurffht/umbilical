@@ -1,0 +1,18 @@
+serving Skyline on ws://127.0.0.1:35661: 36 instances, ready in 58 ms (Ctrl+C to stop)
+client 1 connected (umbilical-plugin 0.5.0, place 0)
+client 1 disconnected
+client 2 connected (umbilical-plugin 0.5.0, place 0)
+revision 2: 1 updated, 0 added, 0 removed (snapshot 2 ms, 47 ms after the first change)
+revision 3: 0 updated, 2 added, 0 removed (snapshot 4 ms, 49 ms after the first change)
+revision 4: 1 updated, 0 added, 0 removed (snapshot 3 ms, 34 ms after the first change)
+revision 5: 0 updated, 0 added, 1 removed (snapshot 1 ms, 32 ms after the first change)
+revision 6: 1 updated, 0 added, 0 removed (snapshot 2 ms, 32 ms after the first change)
+warning: game.ReplicatedStorage.Shared.Track.Generated: Source is 200000 characters; Studio refuses 200000 or more, so it will not sync
+revision 7: 0 updated, 1 added, 0 removed (snapshot 7 ms, 48 ms after the first change)
+client 2 could not apply revision 7: ReplicatedStorage.Shared.Track.Generated: cannot set Source: Unable to assign property Source. Provided string length (200000) is greater than or equal to max length (200000)
+revision 8: 0 updated, 0 added, 1 removed (snapshot 1 ms, 40 ms after the first change)
+revision 9: 1 updated, 0 added, 0 removed (snapshot 2 ms, 46 ms after the first change)
+revision 10: 1 updated, 0 added, 0 removed (snapshot 3 ms, 33 ms after the first change)
+client 2 disconnected
+client 3 connected (umbilical-plugin 0.5.0, place 0)
+client 3 disconnected

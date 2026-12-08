@@ -33,7 +33,9 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
   two-way sync (9), agents and editors (10), 1.0 (11). Each phase has a measured gate; the scoreboard there defines
   "better than Rojo", now also against Roblox's own Script Sync and Studio MCP.
 - **Phase 6 (in progress on branch `phase6`, `docs/phase6.md`):** Linux x64/arm64, Windows on Arm and Intel Macs
-  (experimental: tested only on GitHub's runners, no hardware), the Rojo bug suite (`tests/rojobugs.luau`).
+  (experimental: tested only on GitHub's runners, no hardware), the Rojo bug suite (`tests/rojobugs.luau`), the
+  Studio panel redesigned on Roblox's UI styling (StyleSheet, StyleQuery) and a new README with generated pictures
+  (`scripts/screenshots.luau`, `scripts/readme-art.luau`).
 
 ## Working with the user
 - Talk to the user in Brazilian Portuguese. Code, comments, docs and commit messages are in English.
@@ -107,3 +109,16 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
   (11 of 40 calls): use `process.create`, `stdin:write`, `stdin:close`.
 - A Lune property read costs about 3.3 µs, 18 µs when it fails (no default value): read defaults once per class
   (`src/lib/tree.luau`).
+- Roblox UI styling (plugin/UI.luau): a property set from code wins over every StyleRule, and reading a property
+  returns that value, not the styled one: never set a styled property from code, and read styled values with
+  `GetStyled`. The descendant selector is `>>` (a space does not work). A StyleQuery tests the AbsoluteSize of its
+  parent; `MaxSize` is strict, `MinSize` inclusive.
+- A wrapped TextLabel with AutomaticSize Y stays one line high inside a horizontal UIListLayout whose frame has a
+  scale width, and a ScrollingFrame's UIPadding moves scale-sized children without narrowing them (measured in a
+  hidden Studio): plugin/UI.luau places such rows by hand and pads the lists, not the ScrollingFrame.
+- From a RunScript script in a visible Studio, setting `settings().Studio.Theme` or calling `CaptureFocus` crashes
+  Studio ("HardAssert (UIContext::requireUIContext not on UI thread)"); setting the theme would also change your
+  preference. The panel's `TestTheme` and `TestPort` attributes stand in for them.
+- Floating plugin widgets are top-level windows without a title (Qtitan): `scripts/screenshots.luau` finds the
+  panel's window by hiding and showing the widget. A parked, unfocused Studio sometimes keeps showing the panel as
+  it was, even after a resize: `scripts/capture-window.ps1 -Expect` checks the theme and captures again.

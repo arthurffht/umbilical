@@ -299,7 +299,11 @@ while os.clock() - started < 600 do
 			end
 			local statusDisabled = get(SERVER .. "/status")
 			local disabledClientCount = if statusDisabled then #statusDisabled.clients else -1
-			local disabledTitle = if titleLabel and titleLabel:IsA("TextLabel") then titleLabel.Text else ""
+			local statusLabel = if widget then widget:FindFirstChild("StatusValue", true) else nil
+			task.wait(0.1)
+			local disabledStatus = if statusLabel and statusLabel:IsA("TextLabel")
+				then statusLabel.Text
+				else ""
 
 			workspace:SetAttribute("UmbilicalDisableSync", nil)
 			local t1 = os.clock()
@@ -312,12 +316,13 @@ while os.clock() - started < 600 do
 			post(HARNESS .. "/report", {
 				step = step.step,
 				disabledClientCount = disabledClientCount,
-				disabledTitle = disabledTitle,
+				disabledStatus = disabledStatus,
 				reconnected = reconnected,
 				reenabledTitle = reenabledTitle,
 				pinnedPortAfterWsReset = workspace:GetAttribute("UmbilicalPort"),
 			})
 		elseif step.action == "testLayoutDivider" then
+			-- The layout follows the panel size through StyleQuery rules: read the styled values.
 			local widget = findPluginWidget()
 			if widget then
 				widget.Enabled = true
@@ -325,30 +330,54 @@ while os.clock() - started < 600 do
 			end
 			local root = if widget then widget:FindFirstChild("Root") else nil
 			local divider = if widget then widget:FindFirstChild("PaneDivider", true) else nil
-			local reconnectBtn = if widget then widget:FindFirstChild("Reconnect", true) else nil
+			local version = if widget then widget:FindFirstChild("Version", true) else nil
+			local side = if widget then widget:FindFirstChild("Side", true) else nil
+			local feed = if widget then widget:FindFirstChild("Feed", true) else nil
+			local function styled(object: Instance?, property: string): any
+				if not object then
+					return nil
+				end
+				local ok, value = pcall(function()
+					return (object :: any):GetStyled(property)
+				end)
+				return if ok then value else nil
+			end
+			local tinyVersionVisible: boolean? = nil
 			local shortVisible: boolean? = nil
+			local shortFeedVisible: boolean? = nil
 			local wideVisible: boolean? = nil
-			local narrowReconnectText = ""
-			if root and root:IsA("GuiObject") and divider and divider:IsA("GuiObject") then
+			local wideSideBySide: boolean? = nil
+			if
+				root
+				and root:IsA("GuiObject")
+				and divider
+				and side
+				and feed
+				and feed:IsA("GuiObject")
+				and side:IsA("GuiObject")
+			then
 				root.Size = UDim2.fromOffset(210, 320)
-				task.wait(0.1)
-				narrowReconnectText = if reconnectBtn and reconnectBtn:IsA("TextButton")
-					then reconnectBtn.Text
-					else ""
+				task.wait(0.15)
+				tinyVersionVisible = styled(version, "Visible")
 				root.Size = UDim2.fromOffset(300, 110)
-				task.wait(0.1)
-				shortVisible = divider.Visible
+				task.wait(0.15)
+				shortVisible = styled(divider, "Visible")
+				shortFeedVisible = styled(feed, "Visible")
 				root.Size = UDim2.fromOffset(600, 180)
-				task.wait(0.1)
-				wideVisible = divider.Visible
+				task.wait(0.15)
+				wideVisible = styled(divider, "Visible")
+				wideSideBySide = feed.AbsolutePosition.X > side.AbsolutePosition.X + 100
+					and math.abs(feed.AbsolutePosition.Y - side.AbsolutePosition.Y) < 2
 				root.Size = UDim2.fromScale(1, 1)
 				task.wait(0.05)
 			end
 			post(HARNESS .. "/report", {
 				step = step.step,
+				tinyVersionVisible = tinyVersionVisible,
 				shortVisible = shortVisible,
+				shortFeedVisible = shortFeedVisible,
 				wideVisible = wideVisible,
-				narrowReconnectText = narrowReconnectText,
+				wideSideBySide = wideSideBySide,
 			})
 		elseif step.action == "readUiState" then
 			local widget = findPluginWidget()
@@ -427,7 +456,7 @@ while os.clock() - started < 600 do
 			end
 			post(HARNESS .. "/report", {
 				step = step.step,
-				pauseBtnText = if pauseBtn and pauseBtn:IsA("TextButton") then pauseBtn.Text else "",
+				pauseBtnText = if pauseBtn then pauseBtn:GetAttribute("Label") else "",
 				statusText = if statusVal and statusVal:IsA("TextLabel") then statusVal.Text else "",
 			})
 		elseif step.action == "checkPausedAndResume" then
@@ -464,7 +493,7 @@ while os.clock() - started < 600 do
 				resumedAcked = resumedAcked,
 				sourceAfterResume = sourceAfterResume,
 				statusAfterResume = statusAfterResume,
-				pauseBtnText = if pauseBtn and pauseBtn:IsA("TextButton") then pauseBtn.Text else "",
+				pauseBtnText = if pauseBtn then pauseBtn:GetAttribute("Label") else "",
 			})
 		elseif step.action == "testHistory" then
 			local widget = findPluginWidget()
@@ -604,11 +633,14 @@ while os.clock() - started < 600 do
 			local stDisabled = get(SERVER .. "/status")
 			local disabledClientCount = if stDisabled then #stDisabled.clients else -1
 			local attrAfterConfirm = workspace:GetAttribute("UmbilicalDisableSync")
-			local btnTextWhileDisabled = if disableBtn and disableBtn:IsA("TextButton")
-				then disableBtn.Text
+			-- While sync is off, the callout offers to turn it back on.
+			task.wait(0.1)
+			local enableBtn = if widget then widget:FindFirstChild("CalloutAction", true) else nil
+			local btnTextWhileDisabled = if enableBtn and enableBtn:IsA("TextButton")
+				then enableBtn.Text
 				else ""
-			if widget and disableBtn and disableBtn:IsA("TextButton") then
-				clickButton(widget, disableBtn)
+			if widget and enableBtn and enableBtn:IsA("TextButton") then
+				clickButton(widget, enableBtn)
 			end
 			local t1 = os.clock()
 			while not ackedAt(SERVER, step.expectedRevision) and os.clock() - t1 < 12 do

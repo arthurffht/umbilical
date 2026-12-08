@@ -10,8 +10,8 @@ and the phase logs in `docs/`.
 
 ## [0.6.0] - Unreleased
 
-Every platform Rojo ships (Linux, Windows on Arm and Intel Macs are experimental), a suite of Rojo's open bugs, and
-a four times faster `serve` for large models.
+Every platform Rojo ships (Linux, Windows on Arm and Intel Macs are experimental), a suite of Rojo's open bugs, a
+four times faster `serve` for large models, and a redesigned Studio panel.
 
 ### Added
 - **Linux (x64 and arm64), Windows on Arm and Intel Macs, experimental:** `umbilical-<version>-linux-x86_64.zip`,
@@ -28,6 +28,13 @@ a four times faster `serve` for large models.
   that the server answers and matches a fresh snapshot; CI runs it for an hour on every target.
 
 ### Changed
+- **Studio plugin, redesigned:** the panel is styled by one StyleSheet (Roblox's UI styling: design tokens from
+  Studio's theme, rules with hover and press transitions) instead of colours set from code, and StyleQuery rules
+  pick its layout from its size: icon tabs in a narrow sidebar, status and details only in a short strip, details
+  beside the feed when docked wide. What needs attention is one callout with one action (Enable sync, Resume,
+  Retry, Details); icons come from Studio's BuilderIcons font, with tooltips; Activity, History and Errors are
+  segmented tabs with counts, and only the visible one is drawn. Features and settings are unchanged; "Enable Sync"
+  is now "Enable sync", and an apply quicker than a millisecond shows as "<1 ms".
 - `serve` reads the properties of model files (`.rbxm`, `.rbxmx`) about four times faster: each class's defaults
   are read once, properties the protocol cannot carry are skipped, and in binary models the properties without a
   default are probed once per class. A 10,000-part model reaches the plugin in 2.7 s instead of 10.7 s; what is

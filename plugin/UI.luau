@@ -1,8 +1,17 @@
 --!strict
--- Native Roblox Studio (Next-Gen Foundation) DockWidget UI and theme-aware toolbar button for Umbilical.
--- Uses BuilderSans typography, flat surface hierarchy separated by 1px hairline dividers, Properties-style
--- key-value rows, and responsive layout switching across Narrow Sidebar, Floating, and Wide Bottom Dock sizes
--- via UIListLayout + UIFlexItem + AutomaticSize + ScrollingFrame.
+-- The Umbilical panel in Studio (toolbar: Umbilical): sync status, server port, tree, and a feed of activity, sync
+-- history and errors.
+--
+-- Roblox's UI styling does all the drawing. One StyleSheet holds the theme as tokens (attributes, rewritten when the
+-- Studio theme changes) and the rules: hover and press states with transitions, and corners, strokes, paddings and
+-- layouts as pseudo-instances. StyleQuery rules on Root adapt the layout to the panel's size: Tiny (a narrow sidebar),
+-- Short (a strip: status and details only) and Wide (a bottom dock: details and feed side by side).
+--
+-- Lua builds the instances, sets texts, and switches state tags (`u-text-ok`, `u-selected`...). It never sets a styled
+-- property: a property set on an instance wins over every style. Styled values read back unchanged through the
+-- property; `GuiObject:GetStyled(name)` returns the value in use.
+
+local TextService = game:GetService("TextService")
 
 local UI = {}
 
@@ -68,1110 +77,1585 @@ export type Handle = {
 local ICON_DARK = "rbxasset://textures/Umbilical/icon-dark.png"
 local ICON_LIGHT = "rbxasset://textures/Umbilical/icon-light.png"
 
-local FONT_REGULAR = Font.new("rbxasset://fonts/families/BuilderSans.json", Enum.FontWeight.Regular)
-local FONT_MEDIUM = Font.new("rbxasset://fonts/families/BuilderSans.json", Enum.FontWeight.Medium)
-local FONT_BOLD = Font.new("rbxasset://fonts/families/BuilderSans.json", Enum.FontWeight.Bold)
-local FONT_MONO = Font.fromEnum(Enum.Font.RobotoMono)
-
--- Studio Foundation semantic accents (calibrated for Dark and Light contrast).
-local STATUS_DARK: { [string]: { label: string, color: Color3 } } = {
-	connected = { label = "In Sync", color = Color3.fromRGB(52, 211, 153) },
-	busy = { label = "Running", color = Color3.fromRGB(96, 165, 250) },
-	paused = { label = "Paused", color = Color3.fromRGB(251, 191, 36) },
-	connecting = { label = "Waiting", color = Color3.fromRGB(251, 191, 36) },
-	refused = { label = "Refused", color = Color3.fromRGB(248, 113, 113) },
-	disabled = { label = "Off", color = Color3.fromRGB(148, 163, 184) },
+local SANS = "rbxasset://fonts/families/BuilderSans.json"
+local MONO = "rbxasset://fonts/families/BuilderMono.json"
+-- Studio's own icon font (Foundation): glyphs are ligatures of kebab-case names. The asset is the same font from the
+-- Creator Store, for a Studio whose packages moved; without either, the icons fall back to text.
+local ICON_FONTS = {
+	"rbxasset://LuaPackages/Packages/_Index/BuilderIcons/BuilderIcons/BuilderIcons.json",
+	"rbxassetid://72005736572569",
+}
+local ICON_FALLBACK: { [string]: string } = {
+	["pause-large"] = "❚❚",
+	["play-large"] = "▶",
+	["arrow-rotate-right"] = "↻",
+	["trash-can"] = "✕",
+	["pin"] = "•",
+	["circle-check"] = "✓",
+	["circle-x"] = "✕",
+	["circle-i"] = "i",
+	["triangle-exclamation"] = "!",
+	["chain-link-slash"] = "○",
+	["clock"] = "◷",
+	["list-bulleted"] = "≡",
+	["chevron-small-right"] = "▸",
+	["chevron-small-down"] = "▾",
+	["middle-dot"] = "·",
 }
 
-local STATUS_LIGHT: { [string]: { label: string, color: Color3 } } = {
-	connected = { label = "In Sync", color = Color3.fromRGB(16, 138, 86) },
-	busy = { label = "Running", color = Color3.fromRGB(37, 99, 235) },
-	paused = { label = "Paused", color = Color3.fromRGB(194, 110, 10) },
-	connecting = { label = "Waiting", color = Color3.fromRGB(194, 110, 10) },
-	refused = { label = "Refused", color = Color3.fromRGB(210, 48, 48) },
-	disabled = { label = "Off", color = Color3.fromRGB(100, 116, 139) },
+type Tone = "ok" | "info" | "warn" | "err" | "off" | "muted"
+
+local STATE_TONE: { [State]: Tone } = {
+	connected = "ok",
+	busy = "info",
+	paused = "warn",
+	connecting = "warn",
+	refused = "err",
+	disabled = "off",
 }
 
-local FOCUS_RING_COLOR = Color3.fromRGB(59, 130, 246)
+local STATUS_DARK = {
+	ok = Color3.fromRGB(52, 211, 153),
+	info = Color3.fromRGB(96, 165, 250),
+	warn = Color3.fromRGB(251, 191, 36),
+	err = Color3.fromRGB(248, 113, 113),
+	off = Color3.fromRGB(148, 163, 184),
+	accent = Color3.fromRGB(77, 148, 255),
+}
 
-local function corner(parent: Instance, radius: number)
-	local c = Instance.new("UICorner")
-	c.CornerRadius = UDim.new(0, radius)
-	c.Parent = parent
+local STATUS_LIGHT = {
+	ok = Color3.fromRGB(16, 138, 86),
+	info = Color3.fromRGB(37, 99, 235),
+	warn = Color3.fromRGB(194, 110, 10),
+	err = Color3.fromRGB(210, 48, 48),
+	off = Color3.fromRGB(100, 116, 139),
+	accent = Color3.fromRGB(0, 102, 221),
+}
+
+-- Design tokens from a Studio theme (the live one, or the one a test asks for with the widget's TestTheme attribute:
+-- setting settings().Studio.Theme from a RunScript script crashes Studio, and would change your preference).
+local function themeTokens(override: string?): ({ [string]: Color3 }, boolean)
+	local studio = settings().Studio :: any
+	local theme = studio.Theme
+	if override then
+		for _, candidate in studio:GetAvailableThemes() do
+			if candidate.Name == override then
+				theme = candidate
+			end
+		end
+	end
+	local bg: Color3 = theme:GetColor(Enum.StudioStyleGuideColor.MainBackground)
+	local text: Color3 = theme:GetColor(Enum.StudioStyleGuideColor.MainText)
+	local input: Color3 = theme:GetColor(Enum.StudioStyleGuideColor.InputFieldBackground)
+	local dark = (bg.R * 0.299 + bg.G * 0.587 + bg.B * 0.114) < 0.5
+	local s = if dark then STATUS_DARK else STATUS_LIGHT
+	local white = Color3.new(1, 1, 1)
+	local function soft(c: Color3, amount: number): Color3
+		return c:Lerp(bg, if dark then amount else amount + 0.04)
+	end
+	return {
+		Bg = bg,
+		Surface = bg:Lerp(text, if dark then 0.035 else 0.03),
+		Raised = bg:Lerp(text, if dark then 0.075 else 0.055),
+		Hover = bg:Lerp(text, if dark then 0.12 else 0.09),
+		Press = bg:Lerp(text, if dark then 0.17 else 0.13),
+		Border = bg:Lerp(text, if dark then 0.14 else 0.15),
+		Text = text,
+		Muted = text:Lerp(bg, if dark then 0.36 else 0.4),
+		Faint = text:Lerp(bg, if dark then 0.55 else 0.56),
+		Input = input,
+		Accent = s.accent,
+		AccentHover = s.accent:Lerp(white, 0.14),
+		AccentPress = s.accent:Lerp(Color3.new(0, 0, 0), 0.12),
+		OnAccent = white,
+		Ok = s.ok,
+		Info = s.info,
+		Warn = s.warn,
+		Err = s.err,
+		Off = s.off,
+		ErrHover = s.err:Lerp(white, 0.12),
+		OkSoft = soft(s.ok, 0.86),
+		InfoSoft = soft(s.info, 0.86),
+		WarnSoft = soft(s.warn, 0.86),
+		ErrSoft = soft(s.err, 0.86),
+		OffSoft = soft(s.off, 0.86),
+		WarnSoftHover = soft(s.warn, 0.78),
+		ErrSoftHover = soft(s.err, 0.78),
+		Tooltip = text,
+		TooltipText = bg,
+	},
+		dark
 end
 
-local function stroke(parent: Instance, thickness: number): UIStroke
-	local s = Instance.new("UIStroke")
-	s.Thickness = thickness
-	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	s.Parent = parent
-	return s
+-- The style sheet ---------------------------------------------------------------------------------------------------
+
+type Spec = {
+	sel: string,
+	props: { [string]: any },
+	priority: number?,
+	transitions: { [string]: TweenInfo }?,
+	children: { Spec }?,
+}
+
+local FAST = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local FADE = { BackgroundColor3 = FAST, BackgroundTransparency = FAST, TextColor3 = FAST }
+local BG = { BackgroundColor3 = FAST }
+
+local function px(n: number): UDim
+	return UDim.new(0, n)
 end
 
-local function padding(parent: Instance, top: number, right: number, bottom: number, left: number): UIPadding
-	local p = Instance.new("UIPadding")
-	p.PaddingTop = UDim.new(0, top)
-	p.PaddingRight = UDim.new(0, right)
-	p.PaddingBottom = UDim.new(0, bottom)
-	p.PaddingLeft = UDim.new(0, left)
-	p.Parent = parent
-	return p
+local function pad(top: number, right: number, bottom: number, left: number): { [string]: any }
+	return {
+		PaddingTop = px(top),
+		PaddingRight = px(right),
+		PaddingBottom = px(bottom),
+		PaddingLeft = px(left),
+	}
 end
 
-local function flex(parent: Instance, mode: Enum.UIFlexMode): UIFlexItem
-	local f = Instance.new("UIFlexItem")
-	f.FlexMode = mode
-	f.Parent = parent
-	return f
+local function list(direction: Enum.FillDirection, gap: number, extra: { [string]: any }?): { [string]: any }
+	local props: { [string]: any } = {
+		FillDirection = direction,
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		Padding = px(gap),
+	}
+	if direction == Enum.FillDirection.Horizontal then
+		props.VerticalAlignment = Enum.VerticalAlignment.Center
+	end
+	if extra then
+		for key, value in extra do
+			props[key] = value
+		end
+	end
+	return props
 end
 
-local function divider(parent: Instance, order: number, vertical: boolean?): Frame
-	local d = Instance.new("Frame")
-	d.Name = if vertical then "VDivider" else "Divider"
-	d.LayoutOrder = order
-	d.Size = if vertical then UDim2.new(0, 1, 1, 0) else UDim2.new(1, 0, 0, 1)
-	d.BorderSizePixel = 0
-	d.Parent = parent
-	flex(d, Enum.UIFlexMode.None)
-	return d
+local H = Enum.FillDirection.Horizontal
+local V = Enum.FillDirection.Vertical
+local FILL = { FlexMode = Enum.UIFlexMode.Fill }
+local ROUND = { CornerRadius = UDim.new(1, 0) }
+
+-- Rule priorities: classes 0, the icon font 1, components 2, and `level` above them (variants 1, states 2, a variant's
+-- state 3...); size queries 10 and up. Rules of equal priority must not set the same property of one instance.
+local function r(
+	sel: string,
+	props: { [string]: any }?,
+	level: number?,
+	transitions: { [string]: TweenInfo }?
+): Spec
+	return { sel = sel, props = props or {}, priority = 2 + (level or 0), transitions = transitions }
 end
 
-local function createInspectorRow(
-	parent: Instance,
+local function base(
+	sel: string,
+	priority: number,
+	props: { [string]: any },
+	transitions: { [string]: TweenInfo }?
+): Spec
+	return { sel = sel, props = props, priority = priority, transitions = transitions }
+end
+
+local function query(name: string, priority: number, children: { Spec }): Spec
+	for _, child in children do
+		child.priority = priority
+	end
+	return { sel = "@" .. name, props = {}, priority = priority, children = children }
+end
+
+local function toneRules(): { Spec }
+	local out: { Spec } = {}
+	for _, tone in { "ok", "info", "warn", "err", "off" } do
+		local token = "$" .. string.upper(string.sub(tone, 1, 1)) .. string.sub(tone, 2)
+		table.insert(out, r(`.u-text-{tone}`, { TextColor3 = token }, 1))
+		table.insert(out, r(`.u-fill-{tone}`, { BackgroundColor3 = token }, 1))
+		table.insert(out, r(`.u-fill-{tone}::UIStroke`, { Color = token }, 1))
+		table.insert(out, r(`#Diagnostics.u-callout-{tone}`, { BackgroundColor3 = token .. "Soft" }, 1))
+		table.insert(out, r(`#Diagnostics.u-callout-{tone} >> #CalloutIcon`, { TextColor3 = token }, 1))
+	end
+	table.insert(out, r(".u-text-muted", { TextColor3 = "$Muted" }, 1))
+	return out
+end
+
+local function sheetSpecs(): { Spec }
+	local specs: { Spec } = {
+		-- Classes
+		base("Frame", 0, { BackgroundTransparency = 1, BorderSizePixel = 0 }),
+		base("ScrollingFrame", 0, {
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			CanvasSize = UDim2.new(),
+			AutomaticCanvasSize = Enum.AutomaticSize.Y,
+			ScrollingDirection = Enum.ScrollingDirection.Y,
+			ScrollBarThickness = 4,
+			ScrollBarImageColor3 = "$Faint",
+			ScrollBarImageTransparency = 0.25,
+			VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar,
+		}),
+		base("TextLabel", 0, {
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			FontFace = "$Sans",
+			TextSize = 12,
+			TextColor3 = "$Text",
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+		}),
+		base("TextButton", 0, {
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			AutoButtonColor = false,
+			FontFace = "$Medium",
+			TextSize = 12,
+			TextColor3 = "$Text",
+		}, FADE),
+		base("TextBox", 0, {
+			BorderSizePixel = 0,
+			BackgroundColor3 = "$Input",
+			FontFace = "$Mono",
+			TextSize = 12,
+			TextColor3 = "$Text",
+			PlaceholderColor3 = "$Faint",
+		}),
+		base(".u-icon", 1, {
+			FontFace = "$Icon",
+			TextSize = 16,
+			Size = UDim2.fromOffset(16, 16),
+			TextXAlignment = Enum.TextXAlignment.Center,
+			TextTruncate = Enum.TextTruncate.None,
+		}),
+
+		-- Frame of the panel
+		r("#Root", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 0, BackgroundColor3 = "$Bg" }),
+		r("#Main", { Size = UDim2.fromScale(1, 1) }),
+		r("#Main::UIListLayout", list(V, 0)),
+		r(
+			".u-divider",
+			{ Size = UDim2.new(1, 0, 0, 1), BackgroundTransparency = 0, BackgroundColor3 = "$Border" }
+		),
+
+		-- Header: status dot, project and status, icon buttons
+		r(
+			"#Header",
+			{ Size = UDim2.new(1, 0, 0, 48), BackgroundTransparency = 0, BackgroundColor3 = "$Surface" }
+		),
+		r("#Header::UIListLayout", list(H, 10)),
+		r("#Header::UIPadding", pad(0, 8, 0, 14)),
+		r("#StatusDot", { Size = UDim2.fromOffset(9, 9), BackgroundTransparency = 0 }, nil, BG),
+		r("#StatusDot::UICorner", ROUND),
+		r("#StatusDot::UIStroke", { Thickness = 3, Transparency = 0.72 }),
+		r("#Titles", { Size = UDim2.new(0, 0, 1, 0) }),
+		r("#Titles::UIFlexItem", FILL),
+		r("#Titles::UIListLayout", list(V, 1, { VerticalAlignment = Enum.VerticalAlignment.Center })),
+		r("#ProjectTitle", { Size = UDim2.new(1, 0, 0, 18), FontFace = "$Bold", TextSize = 14 }),
+		r("#StatusValue", { Size = UDim2.new(1, 0, 0, 15), TextColor3 = "$Muted" }, nil, FADE),
+		r("#HeaderActions", { AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.new(0, 0, 1, 0) }),
+		r("#HeaderActions::UIListLayout", list(H, 2)),
+		r(".u-icon-btn", {
+			Size = UDim2.fromOffset(28, 28),
+			FontFace = "$Icon",
+			TextSize = 16,
+			TextColor3 = "$Muted",
+			BackgroundColor3 = "$Hover",
+		}, nil, FADE),
+		r(".u-icon-btn::UICorner", { CornerRadius = px(6) }),
+		r(".u-icon-btn.u-small", { Size = UDim2.fromOffset(24, 24), TextSize = 14 }, 1),
+		r(".u-icon-btn:Hover", { BackgroundTransparency = 0, TextColor3 = "$Text" }, 2),
+		r(
+			".u-icon-btn:Press",
+			{ BackgroundTransparency = 0, BackgroundColor3 = "$Press", TextColor3 = "$Text" },
+			3
+		),
+
+		-- Callout: what needs attention, with its action
+		r("#Diagnostics", {
+			Size = UDim2.new(1, 0, 0, 0),
+			AutomaticSize = Enum.AutomaticSize.Y,
+			BackgroundTransparency = 0,
+		}, nil, BG),
+		-- No UIListLayout here: a wrapped label with AutomaticSize Y in a horizontal list whose width is a scale stays
+		-- one line high (measured in Studio), so the parts are placed by hand and the message wraps under itself.
+		-- fitCallout() sets #Message's width: what the icon and the action leave.
+		r("#Diagnostics::UIPadding", pad(10, 10, 6, 14)),
+		r("#CalloutIcon", { Position = UDim2.fromOffset(0, -1) }),
+		r("#CalloutAction", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, -4) }),
+		r("#Message", {
+			Position = UDim2.fromOffset(24, 0),
+			AutomaticSize = Enum.AutomaticSize.Y,
+			TextWrapped = true,
+			TextTruncate = Enum.TextTruncate.None,
+			LineHeight = 1,
+		}),
+
+		-- Buttons
+		r(".u-btn", {
+			AutomaticSize = Enum.AutomaticSize.X,
+			Size = UDim2.fromOffset(0, 24),
+			BackgroundTransparency = 0,
+			BackgroundColor3 = "$Raised",
+		}, nil, FADE),
+		r(".u-btn::UICorner", { CornerRadius = px(5) }),
+		r(".u-btn::UIStroke", { Color = "$Border", ApplyStrokeMode = Enum.ApplyStrokeMode.Border }),
+		r(".u-btn::UIPadding", pad(0, 10, 0, 10)),
+		r(".u-btn.u-small", { Size = UDim2.fromOffset(0, 22), TextSize = 11 }, 1),
+		r(".u-btn.u-primary", { BackgroundColor3 = "$Accent", TextColor3 = "$OnAccent" }, 1),
+		r(".u-btn.u-primary::UIStroke", { Color = "$Accent" }, 1),
+		r(".u-btn.u-danger", { BackgroundColor3 = "$Err", TextColor3 = "$OnAccent" }, 1),
+		r(".u-btn.u-danger::UIStroke", { Color = "$Err" }, 1),
+		r(".u-btn:Hover", { BackgroundColor3 = "$Hover" }, 2),
+		r(".u-btn:Press", { BackgroundColor3 = "$Press" }, 3),
+		r(".u-btn.u-primary:Hover", { BackgroundColor3 = "$AccentHover" }, 4),
+		r(".u-btn.u-primary:Press", { BackgroundColor3 = "$AccentPress" }, 5),
+		r(".u-btn.u-danger:Hover", { BackgroundColor3 = "$ErrHover" }, 4),
+		r(".u-link", {
+			AutomaticSize = Enum.AutomaticSize.X,
+			Size = UDim2.new(0, 0, 1, 0),
+			TextColor3 = "$Muted",
+			TextSize = 11,
+		}),
+		r(".u-link:Hover", { TextColor3 = "$Text" }, 2),
+
+		-- Body: details beside or above the feed
+		r("#Body", { Size = UDim2.new(1, 0, 0, 0) }),
+		r("#Body::UIFlexItem", FILL),
+		r("#Body::UIListLayout", list(V, 0, { VerticalAlignment = Enum.VerticalAlignment.Top })),
+		r("#Side", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y }),
+		r("#Side::UIFlexItem", { FlexMode = Enum.UIFlexMode.Shrink }),
+		r("#Side::UIListLayout", list(V, 0)),
+		r("#Side::UIPadding", pad(6, 0, 6, 0)),
+		r("#Details", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y }),
+		r("#Details::UIListLayout", list(V, 0)),
+		r(".u-row", { Size = UDim2.new(1, 0, 0, 28) }),
+		r(".u-row::UIListLayout", list(H, 8)),
+		r(".u-row::UIPadding", pad(0, 10, 0, 14)),
+		r(".u-key", { Size = UDim2.new(0, 64, 1, 0), TextColor3 = "$Muted" }),
+		r(".u-value", { Size = UDim2.new(0, 0, 1, 0) }),
+		r(".u-value::UIFlexItem", FILL),
+		r("#PortValue::UIListLayout", list(H, 4)),
+		r("#HostPrefix", {
+			AutomaticSize = Enum.AutomaticSize.X,
+			Size = UDim2.new(0, 0, 1, 0),
+			FontFace = "$Mono",
+			TextColor3 = "$Faint",
+			TextTruncate = Enum.TextTruncate.None,
+		}),
+		r("#PortInput", { Size = UDim2.fromOffset(60, 22), TextXAlignment = Enum.TextXAlignment.Left }),
+		r("#PortInput::UICorner", { CornerRadius = px(4) }),
+		r(
+			"#PortInput::UIStroke",
+			{ Color = "$Border", ApplyStrokeMode = Enum.ApplyStrokeMode.Border },
+			nil,
+			{
+				Color = FAST,
+			}
+		),
+		r("#PortInput::UIPadding", pad(0, 6, 0, 6)),
+		r("#PortInput.u-focused::UIStroke", { Color = "$Accent" }, 1),
+		r("#PortInput.u-invalid::UIStroke", { Color = "$Err" }, 1),
+		r("#PortInput.u-locked", { BackgroundTransparency = 1, TextColor3 = "$Muted" }, 1),
+		r("#PortInput.u-locked::UIStroke", { Transparency = 1 }, 1),
+		r("#PortInput.u-locked::UIPadding", pad(0, 0, 0, 0), 1),
+		r("#Pinned", {
+			AutomaticSize = Enum.AutomaticSize.X,
+			Size = UDim2.fromOffset(0, 20),
+			BackgroundTransparency = 0,
+			BackgroundColor3 = "$Raised",
+		}),
+		r("#Pinned::UICorner", ROUND),
+		r("#Pinned::UIPadding", pad(0, 7, 0, 5)),
+		r("#Pinned::UIListLayout", list(H, 3)),
+		r("#PinIcon", { Size = UDim2.fromOffset(12, 12), TextSize = 12, TextColor3 = "$Muted" }),
+		r("#PinText", {
+			AutomaticSize = Enum.AutomaticSize.X,
+			Size = UDim2.new(0, 0, 1, 0),
+			FontFace = "$Medium",
+			TextSize = 11,
+			TextColor3 = "$Muted",
+			TextTruncate = Enum.TextTruncate.None,
+		}),
+		r(".u-hint-row", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y }),
+		r(".u-hint-row::UIPadding", pad(0, 10, 4, 86)),
+		r(".u-hint", {
+			Size = UDim2.new(1, 0, 0, 0),
+			AutomaticSize = Enum.AutomaticSize.Y,
+			TextWrapped = true,
+			TextTruncate = Enum.TextTruncate.None,
+			TextSize = 11,
+			TextColor3 = "$Muted",
+		}),
+		r(
+			"#PaneDivider",
+			{ Size = UDim2.new(1, 0, 0, 1), BackgroundTransparency = 0, BackgroundColor3 = "$Border" }
+		),
+
+		-- Feed: segmented tabs over one scrolling list
+		r("#Feed", { Size = UDim2.new(1, 0, 0, 0), ClipsDescendants = true }),
+		r("#Feed::UIFlexItem", FILL),
+		r("#Feed::UIListLayout", list(V, 0)),
+		r("#FeedHeader", { Size = UDim2.new(1, 0, 0, 38) }),
+		r("#FeedHeader::UIListLayout", list(H, 6)),
+		r("#FeedHeader::UIPadding", pad(0, 8, 0, 10)),
+		r("#Segment", {
+			AutomaticSize = Enum.AutomaticSize.X,
+			Size = UDim2.fromOffset(0, 26),
+			BackgroundTransparency = 0,
+			BackgroundColor3 = "$Surface",
+		}),
+		r("#Segment::UICorner", { CornerRadius = px(7) }),
+		r("#Segment::UIStroke", { Color = "$Border", Transparency = 0.3 }),
+		r("#Segment::UIPadding", pad(2, 2, 2, 2)),
+		r("#Segment::UIListLayout", list(H, 2)),
+		r(".u-tab", {
+			AutomaticSize = Enum.AutomaticSize.X,
+			Size = UDim2.new(0, 0, 1, 0),
+			BackgroundColor3 = "$Raised",
+		}, nil, FADE),
+		r(".u-tab::UICorner", { CornerRadius = px(5) }),
+		r(".u-tab::UIPadding", pad(0, 8, 0, 8)),
+		r(".u-tab::UIListLayout", list(H, 5)),
+		r(".u-tab.u-selected", { BackgroundTransparency = 0 }, 1),
+		r(".u-tab.u-selected::UIShadow", {
+			BlurRadius = px(3),
+			Offset = UDim2.fromOffset(0, 1),
+			Color = Color3.new(0, 0, 0),
+			Transparency = 0.82,
+		}, 1),
+		r(".u-tab-label", {
+			AutomaticSize = Enum.AutomaticSize.X,
+			Size = UDim2.new(0, 0, 1, 0),
+			FontFace = "$Medium",
+			TextColor3 = "$Muted",
+			TextTruncate = Enum.TextTruncate.None,
+		}, nil, FADE),
+		r(
+			".u-tab-icon",
+			{ Size = UDim2.fromOffset(14, 14), TextSize = 14, TextColor3 = "$Muted", Visible = false }
+		),
+		r(".u-tab:Hover >> .u-tab-label", { TextColor3 = "$Text" }, 2),
+		r(".u-tab:Hover >> .u-tab-icon", { TextColor3 = "$Text" }, 2),
+		r(".u-tab.u-selected >> .u-tab-label", { TextColor3 = "$Text" }, 1),
+		r(".u-tab.u-selected >> .u-tab-icon", { TextColor3 = "$Text" }, 1),
+		r(".u-count", {
+			AutomaticSize = Enum.AutomaticSize.X,
+			Size = UDim2.fromOffset(0, 16),
+			BackgroundTransparency = 0,
+			BackgroundColor3 = "$Hover",
+			FontFace = "$Medium",
+			TextSize = 10,
+			TextColor3 = "$Muted",
+			TextXAlignment = Enum.TextXAlignment.Center,
+			TextTruncate = Enum.TextTruncate.None,
+		}),
+		r(".u-count::UICorner", ROUND),
+		r(".u-count::UIPadding", pad(0, 5, 0, 5)),
+		r(".u-count.u-count-err", { BackgroundColor3 = "$Err", TextColor3 = "$OnAccent" }, 1),
+		r("#FeedSpacer", { Size = UDim2.new(0, 0, 1, 0) }),
+		r("#FeedSpacer::UIFlexItem", FILL),
+		r("#ActivityScroll", { Size = UDim2.new(1, 0, 0, 0) }),
+		r("#ActivityScroll::UIFlexItem", FILL),
+		-- A ScrollingFrame's UIPadding moves its children but does not narrow them (a list at scale 1 overflowed by
+		-- the padding and the scroll bar, measured in Studio): the lists pad themselves, 4 px more on the right for
+		-- the scroll bar.
+		r(".u-list", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y }),
+		r(".u-list::UIPadding", pad(0, 12, 8, 10)),
+		r(".u-list::UIListLayout", list(V, 2)),
+		r("#ErrorsList::UIListLayout", list(V, 6), 1),
+
+		-- Activity rows
+		r(".u-act-row", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y }),
+		-- Placed by hand, not by a horizontal UIListLayout, so long messages wrap (see #Diagnostics).
+		r(".u-act-row::UIPadding", pad(2, 0, 2, 4)),
+		r(".u-time", {
+			Size = UDim2.fromOffset(50, 16),
+			FontFace = "$Mono",
+			TextSize = 11,
+			TextColor3 = "$Faint",
+			TextTruncate = Enum.TextTruncate.None,
+		}),
+		r(".u-act-icon", {
+			Position = UDim2.fromOffset(56, 0),
+			Size = UDim2.fromOffset(14, 16),
+			TextSize = 14,
+			TextColor3 = "$Faint",
+		}),
+		r(".u-act-msg", {
+			Position = UDim2.fromOffset(76, 1),
+			Size = UDim2.new(1, -76, 0, 0),
+			AutomaticSize = Enum.AutomaticSize.Y,
+			TextWrapped = true,
+			TextTruncate = Enum.TextTruncate.None,
+			LineHeight = 1,
+		}),
+
+		-- History rows
+		r(".u-hist-row", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y }),
+		r(".u-hist-row::UIListLayout", list(V, 0)),
+		r(".u-hist-header", { Size = UDim2.new(1, 0, 0, 24), BackgroundColor3 = "$Hover" }),
+		r(".u-hist-header::UICorner", { CornerRadius = px(5) }),
+		r(".u-hist-header::UIListLayout", list(H, 6)),
+		r(".u-hist-header::UIPadding", pad(0, 6, 0, 2)),
+		r(".u-hist-header:Hover", { BackgroundTransparency = 0.4 }, 2),
+		r(".u-chevron", { Size = UDim2.fromOffset(14, 14), TextSize = 14, TextColor3 = "$Faint" }),
+		r(".u-rev", {
+			AutomaticSize = Enum.AutomaticSize.X,
+			Size = UDim2.new(0, 0, 1, 0),
+			FontFace = "$Mono",
+			TextSize = 11,
+			TextTruncate = Enum.TextTruncate.None,
+		}),
+		r(".u-changes", { Size = UDim2.new(0, 0, 1, 0), FontFace = "$Mono", TextSize = 11 }),
+		r(".u-changes::UIFlexItem", FILL),
+		r(".u-meta", {
+			AutomaticSize = Enum.AutomaticSize.X,
+			Size = UDim2.new(0, 0, 1, 0),
+			FontFace = "$Mono",
+			TextSize = 11,
+			TextColor3 = "$Faint",
+			TextTruncate = Enum.TextTruncate.None,
+		}),
+		r(".u-paths", {
+			Size = UDim2.new(1, 0, 0, 0),
+			AutomaticSize = Enum.AutomaticSize.Y,
+			FontFace = "$Mono",
+			TextSize = 11,
+			TextColor3 = "$Muted",
+			TextWrapped = true,
+			TextTruncate = Enum.TextTruncate.None,
+			TextYAlignment = Enum.TextYAlignment.Top,
+			LineHeight = 1,
+		}),
+		r(".u-paths::UIPadding", pad(2, 4, 8, 22)),
+
+		-- Error rows: click to select the instance
+		r(".u-err-row", {
+			Size = UDim2.new(1, 0, 0, 0),
+			AutomaticSize = Enum.AutomaticSize.Y,
+			BackgroundTransparency = 0,
+			BackgroundColor3 = "$ErrSoft",
+		}, nil, FADE),
+		r(".u-err-row::UICorner", { CornerRadius = px(6) }),
+		r(".u-err-row::UIPadding", pad(8, 10, 8, 10)),
+		r(".u-err-row::UIListLayout", list(V, 3)),
+		r(".u-err-row.u-warnish", { BackgroundColor3 = "$WarnSoft" }, 1),
+		r(".u-err-row:Hover", { BackgroundColor3 = "$ErrSoftHover" }, 2),
+		r(".u-err-row.u-warnish:Hover", { BackgroundColor3 = "$WarnSoftHover" }, 3),
+		r(".u-err-msg", {
+			Size = UDim2.new(1, 0, 0, 0),
+			AutomaticSize = Enum.AutomaticSize.Y,
+			TextWrapped = true,
+			TextTruncate = Enum.TextTruncate.None,
+			LineHeight = 1,
+		}),
+		r(".u-err-hint", {
+			Size = UDim2.new(1, 0, 0, 0),
+			AutomaticSize = Enum.AutomaticSize.Y,
+			TextWrapped = true,
+			TextTruncate = Enum.TextTruncate.None,
+			FontFace = "$Mono",
+			TextSize = 10,
+			TextColor3 = "$Err",
+		}),
+		r(".u-err-row.u-warnish >> .u-err-hint", { TextColor3 = "$Warn" }, 1),
+
+		-- Empty states
+		r(".u-empty", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y }),
+		r(".u-empty::UIListLayout", list(V, 6, { HorizontalAlignment = Enum.HorizontalAlignment.Center })),
+		r(".u-empty::UIPadding", pad(18, 12, 18, 12)),
+		r(".u-empty-icon", { Size = UDim2.fromOffset(22, 22), TextSize = 22, TextColor3 = "$Faint" }),
+		r(".u-empty-text", {
+			Size = UDim2.new(1, 0, 0, 0),
+			AutomaticSize = Enum.AutomaticSize.Y,
+			TextWrapped = true,
+			TextTruncate = Enum.TextTruncate.None,
+			TextXAlignment = Enum.TextXAlignment.Center,
+			TextColor3 = "$Muted",
+		}),
+
+		-- Footer: version, and the quiet switch that turns sync off for this place
+		r("#Footer", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y }),
+		r("#Footer::UIListLayout", list(V, 0)),
+		r("#FooterMain", { Size = UDim2.new(1, 0, 0, 28) }),
+		r("#FooterMain::UIListLayout", list(H, 6)),
+		r("#FooterMain::UIPadding", pad(0, 10, 0, 14)),
+		r("#Version", {
+			AutomaticSize = Enum.AutomaticSize.X,
+			Size = UDim2.new(0, 0, 1, 0),
+			FontFace = "$Mono",
+			TextSize = 11,
+			TextColor3 = "$Faint",
+			TextTruncate = Enum.TextTruncate.None,
+		}),
+		r("#FooterSpacer", { Size = UDim2.new(0, 0, 1, 0) }),
+		r("#FooterSpacer::UIFlexItem", FILL),
+		r("#DisableConfirmRow", {
+			Size = UDim2.new(1, 0, 0, 0),
+			AutomaticSize = Enum.AutomaticSize.Y,
+			BackgroundTransparency = 0,
+			BackgroundColor3 = "$ErrSoft",
+		}),
+		r("#DisableConfirmRow::UIListLayout", list(H, 6, { Wraps = true })),
+		r("#DisableConfirmRow::UIPadding", pad(6, 10, 6, 14)),
+		r("#ConfirmLabel", {
+			AutomaticSize = Enum.AutomaticSize.X,
+			Size = UDim2.fromOffset(0, 22),
+			TextTruncate = Enum.TextTruncate.None,
+		}),
+
+		-- Tooltip for icon buttons
+		r("#Tooltip", {
+			AutomaticSize = Enum.AutomaticSize.XY,
+			BackgroundTransparency = 0,
+			BackgroundColor3 = "$Tooltip",
+			TextColor3 = "$TooltipText",
+			FontFace = "$Medium",
+			TextSize = 11,
+			TextTruncate = Enum.TextTruncate.None,
+			ZIndex = 20,
+		}),
+		r("#Tooltip::UICorner", { CornerRadius = px(4) }),
+		r("#Tooltip::UIPadding", pad(4, 7, 4, 7)),
+		r("#Tooltip::UIShadow", {
+			BlurRadius = px(6),
+			Offset = UDim2.fromOffset(0, 2),
+			Color = Color3.new(0, 0, 0),
+			Transparency = 0.7,
+		}),
+
+		-- Sizes. Tiny: a narrow sidebar. Short: a strip, status and details only. Wide: details beside the feed.
+		query("Tiny", 10, {
+			r(">> #Version", { Visible = false }),
+			r(">> #HostPrefix", { Visible = false }),
+			r(">> #PinText", { Visible = false }),
+			r(">> .u-key", { Size = UDim2.new(0, 46, 1, 0), TextSize = 11 }),
+			r(">> .u-hint-row::UIPadding", pad(0, 10, 4, 68)),
+			r(">> .u-tab-label", { Visible = false }),
+			r(">> .u-tab-icon", { Visible = true }),
+			r(">> .u-tab::UIPadding", pad(0, 6, 0, 6)),
+			r(">> .u-time", { Visible = false }),
+			r(">> .u-act-icon", { Position = UDim2.fromOffset(0, 0) }),
+			r(">> .u-act-msg", { Position = UDim2.fromOffset(20, 1), Size = UDim2.new(1, -20, 0, 0) }),
+			r(">> .u-meta", { Visible = false }),
+			r(">> #Header::UIPadding", pad(0, 6, 0, 12)),
+		}),
+		query("Short", 11, {
+			r(">> #PaneDivider", { Visible = false }),
+			r(">> #Feed", { Visible = false }),
+			r(">> #Side::UIFlexItem", FILL),
+			r(">> #Side", { AutomaticSize = Enum.AutomaticSize.None }),
+		}),
+		query("Wide", 12, {
+			r(">> #Body::UIListLayout", list(H, 0, { VerticalAlignment = Enum.VerticalAlignment.Top })),
+			r(">> #Side", { Size = UDim2.new(0, 280, 1, 0), AutomaticSize = Enum.AutomaticSize.None }),
+			r(">> #Side::UIFlexItem", { FlexMode = Enum.UIFlexMode.None }),
+			r(">> #PaneDivider", { Size = UDim2.new(0, 1, 1, 0) }),
+			r(">> #Feed", { Size = UDim2.new(0, 0, 1, 0) }),
+		}),
+	}
+	for _, spec in toneRules() do
+		table.insert(specs, spec)
+	end
+	return specs
+end
+
+local function buildRules(parent: Instance, specs: { Spec })
+	for _, spec in specs do
+		local rule = Instance.new("StyleRule")
+		rule.Selector = spec.sel
+		if spec.priority then
+			rule.Priority = spec.priority
+		end
+		rule:SetProperties(spec.props)
+		if spec.transitions then
+			for property, info in spec.transitions do
+				rule:SetPropertyTransition(property, info)
+			end
+		end
+		rule.Parent = parent
+		if rule.SelectorError ~= "" then
+			warn(`[Umbilical] style rule {spec.sel}: {rule.SelectorError}`)
+		end
+		if spec.children then
+			buildRules(rule, spec.children)
+		end
+	end
+end
+
+-- Helpers ------------------------------------------------------------------------------------------------------------
+
+-- An instance with its tags and the properties Lua owns (never a styled one).
+local function make(
+	className: string,
 	name: string,
-	caption: string,
-	order: number
-): (Frame, TextLabel, Frame)
-	local row = Instance.new("Frame")
-	row.Name = name
-	row.LayoutOrder = order
-	row.Size = UDim2.new(1, 0, 0, 26)
-	row.BackgroundTransparency = 1
-	row.ClipsDescendants = true
-	row.Parent = parent
-	padding(row, 0, 12, 0, 12)
-
-	local rowLayout = Instance.new("UIListLayout")
-	rowLayout.FillDirection = Enum.FillDirection.Horizontal
-	rowLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-	rowLayout.Padding = UDim.new(0, 8)
-	rowLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	rowLayout.Parent = row
-
-	local keyLabel = Instance.new("TextLabel")
-	keyLabel.Name = "Key"
-	keyLabel.LayoutOrder = 1
-	keyLabel.Size = UDim2.new(0, 74, 1, 0)
-	keyLabel.BackgroundTransparency = 1
-	keyLabel.FontFace = FONT_REGULAR
-	keyLabel.TextSize = 12
-	keyLabel.TextXAlignment = Enum.TextXAlignment.Left
-	keyLabel.TextTruncate = Enum.TextTruncate.AtEnd
-	keyLabel.Text = caption
-	keyLabel.Parent = row
-	flex(keyLabel, Enum.UIFlexMode.None)
-
-	local valHolder = Instance.new("Frame")
-	valHolder.Name = "Value"
-	valHolder.LayoutOrder = 2
-	valHolder.Size = UDim2.new(0, 0, 1, 0)
-	valHolder.BackgroundTransparency = 1
-	valHolder.ClipsDescendants = true
-	valHolder.Parent = row
-	flex(valHolder, Enum.UIFlexMode.Fill)
-
-	return row, keyLabel, valHolder
+	parent: Instance,
+	tags: string?,
+	props: { [string]: any }?
+): any
+	local inst = Instance.new(className :: any)
+	inst.Name = name
+	if tags then
+		for tag in string.gmatch(tags, "%S+") do
+			inst:AddTag(tag)
+		end
+	end
+	if props then
+		for key, value in props do
+			(inst :: any)[key] = value
+		end
+	end
+	inst.Parent = parent
+	return inst
 end
 
-local function isDarkTheme(): boolean
-	local theme = settings().Studio.Theme :: any
-	local bg = theme:GetColor(Enum.StudioStyleGuideColor.MainBackground)
-	return (bg.R * 0.299 + bg.G * 0.587 + bg.B * 0.114) < 0.5
+-- Text of a TextLabel, TextButton or TextBox, set only when it changes.
+local function setText(label: GuiObject, text: string)
+	local object = label :: any
+	if object.Text ~= text then
+		object.Text = text
+	end
 end
+
+local function setVisible(object: GuiObject, visible: boolean)
+	if object.Visible ~= visible then
+		object.Visible = visible
+	end
+end
+
+local function setTag(object: Instance, tag: string, on: boolean)
+	if object:HasTag(tag) ~= on then
+		if on then
+			object:AddTag(tag)
+		else
+			object:RemoveTag(tag)
+		end
+	end
+end
+
+-- One tag of a family at a time (`u-text-ok`, `u-text-err`...).
+local function setTone(object: Instance, family: string, tone: Tone?)
+	for _, candidate in { "ok", "info", "warn", "err", "off", "muted" } do
+		setTag(object, `{family}-{candidate}`, candidate == tone)
+	end
+end
+
+local function thousands(n: number): string
+	local digits = tostring(math.floor(n))
+	local grouped = string.reverse((string.gsub(string.reverse(digits), "(%d%d%d)", "%1,")))
+	return if string.sub(grouped, 1, 1) == "," then string.sub(grouped, 2) else grouped
+end
+
+-- "3 ms", or "<1 ms" for an apply too quick to round to a millisecond.
+local function milliseconds(ms: number): string
+	return if ms < 0.5 then "<1 ms" else `{math.floor(ms + 0.5)} ms`
+end
+
+local function plural(n: number, word: string): string
+	return `{thousands(n)} {word}{if n == 1 then "" else "s"}`
+end
+
+-- The panel ----------------------------------------------------------------------------------------------------------
 
 function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
-	local initialIcon = if isDarkTheme() then ICON_DARK else ICON_LIGHT
+	local tokens, dark = themeTokens()
 	local toolbar = pluginObject:CreateToolbar("Umbilical")
 	local button = toolbar:CreateButton(
 		"Umbilical",
-		"Open Umbilical sync status and telemetry",
-		initialIcon,
+		"Open the Umbilical panel: sync status, server port, activity",
+		if dark then ICON_DARK else ICON_LIGHT,
 		"Umbilical"
 	)
 	button.ClickableWhenViewportHidden = true
 
 	local widget = pluginObject:CreateDockWidgetPluginGuiAsync(
 		"UmbilicalStatusV3",
-		DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Float, false, false, 316, 336, 200, 160)
+		DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Float, false, false, 320, 360, 180, 120)
 	)
 	widget.Title = "Umbilical"
 	widget.Name = "Umbilical"
 
-	-- Root container (flat native Studio surface)
-	local root = Instance.new("Frame")
-	root.Name = "Root"
-	root.Size = UDim2.fromScale(1, 1)
-	root.BorderSizePixel = 0
-	root.ClipsDescendants = true
-	root.Parent = widget
+	local root = make("Frame", "Root", widget) :: Frame
+	local sheet = make("StyleSheet", "UmbilicalStyle", root) :: StyleSheet
+	sheet:SetAttribute("Sans", Font.new(SANS, Enum.FontWeight.Regular))
+	sheet:SetAttribute("Medium", Font.new(SANS, Enum.FontWeight.Medium))
+	sheet:SetAttribute("Bold", Font.new(SANS, Enum.FontWeight.SemiBold))
+	sheet:SetAttribute("Mono", Font.new(MONO, Enum.FontWeight.Regular))
+	sheet:SetAttribute("Icon", Font.new(ICON_FONTS[1], Enum.FontWeight.Regular))
+	for name, color in tokens do
+		sheet:SetAttribute(name, color)
+	end
+	buildRules(sheet, sheetSpecs())
+	local link = make("StyleLink", "Style", root) :: StyleLink
+	link.StyleSheet = sheet
+	local function sizeQuery(name: string, conditions: { [string]: any })
+		local q = make("StyleQuery", name, root) :: StyleQuery
+		q:SetConditions(conditions)
+	end
+	sizeQuery("Tiny", { MaxSize = Vector2.new(250, math.huge) })
+	sizeQuery("Short", { MaxSize = Vector2.new(520, 300) })
+	sizeQuery("Wide", { MinSize = Vector2.new(520, 0) })
 
-	local rootLayout = Instance.new("UIListLayout")
-	rootLayout.FillDirection = Enum.FillDirection.Vertical
-	rootLayout.Padding = UDim.new(0, 0)
-	rootLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	rootLayout.Parent = root
+	local main = make("Frame", "Main", root) :: Frame
 
-	-- 1. Top Toolbar / Status Header (40px, native Studio panel header bar) ---------------------------------------
-	local header = Instance.new("Frame")
-	header.Name = "Header"
-	header.LayoutOrder = 1
-	header.Size = UDim2.new(1, 0, 0, 40)
-	header.BorderSizePixel = 0
-	header.ClipsDescendants = true
-	header.Parent = root
-	flex(header, Enum.UIFlexMode.None)
-	padding(header, 0, 10, 0, 12)
+	-- Icons: the glyph names, or text when the icon font is missing.
+	local iconFontOk = true
+	local iconNames: { [Instance]: string } = setmetatable({}, { __mode = "k" }) :: any
+	local function setIcon(label: TextLabel | TextButton, name: string)
+		iconNames[label] = name
+		setText(label, if iconFontOk then name else ICON_FALLBACK[name] or "•")
+	end
+	local function icon(
+		name: string,
+		parent: Instance,
+		objectName: string,
+		tags: string?,
+		order: number?
+	): TextLabel
+		local label =
+			make("TextLabel", objectName, parent, "u-icon " .. (tags or ""), { LayoutOrder = order or 0 })
+		setIcon(label, name)
+		return label
+	end
+	task.spawn(function()
+		for _, family in ICON_FONTS do
+			local params = Instance.new("GetTextBoundsParams")
+			params.Text = "pause-large"
+			params.Font = Font.new(family)
+			params.Size = 16
+			params.Width = 1000
+			local ok, bounds = pcall(TextService.GetTextBoundsAsync, TextService, params)
+			if ok and bounds.X > 0 and bounds.X <= 32 then
+				sheet:SetAttribute("Icon", Font.new(family, Enum.FontWeight.Regular))
+				return
+			end
+		end
+		iconFontOk = false
+		sheet:SetAttribute("Icon", Font.new(SANS, Enum.FontWeight.Bold))
+		for label, name in iconNames do
+			setIcon(label :: any, name)
+		end
+	end)
 
-	local headerLayout = Instance.new("UIListLayout")
-	headerLayout.FillDirection = Enum.FillDirection.Horizontal
-	headerLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-	headerLayout.Padding = UDim.new(0, 8)
-	headerLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	headerLayout.Parent = header
-
-	local iconImage = Instance.new("ImageLabel")
-	iconImage.Name = "Icon"
-	iconImage.LayoutOrder = 1
-	iconImage.Size = UDim2.fromOffset(18, 18)
-	iconImage.BackgroundTransparency = 1
-	iconImage.Image = initialIcon
-	iconImage.ScaleType = Enum.ScaleType.Fit
-	iconImage.Parent = header
-	flex(iconImage, Enum.UIFlexMode.None)
-
-	local headerTitleGroup = Instance.new("Frame")
-	headerTitleGroup.Name = "TitleGroup"
-	headerTitleGroup.LayoutOrder = 2
-	headerTitleGroup.Size = UDim2.new(0, 0, 1, 0)
-	headerTitleGroup.BackgroundTransparency = 1
-	headerTitleGroup.ClipsDescendants = true
-	headerTitleGroup.Parent = header
-	flex(headerTitleGroup, Enum.UIFlexMode.Fill)
-
-	local titleGroupLayout = Instance.new("UIListLayout")
-	titleGroupLayout.FillDirection = Enum.FillDirection.Horizontal
-	titleGroupLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-	titleGroupLayout.Padding = UDim.new(0, 6)
-	titleGroupLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	titleGroupLayout.Parent = headerTitleGroup
-
-	local statusDot = Instance.new("Frame")
-	statusDot.Name = "StatusDot"
-	statusDot.LayoutOrder = 1
-	statusDot.Size = UDim2.fromOffset(8, 8)
-	statusDot.BorderSizePixel = 0
-	statusDot.Parent = headerTitleGroup
-	corner(statusDot, 4)
-	flex(statusDot, Enum.UIFlexMode.None)
-
-	local projectTitle = Instance.new("TextLabel")
-	projectTitle.Name = "ProjectTitle"
-	projectTitle.LayoutOrder = 2
-	projectTitle.Size = UDim2.new(0, 0, 1, 0)
-	projectTitle.BackgroundTransparency = 1
-	projectTitle.FontFace = FONT_BOLD
-	projectTitle.TextSize = 13
-	projectTitle.TextXAlignment = Enum.TextXAlignment.Left
-	projectTitle.TextTruncate = Enum.TextTruncate.AtEnd
-	projectTitle.Text = "Umbilical"
-	projectTitle.Parent = headerTitleGroup
-	flex(projectTitle, Enum.UIFlexMode.Fill)
-
-	local versionBadge = Instance.new("TextLabel")
-	versionBadge.Name = "Version"
-	versionBadge.LayoutOrder = 3
-	versionBadge.AutomaticSize = Enum.AutomaticSize.X
-	versionBadge.Size = UDim2.new(0, 0, 1, 0)
-	versionBadge.BackgroundTransparency = 1
-	versionBadge.FontFace = FONT_MONO
-	versionBadge.TextSize = 11
-	versionBadge.Text = "0.5.0"
-	versionBadge.Parent = header
-	flex(versionBadge, Enum.UIFlexMode.None)
-
-	local reconnectBtn = Instance.new("TextButton")
-	reconnectBtn.Name = "Reconnect"
-	reconnectBtn.LayoutOrder = 4
-	reconnectBtn.Size = UDim2.fromOffset(76, 24)
-	reconnectBtn.BorderSizePixel = 0
-	reconnectBtn.AutoButtonColor = false
-	reconnectBtn.FontFace = FONT_MEDIUM
-	reconnectBtn.TextSize = 12
-	reconnectBtn.Text = "Reconnect"
-	reconnectBtn.Parent = header
-	corner(reconnectBtn, 4)
-	local reconnectStroke = stroke(reconnectBtn, 1)
-	flex(reconnectBtn, Enum.UIFlexMode.None)
-
-	local headerDivider = divider(root, 2, false)
-
-	-- 2. Responsive Body (Vertical stack when floating/sidebar; Horizontal split when wide & short) --------------
-	local body = Instance.new("Frame")
-	body.Name = "Body"
-	body.LayoutOrder = 3
-	body.Size = UDim2.new(1, 0, 0, 0)
-	body.BackgroundTransparency = 1
-	body.ClipsDescendants = true
-	body.Parent = root
-	flex(body, Enum.UIFlexMode.Fill)
-
-	local bodyLayout = Instance.new("UIListLayout")
-	bodyLayout.FillDirection = Enum.FillDirection.Vertical
-	bodyLayout.Padding = UDim.new(0, 0)
-	bodyLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	bodyLayout.Parent = body
-
-	-- 2A. Inspector Pane (Diagnostics banner + Properties-style rows) ---------------------------------------------
-	local inspectorPane = Instance.new("ScrollingFrame")
-	inspectorPane.Name = "InspectorPane"
-	inspectorPane.LayoutOrder = 1
-	inspectorPane.Size = UDim2.new(1, 0, 0, 0)
-	inspectorPane.AutomaticSize = Enum.AutomaticSize.Y
-	inspectorPane.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	inspectorPane.CanvasSize = UDim2.fromOffset(0, 0)
-	inspectorPane.BackgroundTransparency = 1
-	inspectorPane.BorderSizePixel = 0
-	inspectorPane.ClipsDescendants = true
-	inspectorPane.ScrollBarThickness = 4
-	inspectorPane.ScrollingDirection = Enum.ScrollingDirection.Y
-	inspectorPane.Parent = body
-	local inspectorFlex = flex(inspectorPane, Enum.UIFlexMode.None)
-	local inspectorConstraint = Instance.new("UISizeConstraint")
-	inspectorConstraint.MaxSize = Vector2.new(math.huge, 190)
-	inspectorConstraint.Parent = inspectorPane
-
-	local inspectorLayout = Instance.new("UIListLayout")
-	inspectorLayout.FillDirection = Enum.FillDirection.Vertical
-	inspectorLayout.Padding = UDim.new(0, 0)
-	inspectorLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	inspectorLayout.Parent = inspectorPane
-
-	-- Diagnostics strip (flat, full-bleed callout with 3px accent bar; shown only on error/warning/disabled)
-	local banner = Instance.new("Frame")
-	banner.Name = "Diagnostics"
-	banner.LayoutOrder = 1
-	banner.Size = UDim2.new(1, 0, 0, 0)
-	banner.AutomaticSize = Enum.AutomaticSize.Y
-	banner.BorderSizePixel = 0
-	banner.ClipsDescendants = true
-	banner.Visible = false
-	banner.Parent = inspectorPane
-
-	local bannerAccent = Instance.new("Frame")
-	bannerAccent.Name = "Accent"
-	bannerAccent.Size = UDim2.new(0, 3, 1, 0)
-	bannerAccent.BorderSizePixel = 0
-	bannerAccent.Parent = banner
-
-	local bannerText = Instance.new("TextLabel")
-	bannerText.Name = "Message"
-	bannerText.Size = UDim2.new(1, -15, 0, 0)
-	bannerText.Position = UDim2.fromOffset(12, 0)
-	bannerText.AutomaticSize = Enum.AutomaticSize.Y
-	bannerText.BackgroundTransparency = 1
-	bannerText.FontFace = FONT_REGULAR
-	bannerText.TextSize = 12
-	bannerText.LineHeight = 1.2
-	bannerText.TextXAlignment = Enum.TextXAlignment.Left
-	bannerText.TextYAlignment = Enum.TextYAlignment.Top
-	bannerText.TextWrapped = true
-	bannerText.Parent = banner
-	padding(bannerText, 7, 8, 7, 0)
-
-	local bannerDivider = divider(inspectorPane, 2, false)
-	bannerDivider.Visible = false
-
-	-- Properties-style section header
-	local syncSectionHeader = Instance.new("Frame")
-	syncSectionHeader.Name = "SyncHeader"
-	syncSectionHeader.LayoutOrder = 3
-	syncSectionHeader.Size = UDim2.new(1, 0, 0, 24)
-	syncSectionHeader.BorderSizePixel = 0
-	syncSectionHeader.Parent = inspectorPane
-	padding(syncSectionHeader, 0, 12, 0, 12)
-
-	local syncSectionTitle = Instance.new("TextLabel")
-	syncSectionTitle.Size = UDim2.fromScale(1, 1)
-	syncSectionTitle.BackgroundTransparency = 1
-	syncSectionTitle.FontFace = FONT_BOLD
-	syncSectionTitle.TextSize = 11
-	syncSectionTitle.TextXAlignment = Enum.TextXAlignment.Left
-	syncSectionTitle.Text = "CONNECTION"
-	syncSectionTitle.Parent = syncSectionHeader
-
-	local rowsContainer = Instance.new("Frame")
-	rowsContainer.Name = "Rows"
-	rowsContainer.LayoutOrder = 4
-	rowsContainer.Size = UDim2.new(1, 0, 0, 0)
-	rowsContainer.AutomaticSize = Enum.AutomaticSize.Y
-	rowsContainer.BackgroundTransparency = 1
-	rowsContainer.Parent = inspectorPane
-	padding(rowsContainer, 4, 0, 6, 0)
-
-	local rowsLayout = Instance.new("UIListLayout")
-	rowsLayout.FillDirection = Enum.FillDirection.Vertical
-	rowsLayout.Padding = UDim.new(0, 2)
-	rowsLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	rowsLayout.Parent = rowsContainer
-
-	-- Row 1: Status
-	local _, statusKey, statusValHolder = createInspectorRow(rowsContainer, "StatusRow", "Status", 1)
-	local statusValue = Instance.new("TextLabel")
-	statusValue.Name = "StatusValue"
-	statusValue.Size = UDim2.fromScale(1, 1)
-	statusValue.BackgroundTransparency = 1
-	statusValue.FontFace = FONT_MEDIUM
-	statusValue.TextSize = 12
-	statusValue.TextXAlignment = Enum.TextXAlignment.Left
-	statusValue.TextTruncate = Enum.TextTruncate.AtEnd
-	statusValue.Text = "Waiting"
-	statusValue.Parent = statusValHolder
-
-	-- Row 2: Server / Port (inline native TextBox + optional Pinned indicator)
-	local _, portKey, portValHolder = createInspectorRow(rowsContainer, "PortRow", "Server", 2)
-	local portRowLayout = Instance.new("UIListLayout")
-	portRowLayout.FillDirection = Enum.FillDirection.Horizontal
-	portRowLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-	portRowLayout.Padding = UDim.new(0, 5)
-	portRowLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	portRowLayout.Parent = portValHolder
-
-	local hostPrefix = Instance.new("TextLabel")
-	hostPrefix.Name = "HostPrefix"
-	hostPrefix.LayoutOrder = 1
-	hostPrefix.AutomaticSize = Enum.AutomaticSize.X
-	hostPrefix.Size = UDim2.new(0, 0, 1, 0)
-	hostPrefix.BackgroundTransparency = 1
-	hostPrefix.FontFace = FONT_MONO
-	hostPrefix.TextSize = 12
-	hostPrefix.Text = "127.0.0.1:"
-	hostPrefix.Parent = portValHolder
-	flex(hostPrefix, Enum.UIFlexMode.None)
-
-	local portBox = Instance.new("TextBox")
-	portBox.Name = "PortInput"
-	portBox.LayoutOrder = 2
-	portBox.Size = UDim2.fromOffset(58, 22)
-	portBox.ClearTextOnFocus = false
-	portBox.BorderSizePixel = 0
-	portBox.FontFace = FONT_MONO
-	portBox.TextSize = 12
-	portBox.Text = "34873"
-	portBox.PlaceholderText = "34873"
-	portBox.Parent = portValHolder
-	corner(portBox, 4)
-	local portStroke = stroke(portBox, 1)
-	flex(portBox, Enum.UIFlexMode.None)
-
-	local pinnedLabel = Instance.new("TextLabel")
-	pinnedLabel.Name = "Pinned"
-	pinnedLabel.LayoutOrder = 3
-	pinnedLabel.AutomaticSize = Enum.AutomaticSize.X
-	pinnedLabel.Size = UDim2.new(0, 0, 1, 0)
-	pinnedLabel.BackgroundTransparency = 1
-	pinnedLabel.FontFace = FONT_MEDIUM
-	pinnedLabel.TextSize = 11
-	pinnedLabel.Text = "Pinned"
-	pinnedLabel.Visible = false
-	pinnedLabel.Parent = portValHolder
-	flex(pinnedLabel, Enum.UIFlexMode.None)
-
-	local unpinBtn = Instance.new("TextButton")
-	unpinBtn.Name = "Unpin"
-	unpinBtn.LayoutOrder = 4
-	unpinBtn.AutomaticSize = Enum.AutomaticSize.X
-	unpinBtn.Size = UDim2.fromOffset(0, 20)
-	unpinBtn.BorderSizePixel = 0
-	unpinBtn.AutoButtonColor = false
-	unpinBtn.FontFace = FONT_MEDIUM
-	unpinBtn.TextSize = 11
-	unpinBtn.Text = "Unpin"
-	unpinBtn.Visible = false
-	unpinBtn.Parent = portValHolder
-	corner(unpinBtn, 4)
-	local unpinStroke = stroke(unpinBtn, 1)
-	padding(unpinBtn, 0, 6, 0, 6)
-	flex(unpinBtn, Enum.UIFlexMode.None)
-
-	local pinHintRow = Instance.new("Frame")
-	pinHintRow.Name = "PinHintRow"
-	pinHintRow.LayoutOrder = 3
-	pinHintRow.Size = UDim2.new(1, 0, 0, 0)
-	pinHintRow.AutomaticSize = Enum.AutomaticSize.Y
-	pinHintRow.BackgroundTransparency = 1
-	pinHintRow.Visible = false
-	pinHintRow.Parent = rowsContainer
-	padding(pinHintRow, 0, 12, 2, 12)
-
-	local pinHintLabel = Instance.new("TextLabel")
-	pinHintLabel.Name = "PinHint"
-	pinHintLabel.Size = UDim2.new(1, 0, 0, 0)
-	pinHintLabel.AutomaticSize = Enum.AutomaticSize.Y
-	pinHintLabel.BackgroundTransparency = 1
-	pinHintLabel.FontFace = FONT_REGULAR
-	pinHintLabel.TextSize = 11
-	pinHintLabel.TextWrapped = true
-	pinHintLabel.TextXAlignment = Enum.TextXAlignment.Left
-	pinHintLabel.Text = "Pinned by Workspace.UmbilicalPort. Click Unpin or clear the attribute to edit."
-	pinHintLabel.Parent = pinHintRow
-
-	local portErrorRow = Instance.new("Frame")
-	portErrorRow.Name = "PortErrorRow"
-	portErrorRow.LayoutOrder = 4
-	portErrorRow.Size = UDim2.new(1, 0, 0, 0)
-	portErrorRow.AutomaticSize = Enum.AutomaticSize.Y
-	portErrorRow.BackgroundTransparency = 1
-	portErrorRow.Visible = false
-	portErrorRow.Parent = rowsContainer
-	padding(portErrorRow, 0, 12, 2, 12)
-
-	local portErrorLabel = Instance.new("TextLabel")
-	portErrorLabel.Name = "PortErrorLabel"
-	portErrorLabel.Size = UDim2.new(1, 0, 0, 0)
-	portErrorLabel.AutomaticSize = Enum.AutomaticSize.Y
-	portErrorLabel.BackgroundTransparency = 1
-	portErrorLabel.FontFace = FONT_REGULAR
-	portErrorLabel.TextSize = 11
-	portErrorLabel.TextWrapped = true
-	portErrorLabel.TextXAlignment = Enum.TextXAlignment.Left
-	portErrorLabel.Text = "Enter a port between 1024 and 65535."
-	portErrorLabel.Parent = portErrorRow
-
-	-- Row 3: Telemetry (clean inline summary instead of SaaS KPI cards)
-	local _, telemetryKey, telemetryValHolder = createInspectorRow(rowsContainer, "TelemetryRow", "Tree", 5)
-	local telemetryValue = Instance.new("TextLabel")
-	telemetryValue.Name = "TelemetryValue"
-	telemetryValue.Size = UDim2.fromScale(1, 1)
-	telemetryValue.BackgroundTransparency = 1
-	telemetryValue.FontFace = FONT_REGULAR
-	telemetryValue.TextSize = 12
-	telemetryValue.TextXAlignment = Enum.TextXAlignment.Left
-	telemetryValue.TextTruncate = Enum.TextTruncate.AtEnd
-	telemetryValue.Text = "—"
-	telemetryValue.Parent = telemetryValHolder
-
-	-- Row 4: Last sync timestamp and apply latency
-	local _, lastSyncKey, lastSyncValHolder = createInspectorRow(rowsContainer, "LastSyncRow", "Last sync", 6)
-	local lastSyncValue = Instance.new("TextLabel")
-	lastSyncValue.Name = "LastSyncValue"
-	lastSyncValue.Size = UDim2.fromScale(1, 1)
-	lastSyncValue.BackgroundTransparency = 1
-	lastSyncValue.FontFace = FONT_REGULAR
-	lastSyncValue.TextSize = 12
-	lastSyncValue.TextXAlignment = Enum.TextXAlignment.Left
-	lastSyncValue.TextTruncate = Enum.TextTruncate.AtEnd
-	lastSyncValue.Text = "—"
-	lastSyncValue.Parent = lastSyncValHolder
-
-	-- Row 5: Session Actions (Pause/Resume + Disable/Enable Sync for this place)
-	local actionsRow = Instance.new("Frame")
-	actionsRow.Name = "ActionsRow"
-	actionsRow.LayoutOrder = 7
-	actionsRow.Size = UDim2.new(1, 0, 0, 28)
-	actionsRow.BackgroundTransparency = 1
-	actionsRow.Parent = rowsContainer
-	padding(actionsRow, 2, 12, 2, 12)
-
-	local actionsLayout = Instance.new("UIListLayout")
-	actionsLayout.FillDirection = Enum.FillDirection.Horizontal
-	actionsLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-	actionsLayout.Padding = UDim.new(0, 6)
-	actionsLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	actionsLayout.Parent = actionsRow
-
-	local pauseBtn = Instance.new("TextButton")
-	pauseBtn.Name = "PauseBtn"
-	pauseBtn.LayoutOrder = 1
-	pauseBtn.AutomaticSize = Enum.AutomaticSize.X
-	pauseBtn.Size = UDim2.fromOffset(0, 22)
-	pauseBtn.BorderSizePixel = 0
-	pauseBtn.AutoButtonColor = false
-	pauseBtn.FontFace = FONT_MEDIUM
-	pauseBtn.TextSize = 11
-	pauseBtn.Text = "Pause"
-	pauseBtn.Parent = actionsRow
-	corner(pauseBtn, 4)
-	local pauseStroke = stroke(pauseBtn, 1)
-	padding(pauseBtn, 0, 8, 0, 8)
-	flex(pauseBtn, Enum.UIFlexMode.None)
-
-	local disableBtn = Instance.new("TextButton")
-	disableBtn.Name = "DisableBtn"
-	disableBtn.LayoutOrder = 2
-	disableBtn.AutomaticSize = Enum.AutomaticSize.X
-	disableBtn.Size = UDim2.fromOffset(0, 22)
-	disableBtn.BorderSizePixel = 0
-	disableBtn.AutoButtonColor = false
-	disableBtn.FontFace = FONT_MEDIUM
-	disableBtn.TextSize = 11
-	disableBtn.Text = "Disable Sync"
-	disableBtn.Parent = actionsRow
-	corner(disableBtn, 4)
-	local disableStroke = stroke(disableBtn, 1)
-	padding(disableBtn, 0, 8, 0, 8)
-	flex(disableBtn, Enum.UIFlexMode.None)
-
-	-- Inline confirmation row for Disable Sync
-	local disableConfirmRow = Instance.new("Frame")
-	disableConfirmRow.Name = "DisableConfirmRow"
-	disableConfirmRow.LayoutOrder = 8
-	disableConfirmRow.Size = UDim2.new(1, 0, 0, 0)
-	disableConfirmRow.AutomaticSize = Enum.AutomaticSize.Y
-	disableConfirmRow.BackgroundTransparency = 1
-	disableConfirmRow.Visible = false
-	disableConfirmRow.Parent = rowsContainer
-	padding(disableConfirmRow, 2, 12, 4, 12)
-
-	local confirmLayout = Instance.new("UIListLayout")
-	confirmLayout.FillDirection = Enum.FillDirection.Horizontal
-	confirmLayout.Wraps = true
-	confirmLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-	confirmLayout.Padding = UDim.new(0, 6)
-	confirmLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	confirmLayout.Parent = disableConfirmRow
-
-	local confirmLabel = Instance.new("TextLabel")
-	confirmLabel.Name = "ConfirmLabel"
-	confirmLabel.LayoutOrder = 1
-	confirmLabel.AutomaticSize = Enum.AutomaticSize.XY
-	confirmLabel.Size = UDim2.fromOffset(0, 20)
-	confirmLabel.BackgroundTransparency = 1
-	confirmLabel.FontFace = FONT_REGULAR
-	confirmLabel.TextSize = 11
-	confirmLabel.Text = "Disable sync for this place?"
-	confirmLabel.Parent = disableConfirmRow
-
-	local confirmDisableBtn = Instance.new("TextButton")
-	confirmDisableBtn.Name = "ConfirmDisable"
-	confirmDisableBtn.LayoutOrder = 2
-	confirmDisableBtn.AutomaticSize = Enum.AutomaticSize.X
-	confirmDisableBtn.Size = UDim2.fromOffset(0, 20)
-	confirmDisableBtn.BorderSizePixel = 0
-	confirmDisableBtn.AutoButtonColor = false
-	confirmDisableBtn.FontFace = FONT_MEDIUM
-	confirmDisableBtn.TextSize = 11
-	confirmDisableBtn.Text = "Confirm"
-	confirmDisableBtn.Parent = disableConfirmRow
-	corner(confirmDisableBtn, 4)
-	local confirmDisableStroke = stroke(confirmDisableBtn, 1)
-	padding(confirmDisableBtn, 0, 7, 0, 7)
-
-	local cancelDisableBtn = Instance.new("TextButton")
-	cancelDisableBtn.Name = "CancelDisable"
-	cancelDisableBtn.LayoutOrder = 3
-	cancelDisableBtn.AutomaticSize = Enum.AutomaticSize.X
-	cancelDisableBtn.Size = UDim2.fromOffset(0, 20)
-	cancelDisableBtn.BorderSizePixel = 0
-	cancelDisableBtn.AutoButtonColor = false
-	cancelDisableBtn.FontFace = FONT_MEDIUM
-	cancelDisableBtn.TextSize = 11
-	cancelDisableBtn.Text = "Cancel"
-	cancelDisableBtn.Parent = disableConfirmRow
-	corner(cancelDisableBtn, 4)
-	local cancelDisableStroke = stroke(cancelDisableBtn, 1)
-	padding(cancelDisableBtn, 0, 7, 0, 7)
-
-	local paneDivider = divider(body, 2, false)
-	paneDivider.Name = "PaneDivider"
-
-	-- 2B. Telemetry Tabs Pane (Activity | History | Errors) ------------------------------------------------------
-	local activityPane = Instance.new("Frame")
-	activityPane.Name = "ActivityPane"
-	activityPane.LayoutOrder = 3
-	activityPane.Size = UDim2.new(1, 0, 0, 0)
-	activityPane.BackgroundTransparency = 1
-	activityPane.ClipsDescendants = true
-	activityPane.Parent = body
-	flex(activityPane, Enum.UIFlexMode.Fill)
-
-	local activityPaneLayout = Instance.new("UIListLayout")
-	activityPaneLayout.FillDirection = Enum.FillDirection.Vertical
-	activityPaneLayout.Padding = UDim.new(0, 0)
-	activityPaneLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	activityPaneLayout.Parent = activityPane
-
-	local activityHeader = Instance.new("Frame")
-	activityHeader.Name = "ActivityHeader"
-	activityHeader.LayoutOrder = 1
-	activityHeader.Size = UDim2.new(1, 0, 0, 26)
-	activityHeader.BorderSizePixel = 0
-	activityHeader.Parent = activityPane
-	padding(activityHeader, 0, 10, 0, 10)
-	flex(activityHeader, Enum.UIFlexMode.None)
-
-	local tabBar = Instance.new("Frame")
-	tabBar.Name = "TabBar"
-	tabBar.Size = UDim2.new(1, -40, 1, 0)
-	tabBar.BackgroundTransparency = 1
-	tabBar.Parent = activityHeader
-
-	local tabBarLayout = Instance.new("UIListLayout")
-	tabBarLayout.FillDirection = Enum.FillDirection.Horizontal
-	tabBarLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-	tabBarLayout.Padding = UDim.new(0, 4)
-	tabBarLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	tabBarLayout.Parent = tabBar
-
-	local function createTabButton(name: string, text: string, order: number): TextButton
-		local btn = Instance.new("TextButton")
-		btn.Name = name
-		btn.LayoutOrder = order
-		btn.AutomaticSize = Enum.AutomaticSize.X
-		btn.Size = UDim2.fromOffset(0, 20)
-		btn.BorderSizePixel = 0
-		btn.AutoButtonColor = false
-		btn.FontFace = FONT_MEDIUM
-		btn.TextSize = 11
-		btn.Text = text
-		btn.Parent = tabBar
-		corner(btn, 4)
-		padding(btn, 0, 6, 0, 6)
-		return btn
+	local connections: { RBXScriptConnection } = {}
+	local function track(connection: RBXScriptConnection)
+		table.insert(connections, connection)
 	end
 
-	local tabActivityBtn = createTabButton("TabActivity", "Activity", 1)
-	local tabHistoryBtn = createTabButton("TabHistory", "History", 2)
-	local tabErrorsBtn = createTabButton("TabErrors", "Errors", 3)
-
-	local activityRight = Instance.new("Frame")
-	activityRight.Name = "Right"
-	activityRight.AnchorPoint = Vector2.new(1, 0)
-	activityRight.Position = UDim2.fromScale(1, 0)
-	activityRight.AutomaticSize = Enum.AutomaticSize.X
-	activityRight.Size = UDim2.new(0, 0, 1, 0)
-	activityRight.BackgroundTransparency = 1
-	activityRight.Parent = activityHeader
-
-	local activityRightLayout = Instance.new("UIListLayout")
-	activityRightLayout.FillDirection = Enum.FillDirection.Horizontal
-	activityRightLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-	activityRightLayout.Padding = UDim.new(0, 6)
-	activityRightLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	activityRightLayout.Parent = activityRight
-
-	local clearBtn = Instance.new("TextButton")
-	clearBtn.Name = "Clear"
-	clearBtn.LayoutOrder = 1
-	clearBtn.AutomaticSize = Enum.AutomaticSize.X
-	clearBtn.Size = UDim2.new(0, 0, 1, 0)
-	clearBtn.BackgroundTransparency = 1
-	clearBtn.BorderSizePixel = 0
-	clearBtn.FontFace = FONT_MEDIUM
-	clearBtn.TextSize = 11
-	clearBtn.Text = "Clear"
-	clearBtn.Visible = false
-	clearBtn.Parent = activityRight
-
-	local activityScroll = Instance.new("ScrollingFrame")
-	activityScroll.Name = "ActivityScroll"
-	activityScroll.LayoutOrder = 2
-	activityScroll.Size = UDim2.new(1, 0, 0, 0)
-	activityScroll.BackgroundTransparency = 1
-	activityScroll.BorderSizePixel = 0
-	activityScroll.ClipsDescendants = true
-	activityScroll.ScrollBarThickness = 4
-	activityScroll.ScrollBarImageTransparency = 0.35
-	activityScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	activityScroll.CanvasSize = UDim2.fromOffset(0, 0)
-	activityScroll.ScrollingDirection = Enum.ScrollingDirection.Y
-	activityScroll.Parent = activityPane
-	padding(activityScroll, 4, 8, 6, 12)
-	flex(activityScroll, Enum.UIFlexMode.Fill)
-
-	local function createListContainer(name: string): Frame
-		local f = Instance.new("Frame")
-		f.Name = name
-		f.Size = UDim2.new(1, 0, 0, 0)
-		f.AutomaticSize = Enum.AutomaticSize.Y
-		f.BackgroundTransparency = 1
-		f.Parent = activityScroll
-		local l = Instance.new("UIListLayout")
-		l.FillDirection = Enum.FillDirection.Vertical
-		l.Padding = UDim.new(0, 3)
-		l.SortOrder = Enum.SortOrder.LayoutOrder
-		l.Parent = f
-		return f
+	-- Tooltip (icon buttons have no text of their own)
+	local tooltip = make("TextLabel", "Tooltip", root, nil, { Visible = false, Text = "" }) :: TextLabel
+	local tipToken = 0
+	local function hideTip()
+		tipToken += 1
+		setVisible(tooltip, false)
+	end
+	local function attachTip(target: GuiObject, getText: () -> string)
+		track(target.MouseEnter:Connect(function()
+			tipToken += 1
+			local token = tipToken
+			task.delay(0.45, function()
+				if token ~= tipToken or not target.Visible then
+					return
+				end
+				local text = getText()
+				if text == "" then
+					return
+				end
+				tooltip.Text = text
+				local width = tooltip.TextBounds.X + 14
+				local origin = root.AbsolutePosition
+				local area = root.AbsoluteSize
+				local at = target.AbsolutePosition - origin
+				local size = target.AbsoluteSize
+				local x = math.clamp(at.X + size.X / 2 - width / 2, 4, math.max(4, area.X - width - 4))
+				local y = at.Y + size.Y + 4
+				if y + 26 > area.Y then
+					y = at.Y - 26
+				end
+				tooltip.Position = UDim2.fromOffset(math.floor(x), math.floor(y))
+				tooltip.Visible = true
+			end)
+		end))
+		track(target.MouseLeave:Connect(hideTip))
 	end
 
-	local activityList = createListContainer("ActivityList")
-	local historyList = createListContainer("HistoryList")
-	historyList.Visible = false
-	local errorsList = createListContainer("ErrorsList")
-	errorsList.Visible = false
-
-	local function createEmptyLabel(parent: Instance, name: string, text: string): TextLabel
-		local lbl = Instance.new("TextLabel")
-		lbl.Name = name
-		lbl.LayoutOrder = 0
-		lbl.Size = UDim2.new(1, 0, 0, 0)
-		lbl.AutomaticSize = Enum.AutomaticSize.Y
-		lbl.BackgroundTransparency = 1
-		lbl.FontFace = FONT_REGULAR
-		lbl.TextSize = 12
-		lbl.TextWrapped = true
-		lbl.TextXAlignment = Enum.TextXAlignment.Left
-		lbl.Text = text
-		lbl.Parent = parent
-		return lbl
-	end
-
-	local activityEmpty =
-		createEmptyLabel(activityList, "ActivityEmpty", "No activity yet — waiting for sync events.")
-	local historyEmpty = createEmptyLabel(historyList, "HistoryEmpty", "No sync revisions yet.")
-	local errorsEmpty =
-		createEmptyLabel(errorsList, "ErrorsEmpty", "No errors — Studio matches project files.")
-
-	-- Theme & interaction colors ----------------------------------------------------------------------------------
-	local dark = true
-	local bgColor = Color3.fromRGB(25, 26, 31)
-	local headerBg = Color3.fromRGB(32, 34, 39)
-	local sectionBg = Color3.fromRGB(30, 32, 37)
-	local mainTextColor = Color3.fromRGB(224, 226, 232)
-	local mutedTextColor = Color3.fromRGB(145, 150, 162)
-	local lineDividerColor = Color3.fromRGB(52, 55, 64)
-	local inputBgColor = Color3.fromRGB(38, 40, 48)
-	local btnBgColor = Color3.fromRGB(48, 50, 59)
-	local btnHoverColor = Color3.fromRGB(58, 61, 72)
-	local hoveringReconnect = false
-	local hoveringUnpin = false
-	local hoveringPause = false
-	local hoveringDisable = false
-	local portFocused = false
-	local portInvalid = false
-	local currentPort = 34873
-	local currentPinned = false
-	local confirmingDisable = false
-	local activeTab: "activity" | "history" | "errors" = "activity"
-	local expandedHistory: { [string]: boolean } = {}
-	local lastVm: ViewModel? = nil
-	local allConnections: { RBXScriptConnection } = {}
-
-	local function track(conn: RBXScriptConnection)
-		table.insert(allConnections, conn)
-	end
-
-	local function onClick(btn: GuiButton, handler: () -> ())
-		track(btn.MouseButton1Click:Connect(handler))
-		track(btn:GetAttributeChangedSignal("TestClick"):Connect(function()
-			if btn:GetAttribute("TestClick") ~= nil then
-				btn:SetAttribute("TestClick", nil)
+	-- A click, or the TestClick attribute that tests/studio/runner.luau sets.
+	local function onClick(target: GuiButton, handler: () -> ())
+		track(target.MouseButton1Click:Connect(function()
+			hideTip()
+			handler()
+		end))
+		track(target:GetAttributeChangedSignal("TestClick"):Connect(function()
+			if target:GetAttribute("TestClick") ~= nil then
+				target:SetAttribute("TestClick", nil)
 				handler()
 			end
 		end))
 	end
 
-	local allKeyLabels = { statusKey, portKey, telemetryKey, lastSyncKey }
-
-	local function statusPalette(): { [string]: { label: string, color: Color3 } }
-		return if dark then STATUS_DARK else STATUS_LIGHT
+	local function iconButton(
+		parent: Instance,
+		name: string,
+		glyph: string,
+		order: number,
+		small: boolean?
+	): TextButton
+		local btn = make(
+			"TextButton",
+			name,
+			parent,
+			"u-icon-btn" .. (if small then " u-small" else ""),
+			{ LayoutOrder = order }
+		) :: TextButton
+		setIcon(btn, glyph)
+		attachTip(btn, function()
+			local label = btn:GetAttribute("Tip")
+			return if type(label) == "string" then label else ""
+		end)
+		return btn
 	end
 
-	local function styleActionButton(btn: TextButton, strokeObj: UIStroke, hovered: boolean)
-		btn.BackgroundColor3 = if hovered then btnHoverColor else btnBgColor
-		btn.TextColor3 = mainTextColor
-		strokeObj.Color = lineDividerColor
+	local function textButton(
+		parent: Instance,
+		name: string,
+		text: string,
+		tags: string,
+		order: number
+	): TextButton
+		return make("TextButton", name, parent, tags, { Text = text, LayoutOrder = order }) :: TextButton
 	end
 
-	local function updateTabsVisual()
-		local errCount = if lastVm then #lastVm.errorItems else 0
-		local histCount = if lastVm then #lastVm.history else 0
-		local actCount = if lastVm then #lastVm.activity else 0
-		local size = if root.AbsoluteSize.X > 0 then root.AbsoluteSize else widget.AbsoluteSize
-		local narrowTabs = size.X < 250
+	-- 1. Header ------------------------------------------------------------------------------------------------------
+	local header = make("Frame", "Header", main, nil, { LayoutOrder = 1 }) :: Frame
+	local statusDot = make("Frame", "StatusDot", header, "u-fill-off", { LayoutOrder = 1 }) :: Frame
+	local titles = make("Frame", "Titles", header, nil, { LayoutOrder = 2 }) :: Frame
+	local projectTitle =
+		make("TextLabel", "ProjectTitle", titles, nil, { LayoutOrder = 1, Text = "Umbilical" }) :: TextLabel
+	local statusValue =
+		make("TextLabel", "StatusValue", titles, nil, { LayoutOrder = 2, Text = "Starting" }) :: TextLabel
+	local headerActions = make("Frame", "HeaderActions", header, nil, { LayoutOrder = 3 }) :: Frame
+	local pauseBtn = iconButton(headerActions, "PauseBtn", "pause-large", 1)
+	local reconnectBtn = iconButton(headerActions, "Reconnect", "arrow-rotate-right", 2)
+	reconnectBtn:SetAttribute("Tip", "Reconnect")
+	reconnectBtn:SetAttribute("Label", "Reconnect")
+	make("Frame", "HeaderLine", main, "u-divider", { LayoutOrder = 2 })
 
-		tabActivityBtn.Text = if narrowTabs then `Act ({actCount})` else `Activity ({actCount})`
-		tabHistoryBtn.Text = if narrowTabs then `Hist ({histCount})` else `History ({histCount})`
-		tabErrorsBtn.Text = if narrowTabs then `Err ({errCount})` else `Errors ({errCount})`
+	-- 2. Callout -----------------------------------------------------------------------------------------------------
+	local banner = make("Frame", "Diagnostics", main, nil, { LayoutOrder = 3, Visible = false }) :: Frame
+	local calloutIcon = icon("circle-i", banner, "CalloutIcon", nil, 1)
+	local bannerText = make("TextLabel", "Message", banner, nil, { LayoutOrder = 2, Text = "" }) :: TextLabel
+	local calloutAction = textButton(banner, "CalloutAction", "", "u-btn u-small u-primary", 3)
+	local function fitCallout()
+		-- The icon (16) and the action, each followed by the 8 px gap.
+		local reserved = 24 + if calloutAction.Visible then calloutAction.AbsoluteSize.X + 8 else 0
+		bannerText.Size = UDim2.new(1, -reserved, 0, 0)
+	end
+	fitCallout()
+	local bannerLine =
+		make("Frame", "CalloutLine", main, "u-divider", { LayoutOrder = 4, Visible = false }) :: Frame
 
-		local tabs: { { key: "activity" | "history" | "errors", btn: TextButton } } = {
-			{ key = "activity", btn = tabActivityBtn },
-			{ key = "history", btn = tabHistoryBtn },
-			{ key = "errors", btn = tabErrorsBtn },
-		}
-		for _, t in tabs do
-			local selected = activeTab == t.key
-			t.btn.BackgroundColor3 = if selected then btnBgColor else sectionBg
-			t.btn.BackgroundTransparency = if selected then 0 else 1
-			if t.key == "errors" and errCount > 0 then
-				t.btn.TextColor3 = statusPalette()["refused"].color
-			else
-				t.btn.TextColor3 = if selected then mainTextColor else mutedTextColor
-			end
-		end
+	-- 3. Body: details, divider, feed ----------------------------------------------------------------------------------
+	local body = make("Frame", "Body", main, nil, { LayoutOrder = 5 }) :: Frame
+	local side = make("ScrollingFrame", "Side", body, nil, { LayoutOrder = 1 }) :: ScrollingFrame
+	local details = make("Frame", "Details", side, nil, { LayoutOrder = 1 }) :: Frame
 
-		activityList.Visible = activeTab == "activity"
-		historyList.Visible = activeTab == "history"
-		errorsList.Visible = activeTab == "errors"
-		clearBtn.Visible = activeTab == "activity" and actCount > 0
+	local function row(name: string, key: string, order: number): Frame
+		local frame = make("Frame", name, details, "u-row", { LayoutOrder = order }) :: Frame
+		make("TextLabel", "Key", frame, "u-key", { LayoutOrder = 1, Text = key })
+		return frame
 	end
 
-	local function applyTheme()
-		local theme = settings().Studio.Theme :: any
-		bgColor = theme:GetColor(Enum.StudioStyleGuideColor.MainBackground)
-		headerBg = theme:GetColor(Enum.StudioStyleGuideColor.Titlebar)
-		inputBgColor = theme:GetColor(Enum.StudioStyleGuideColor.InputFieldBackground)
-		btnBgColor = theme:GetColor(Enum.StudioStyleGuideColor.Button)
-		mainTextColor = theme:GetColor(Enum.StudioStyleGuideColor.MainText)
-		dark = (bgColor.R * 0.299 + bgColor.G * 0.587 + bgColor.B * 0.114) < 0.5
+	local portRow = row("PortRow", "Server", 1)
+	local portValue = make("Frame", "PortValue", portRow, "u-value", { LayoutOrder = 2 }) :: Frame
+	make("TextLabel", "HostPrefix", portValue, nil, { LayoutOrder = 1, Text = "127.0.0.1:" })
+	local portBox = make("TextBox", "PortInput", portValue, nil, {
+		LayoutOrder = 2,
+		Text = "34873",
+		PlaceholderText = "34873",
+		ClearTextOnFocus = false,
+	}) :: TextBox
+	local pinnedChip = make("Frame", "Pinned", portValue, nil, { LayoutOrder = 3, Visible = false }) :: Frame
+	icon("pin", pinnedChip, "PinIcon", nil, 1)
+	make("TextLabel", "PinText", pinnedChip, nil, { LayoutOrder = 2, Text = "Pinned" })
+	local unpinBtn = textButton(portValue, "Unpin", "Unpin", "u-link", 4)
+	unpinBtn.Visible = false
 
-		-- Studio 0.749 Dark maps SubText == MainText and Border == Titlebar, so derive crisp native
-		-- secondary text, section headers, hover states, and 1px hairline dividers from the live palette.
-		mutedTextColor = mainTextColor:Lerp(bgColor, if dark then 0.38 else 0.44)
-		lineDividerColor = bgColor:Lerp(mainTextColor, if dark then 0.14 else 0.16)
-		sectionBg = bgColor:Lerp(headerBg, if dark then 0.65 else 0.55)
-		btnHoverColor = btnBgColor:Lerp(mainTextColor, if dark then 0.10 else 0.08)
+	local pinHintRow =
+		make("Frame", "PinHintRow", details, "u-hint-row", { LayoutOrder = 2, Visible = false }) :: Frame
+	make("TextLabel", "PinHint", pinHintRow, "u-hint", {
+		Text = "Pinned by Workspace.UmbilicalPort: this place always syncs from that port. Unpin to choose another.",
+	})
+	local portErrorRow =
+		make("Frame", "PortErrorRow", details, "u-hint-row", { LayoutOrder = 3, Visible = false }) :: Frame
+	make("TextLabel", "PortErrorLabel", portErrorRow, "u-hint u-text-err", {
+		Text = "Enter a port between 1024 and 65535.",
+	})
 
-		local iconUri = if dark then ICON_DARK else ICON_LIGHT
-		button.Icon = iconUri
-		iconImage.Image = iconUri
+	local treeRow = row("TreeRow", "Tree", 4)
+	local telemetryValue =
+		make("TextLabel", "TelemetryValue", treeRow, "u-value", { LayoutOrder = 2, Text = "" }) :: TextLabel
+	local syncRow = row("SyncRow", "Last sync", 5)
+	local lastSyncValue =
+		make("TextLabel", "LastSyncValue", syncRow, "u-value", { LayoutOrder = 2, Text = "" }) :: TextLabel
 
-		root.BackgroundColor3 = bgColor
-		header.BackgroundColor3 = headerBg
-		syncSectionHeader.BackgroundColor3 = sectionBg
-		activityHeader.BackgroundColor3 = sectionBg
+	make("Frame", "PaneDivider", body, nil, { LayoutOrder = 2 })
 
-		headerDivider.BackgroundColor3 = lineDividerColor
-		bannerDivider.BackgroundColor3 = lineDividerColor
-		paneDivider.BackgroundColor3 = lineDividerColor
+	local feed = make("Frame", "Feed", body, nil, { LayoutOrder = 3 }) :: Frame
+	local feedHeader = make("Frame", "FeedHeader", feed, nil, { LayoutOrder = 1 }) :: Frame
+	local segment = make("Frame", "Segment", feedHeader, nil, { LayoutOrder = 1 }) :: Frame
 
-		projectTitle.TextColor3 = mainTextColor
-		versionBadge.TextColor3 = mutedTextColor
-		syncSectionTitle.TextColor3 = mutedTextColor
-		clearBtn.TextColor3 = mutedTextColor
-		telemetryValue.TextColor3 = mainTextColor
-		lastSyncValue.TextColor3 = mainTextColor
-		hostPrefix.TextColor3 = mutedTextColor
-		pinnedLabel.TextColor3 = mutedTextColor
-		activityEmpty.TextColor3 = mutedTextColor
-		historyEmpty.TextColor3 = mutedTextColor
-		errorsEmpty.TextColor3 = mutedTextColor
-		confirmLabel.TextColor3 = mutedTextColor
-		portErrorLabel.TextColor3 = statusPalette()["refused"].color
-
-		for _, lbl in allKeyLabels do
-			lbl.TextColor3 = mutedTextColor
-		end
-
-		portBox.BackgroundColor3 = inputBgColor
-		portBox.TextColor3 = if currentPinned then mutedTextColor else mainTextColor
-		portBox.PlaceholderColor3 = mutedTextColor
-		portStroke.Color = if portFocused
-			then FOCUS_RING_COLOR
-			elseif portInvalid then statusPalette()["refused"].color
-			else lineDividerColor
-
-		pinHintLabel.TextColor3 = mutedTextColor
-		styleActionButton(unpinBtn, unpinStroke, hoveringUnpin)
-		styleActionButton(reconnectBtn, reconnectStroke, hoveringReconnect)
-		styleActionButton(pauseBtn, pauseStroke, hoveringPause)
-		styleActionButton(disableBtn, disableStroke, hoveringDisable)
-		confirmDisableBtn.BackgroundColor3 = statusPalette()["refused"].color:Lerp(bgColor, 0.72)
-		confirmDisableBtn.TextColor3 = mainTextColor
-		confirmDisableStroke.Color = statusPalette()["refused"].color
-		styleActionButton(cancelDisableBtn, cancelDisableStroke, false)
-
-		activityScroll.ScrollBarImageColor3 = mutedTextColor
-		inspectorPane.ScrollBarImageColor3 = mutedTextColor
-		updateTabsVisual()
+	type Tab = "activity" | "history" | "errors"
+	type TabParts = { key: Tab, button: TextButton, count: TextLabel }
+	local function tab(key: Tab, name: string, label: string, glyph: string, order: number): TabParts
+		local btn =
+			make("TextButton", name, segment, "u-tab", { LayoutOrder = order, Text = "" }) :: TextButton
+		icon(glyph, btn, "Icon", "u-tab-icon", 1)
+		make("TextLabel", "Label", btn, "u-tab-label", { LayoutOrder = 2, Text = label })
+		local count = make(
+			"TextLabel",
+			"Count",
+			btn,
+			"u-count",
+			{ LayoutOrder = 3, Text = "0", Visible = false }
+		) :: TextLabel
+		return { key = key, button = btn, count = count }
 	end
+	local tabs: { TabParts } = {
+		tab("activity", "TabActivity", "Activity", "list-bulleted", 1),
+		tab("history", "TabHistory", "History", "clock", 2),
+		tab("errors", "TabErrors", "Errors", "triangle-exclamation", 3),
+	}
+	make("Frame", "FeedSpacer", feedHeader, nil, { LayoutOrder = 2 })
+	local clearBtn = iconButton(feedHeader, "Clear", "trash-can", 3, true)
+	clearBtn:SetAttribute("Tip", "Clear activity")
+	clearBtn.Visible = false
 
-	-- Responsive layout adaptation across Narrow Sidebar, Floating, and Wide Bottom Dock --------------------------
-	local function updateResponsiveLayout()
-		local size = if root.Size.X.Offset > 0 and root.Size.Y.Offset > 0
-			then Vector2.new(root.Size.X.Offset, root.Size.Y.Offset)
-			elseif root.AbsoluteSize.X > 0 and root.AbsoluteSize.Y > 0 then root.AbsoluteSize
-			else widget.AbsoluteSize
-		local w = size.X
-		local h = size.Y
-		if w <= 0 or h <= 0 then
+	local activityScroll =
+		make("ScrollingFrame", "ActivityScroll", feed, nil, { LayoutOrder = 2 }) :: ScrollingFrame
+	local activityList = make("Frame", "ActivityList", activityScroll, "u-list") :: Frame
+	local historyList = make("Frame", "HistoryList", activityScroll, "u-list", { Visible = false }) :: Frame
+	local errorsList = make("Frame", "ErrorsList", activityScroll, "u-list", { Visible = false }) :: Frame
+
+	type Empty = { frame: Frame, glyph: TextLabel, text: TextLabel }
+	local function empty(parent: Frame, name: string, glyph: string, text: string): Empty
+		local frame = make("Frame", name, parent, "u-empty", { LayoutOrder = 0 }) :: Frame
+		local glyphLabel = icon(glyph, frame, "Icon", "u-empty-icon", 1)
+		local label =
+			make("TextLabel", "Text", frame, "u-empty-text", { LayoutOrder = 2, Text = text }) :: TextLabel
+		return { frame = frame, glyph = glyphLabel, text = label }
+	end
+	local activityEmpty = empty(activityList, "ActivityEmpty", "list-bulleted", "No activity yet.")
+	local historyEmpty =
+		empty(historyList, "HistoryEmpty", "clock", "No syncs yet. Each revision shows up here.")
+	local errorsEmpty =
+		empty(errorsList, "ErrorsEmpty", "circle-check", "No errors. Studio matches your files.")
+	setTone(errorsEmpty.glyph, "u-text", "ok")
+
+	-- 4. Footer ------------------------------------------------------------------------------------------------------
+	make("Frame", "FooterLine", main, "u-divider", { LayoutOrder = 6 })
+	local footer = make("Frame", "Footer", main, nil, { LayoutOrder = 7 }) :: Frame
+	local footerMain = make("Frame", "FooterMain", footer, nil, { LayoutOrder = 1 }) :: Frame
+	local versionBadge =
+		make("TextLabel", "Version", footerMain, nil, { LayoutOrder = 1, Text = "" }) :: TextLabel
+	make("Frame", "FooterSpacer", footerMain, nil, { LayoutOrder = 2 })
+	local disableBtn = textButton(footerMain, "DisableBtn", "Disable sync", "u-link", 3)
+	local disableConfirmRow =
+		make("Frame", "DisableConfirmRow", footer, nil, { LayoutOrder = 2, Visible = false }) :: Frame
+	make(
+		"TextLabel",
+		"ConfirmLabel",
+		disableConfirmRow,
+		nil,
+		{ LayoutOrder = 1, Text = "Turn sync off for this place?" }
+	)
+	local confirmDisableBtn =
+		textButton(disableConfirmRow, "ConfirmDisable", "Turn off", "u-btn u-small u-danger", 2)
+	local cancelDisableBtn = textButton(disableConfirmRow, "CancelDisable", "Cancel", "u-btn u-small", 3)
+
+	-- State ------------------------------------------------------------------------------------------------------------
+	local portFocused = false
+	local currentPort = 34873
+	local currentPinned = false
+	local confirmingDisable = false
+	local activeTab: Tab = "activity"
+	local expandedHistory: { [string]: boolean } = {}
+	local lastVm: ViewModel? = nil
+	local calloutHandler: (() -> ())? = nil
+
+	type ActivityRow = { frame: Frame, time: TextLabel, glyph: TextLabel, message: TextLabel }
+	type HistoryRow = {
+		frame: Frame,
+		header: TextButton,
+		chevron: TextLabel,
+		rev: TextLabel,
+		changes: TextLabel,
+		meta: TextLabel,
+		paths: TextLabel,
+		key: string,
+	}
+	type ErrorRow = { button: TextButton, message: TextLabel, hint: TextLabel, path: string? }
+	local activityRows: { ActivityRow } = {}
+	local historyRows: { HistoryRow } = {}
+	local errorRows: { ErrorRow } = {}
+
+	local scheduled = false
+	local draw: (vm: ViewModel) -> ()
+	local function schedule()
+		if scheduled then
 			return
 		end
-
-		local horizontalSplit = w >= 480 and h < 240
-		local ultraNarrow = w < 235
-		local compactWidth = w < 265
-
-		-- Header adapts gracefully so nothing collides even at 200px width
-		versionBadge.Visible = w >= 285
-		if ultraNarrow then
-			reconnectBtn.Text = "↻"
-			reconnectBtn.Size = UDim2.fromOffset(26, 24)
-		else
-			reconnectBtn.Text = "Reconnect"
-			reconnectBtn.Size = UDim2.fromOffset(76, 24)
-		end
-
-		-- Inspector label column and host prefix adapt cleanly to narrow sidebars
-		local keyWidth = if ultraNarrow then 52 elseif compactWidth then 62 else 74
-		for _, lbl in allKeyLabels do
-			lbl.Size = UDim2.new(0, keyWidth, 1, 0)
-		end
-		hostPrefix.Visible = w >= 260 or horizontalSplit
-
-		if horizontalSplit then
-			bodyLayout.FillDirection = Enum.FillDirection.Horizontal
-			inspectorPane.AutomaticSize = Enum.AutomaticSize.None
-			inspectorPane.Size = UDim2.new(0, 260, 1, 0)
-			inspectorFlex.FlexMode = Enum.UIFlexMode.None
-			inspectorConstraint.MaxSize = Vector2.new(260, math.huge)
-
-			paneDivider.Size = UDim2.new(0, 1, 1, 0)
-			paneDivider.Visible = true
-			activityPane.Size = UDim2.new(0, 0, 1, 0)
-			activityPane.Visible = true
-		else
-			bodyLayout.FillDirection = Enum.FillDirection.Vertical
-			inspectorPane.AutomaticSize = Enum.AutomaticSize.Y
-			inspectorPane.Size = UDim2.new(1, 0, 0, 0)
-			inspectorFlex.FlexMode = Enum.UIFlexMode.None
-			local maxInspectorH = math.max(120, math.floor((h - 41) * 0.62))
-			local inspectorH = if inspectorPane.AbsoluteSize.Y > 0
-				then inspectorPane.AbsoluteSize.Y
-				else inspectorLayout.AbsoluteContentSize.Y
-			local remaining = h - 41 - math.min(math.max(inspectorH, 120), maxInspectorH)
-			local showActivity = remaining >= 42
-			activityPane.Visible = showActivity
-			paneDivider.Visible = showActivity
-			if showActivity then
-				inspectorPane.AutomaticSize = Enum.AutomaticSize.Y
-				inspectorPane.Size = UDim2.new(1, 0, 0, 0)
-				inspectorFlex.FlexMode = Enum.UIFlexMode.None
-				inspectorConstraint.MaxSize = Vector2.new(math.huge, maxInspectorH)
-			else
-				inspectorPane.AutomaticSize = Enum.AutomaticSize.None
-				inspectorPane.Size = UDim2.new(1, 0, 0, 0)
-				inspectorFlex.FlexMode = Enum.UIFlexMode.Fill
-				inspectorConstraint.MaxSize = Vector2.new(math.huge, math.huge)
+		scheduled = true
+		task.defer(function()
+			scheduled = false
+			if lastVm then
+				draw(lastVm)
 			end
-			paneDivider.Size = UDim2.new(1, 0, 0, 1)
-			activityPane.Size = UDim2.new(1, 0, 0, 0)
-		end
-		updateTabsVisual()
+		end)
 	end
 
-	applyTheme()
-	updateResponsiveLayout()
+	-- Lists (only the visible one is drawn) -----------------------------------------------------------------------------
+	local function drawActivity(vm: ViewModel)
+		local count = #vm.activity
+		setVisible(activityEmpty.frame, count == 0)
+		if count == 0 then
+			setText(
+				activityEmpty.text,
+				if vm.state == "connecting"
+					then `Waiting for umbilical serve on port {vm.port}.`
+					elseif vm.state == "disabled" then "Sync is off for this place."
+					else "No activity yet."
+			)
+		end
+		for i = 1, count do
+			local item = activityRows[i]
+			if not item then
+				local frame = make("Frame", "ActivityRow", activityList, "u-act-row") :: Frame
+				item = {
+					frame = frame,
+					time = make("TextLabel", "Time", frame, "u-time", { LayoutOrder = 1, Text = "" }),
+					glyph = icon("middle-dot", frame, "Icon", "u-act-icon", 2),
+					message = make(
+						"TextLabel",
+						"Message",
+						frame,
+						"u-act-msg",
+						{ LayoutOrder = 3, Text = "" }
+					),
+				}
+				activityRows[i] = item
+			end
+			local entry = vm.activity[count - i + 1]
+			item.frame.LayoutOrder = i
+			setVisible(item.frame, true)
+			setText(item.time, entry.time)
+			setText(item.message, entry.text)
+			local glyph, tone: Tone? = "middle-dot", nil
+			if entry.level == "error" then
+				glyph, tone = "circle-x", "err"
+			elseif entry.level == "warn" then
+				glyph, tone = "triangle-exclamation", "warn"
+			elseif entry.level == "ok" then
+				glyph, tone = "circle-check", "ok"
+			end
+			setIcon(item.glyph, glyph)
+			setTone(item.glyph, "u-text", tone)
+			setTone(item.message, "u-text", if entry.level == "error" then "err" else nil)
+		end
+		for i = count + 1, #activityRows do
+			setVisible(activityRows[i].frame, false)
+		end
+	end
 
-	local themeConn = settings().Studio.ThemeChanged:Connect(applyTheme)
-	local sizeConn = widget:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateResponsiveLayout)
-	local rootSizeConn = root:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateResponsiveLayout)
-	track(root:GetPropertyChangedSignal("Size"):Connect(updateResponsiveLayout))
+	local function drawHistory(vm: ViewModel)
+		local count = #vm.history
+		setVisible(historyEmpty.frame, count == 0)
+		local ok, info, err = tokens.Ok:ToHex(), tokens.Info:ToHex(), tokens.Err:ToHex()
+		for i = 1, count do
+			local item = historyRows[i]
+			if not item then
+				local frame = make("Frame", "HistoryRow", historyList, "u-hist-row") :: Frame
+				local headerBtn = make(
+					"TextButton",
+					"HistoryHeader",
+					frame,
+					"u-hist-header",
+					{ LayoutOrder = 1, Text = "" }
+				) :: TextButton
+				local created: HistoryRow = {
+					frame = frame,
+					header = headerBtn,
+					chevron = icon("chevron-small-right", headerBtn, "Chevron", "u-chevron", 1),
+					rev = make("TextLabel", "Revision", headerBtn, "u-rev", { LayoutOrder = 2, Text = "" }),
+					changes = make("TextLabel", "Changes", headerBtn, "u-changes", {
+						LayoutOrder = 3,
+						Text = "",
+						RichText = true,
+					}),
+					meta = make("TextLabel", "Meta", headerBtn, "u-meta", { LayoutOrder = 4, Text = "" }),
+					paths = make("TextLabel", "HistoryPaths", frame, "u-paths", {
+						LayoutOrder = 2,
+						Text = "",
+						Visible = false,
+					}),
+					key = "",
+				}
+				onClick(headerBtn, function()
+					if created.key ~= "" then
+						expandedHistory[created.key] = not expandedHistory[created.key]
+						if lastVm then
+							drawHistory(lastVm)
+						end
+					end
+				end)
+				item = created
+				historyRows[i] = created
+			end
+			local entry = vm.history[count - i + 1]
+			local key = `{entry.revision}:{entry.time}`
+			item.key = key
+			item.frame.LayoutOrder = i
+			setVisible(item.frame, true)
+			local expanded = expandedHistory[key] == true
+			setIcon(item.chevron, if expanded then "chevron-small-down" else "chevron-small-right")
+			setText(item.rev, `r{entry.revision}`)
+			setTone(item.rev, "u-text", if entry.errors > 0 then "err" else nil)
+			local parts: { string } = {}
+			if entry.kind == "Sync" then
+				-- A full sync counts the whole tree.
+				table.insert(parts, `full · {plural(entry.added, "instance")}`)
+			elseif entry.added > 0 then
+				table.insert(parts, `<font color="#{ok}">+{entry.added}</font>`)
+			end
+			if entry.updated > 0 then
+				table.insert(parts, `<font color="#{info}">~{entry.updated}</font>`)
+			end
+			if entry.removed > 0 then
+				table.insert(parts, `<font color="#{err}">-{entry.removed}</font>`)
+			end
+			if entry.errors > 0 then
+				table.insert(parts, `<font color="#{err}">{entry.errors} failed</font>`)
+			end
+			setText(item.changes, if #parts > 0 then table.concat(parts, "  ") else "no changes")
+			setText(item.meta, `{entry.time} · {milliseconds(entry.latencyMs)}`)
+			setVisible(item.paths, expanded)
+			if expanded then
+				setText(
+					item.paths,
+					if #entry.paths > 0
+						then table.concat(entry.paths, "\n")
+						else "(no instance paths recorded)"
+				)
+			end
+		end
+		for i = count + 1, #historyRows do
+			setVisible(historyRows[i].frame, false)
+		end
+	end
 
+	local function drawErrors(vm: ViewModel)
+		local count = #vm.errorItems
+		setVisible(errorsEmpty.frame, count == 0)
+		for i = 1, count do
+			local item = errorRows[i]
+			if not item then
+				local btn =
+					make("TextButton", "ErrorRow", errorsList, "u-err-row", { Text = "" }) :: TextButton
+				local created: ErrorRow = {
+					button = btn,
+					message = make("TextLabel", "ErrorMsg", btn, "u-err-msg", { LayoutOrder = 1, Text = "" }),
+					hint = make("TextLabel", "ErrorHint", btn, "u-err-hint", { LayoutOrder = 2, Text = "" }),
+					path = nil,
+				}
+				onClick(btn, function()
+					if created.path then
+						callbacks.onSelectInstance(created.path)
+					end
+				end)
+				item = created
+				errorRows[i] = created
+			end
+			local entry = vm.errorItems[i]
+			item.path = entry.path
+			item.button.LayoutOrder = i
+			setVisible(item.button, true)
+			setTag(item.button, "u-warnish", entry.kind == "rebuild")
+			setText(item.message, entry.message)
+			setVisible(item.hint, entry.path ~= nil)
+			if entry.path then
+				-- The message names the full path; the hint names the instance.
+				setText(item.hint, `Click to select {string.match(entry.path, "[^.]+$") or entry.path}`)
+			end
+		end
+		for i = count + 1, #errorRows do
+			setVisible(errorRows[i].button, false)
+		end
+	end
+
+	local function drawTabs(vm: ViewModel)
+		for _, parts in tabs do
+			local key = parts.key
+			setTag(parts.button, "u-selected", key == activeTab)
+		end
+		for _, parts in tabs do
+			local key = parts.key
+			local n = if key == "activity"
+				then #vm.activity
+				elseif key == "history" then #vm.history
+				else #vm.errorItems
+			setVisible(parts.count, n > 0)
+			setText(parts.count, if n > 99 then "99+" else tostring(n))
+			setTag(parts.count, "u-count-err", key == "errors" and n > 0)
+		end
+		setVisible(activityList, activeTab == "activity")
+		setVisible(historyList, activeTab == "history")
+		setVisible(errorsList, activeTab == "errors")
+		setVisible(clearBtn, activeTab == "activity" and #vm.activity > 0)
+		if activeTab == "activity" then
+			drawActivity(vm)
+		elseif activeTab == "history" then
+			drawHistory(vm)
+		else
+			drawErrors(vm)
+		end
+	end
+
+	local function selectTab(key: Tab)
+		if activeTab ~= key then
+			activeTab = key
+			activityScroll.CanvasPosition = Vector2.zero
+		end
+		if lastVm then
+			drawTabs(lastVm)
+		end
+	end
+
+	-- Status -----------------------------------------------------------------------------------------------------------
+	type Callout = { tone: Tone, glyph: string, text: string, action: string?, run: (() -> ())? }
+
+	local function callout(vm: ViewModel): Callout?
+		if vm.state == "disabled" then
+			local published = vm.placeId ~= 0 and string.sub(vm.detail, 1, 9) == "Published"
+			return {
+				tone = "off",
+				glyph = "chain-link-slash",
+				text = if published
+					then `Published place (PlaceId {vm.placeId}). Enable sync to write your files into it for this session: files win over edits made in Studio.`
+					else "Sync is off for this place.",
+				action = "Enable sync",
+				run = function()
+					confirmingDisable = false
+					callbacks.onSetSyncDisabled(false)
+				end,
+			}
+		elseif vm.state == "paused" then
+			return {
+				tone = "warn",
+				glyph = "pause-large",
+				text = if vm.pendingRevisions > 0
+					then `{plural(vm.pendingRevisions, "revision")} waiting. Resume applies them with a full sync.`
+					else "Sync paused. Changes in your files wait until you resume.",
+				action = "Resume",
+				run = callbacks.onTogglePause,
+			}
+		elseif vm.state == "refused" then
+			return {
+				tone = "err",
+				glyph = "circle-x",
+				text = `Refused by the server: {vm.detail}. Check servePlaceIds and blockedPlaceIds, or use another port.`,
+			}
+		elseif vm.serverError then
+			return {
+				tone = "err",
+				glyph = "circle-x",
+				text = `Project error: {vm.serverError}. Fix the project file and save: sync resumes by itself.`,
+				action = "Details",
+				run = function()
+					selectTab("errors")
+				end,
+			}
+		elseif #vm.lastErrors > 0 then
+			return {
+				tone = "err",
+				glyph = "triangle-exclamation",
+				text = `{plural(#vm.lastErrors, "change")} failed to apply.`,
+				action = "Details",
+				run = function()
+					selectTab("errors")
+				end,
+			}
+		elseif vm.state == "connecting" and vm.detail ~= "" and string.sub(vm.detail, 1, 5) ~= "ws://" then
+			return {
+				tone = "warn",
+				glyph = "triangle-exclamation",
+				text = `No server on 127.0.0.1:{vm.port} ({vm.detail}). Run umbilical serve, or change the port.`,
+				action = "Retry",
+				run = callbacks.onReconnect,
+			}
+		end
+		return nil
+	end
+
+	draw = function(vm: ViewModel)
+		local hasErrors = #vm.errorItems > 0
+		local live = vm.state == "connected" or vm.state == "busy"
+		local tone: Tone = if hasErrors and live then "err" else STATE_TONE[vm.state] or "warn"
+
+		-- Header
+		setTone(statusDot, "u-fill", tone)
+		setText(
+			projectTitle,
+			if (live or vm.state == "paused") and vm.project ~= "" then vm.project else "Umbilical"
+		)
+		local status: string
+		if hasErrors and live then
+			status = if vm.revision > 0 then `Sync error · r{vm.revision}` else "Sync error"
+		elseif vm.state == "connected" then
+			status = if vm.revision > 0 then `In sync · r{vm.revision}` else "In sync"
+		elseif vm.state == "busy" then
+			status = if vm.detail ~= "" then vm.detail else "Applying changes"
+		elseif vm.state == "paused" then
+			status = if vm.pendingRevisions > 0 then `Paused · {vm.pendingRevisions} pending` else "Paused"
+		elseif vm.state == "connecting" then
+			status = `Waiting for server · :{vm.port}`
+		elseif vm.state == "refused" then
+			status = "Refused by server"
+		else
+			status = "Sync off"
+		end
+		setText(statusValue, status)
+		setTone(statusValue, "u-text", if tone == "ok" then nil else tone)
+
+		setVisible(pauseBtn, vm.state ~= "disabled")
+		setIcon(pauseBtn, if vm.paused then "play-large" else "pause-large")
+		pauseBtn:SetAttribute("Label", if vm.paused then "Resume" else "Pause")
+		pauseBtn:SetAttribute("Tip", if vm.paused then "Resume sync" else "Pause sync")
+		setVisible(reconnectBtn, vm.state ~= "disabled")
+
+		-- Callout
+		local note = callout(vm)
+		setVisible(banner, note ~= nil)
+		setVisible(bannerLine, note ~= nil)
+		calloutHandler = if note then note.run else nil
+		if note then
+			setText(bannerText, note.text)
+			setIcon(calloutIcon, note.glyph)
+			setTone(banner, "u-callout", note.tone)
+			setVisible(calloutAction, note.action ~= nil)
+			setText(calloutAction, note.action or "")
+		end
+
+		-- Details
+		if not portFocused then
+			setText(portBox, tostring(vm.port))
+		end
+		portBox.TextEditable = not vm.portPinned
+		setTag(portBox, "u-locked", vm.portPinned)
+		setVisible(pinnedChip, vm.portPinned)
+		setVisible(unpinBtn, vm.portPinned)
+		setVisible(pinHintRow, vm.portPinned)
+		if vm.instances > 0 then
+			setText(telemetryValue, `{plural(vm.instances, "instance")} · {plural(vm.logsCount, "log")}`)
+		elseif vm.logsCount > 0 then
+			setText(telemetryValue, `{plural(vm.logsCount, "log")} streamed`)
+		elseif vm.placeId ~= 0 then
+			setText(telemetryValue, `PlaceId {vm.placeId} (published)`)
+		else
+			setText(telemetryValue, "Waiting for the first sync")
+		end
+		setTone(telemetryValue, "u-text", if vm.instances > 0 then nil else "muted")
+		if vm.lastSyncTime then
+			local latency = vm.lastSyncLatencyMs
+			setText(
+				lastSyncValue,
+				if latency then `{vm.lastSyncTime} · {milliseconds(latency)}` else vm.lastSyncTime
+			)
+		else
+			setText(lastSyncValue, "Not yet")
+		end
+		setTone(lastSyncValue, "u-text", if vm.lastSyncTime then nil else "muted")
+
+		-- Footer
+		setText(versionBadge, "Umbilical v" .. vm.version)
+		if vm.state == "disabled" then
+			confirmingDisable = false
+		end
+		setVisible(disableBtn, vm.state ~= "disabled")
+		setVisible(footerMain, not confirmingDisable)
+		setVisible(disableConfirmRow, confirmingDisable)
+
+		drawTabs(vm)
+	end
+
+	-- Input ------------------------------------------------------------------------------------------------------------
 	local function parsePortText(raw: string): number?
 		local trimmed = string.match(raw, "^%s*(.-)%s*$") or ""
-		local withoutHost = string.match(trimmed, "^127%.0%.0%.1:(%d+)$")
+		local digits = string.match(trimmed, "^127%.0%.0%.1%s*:%s*(%d+)$")
 			or string.match(trimmed, "^:(%d+)$")
 			or trimmed
-		local parsed = tonumber(withoutHost)
+		local parsed = tonumber(digits)
 		if parsed and parsed >= 1024 and parsed <= 65535 and math.floor(parsed) == parsed then
 			return parsed
 		end
 		return nil
 	end
 
+	local function setPortError(visible: boolean)
+		setVisible(portErrorRow, visible)
+		setTag(portBox, "u-invalid", visible)
+	end
+
+	-- Applies the typed port; true when it changed the port (and so reconnects).
 	local function commitPortInput(): boolean
 		if currentPinned then
 			if portBox.Text ~= tostring(currentPort) then
 				portBox.Text = tostring(currentPort)
 				callbacks.onInvalidPort("pinned")
 			end
-			portInvalid = false
-			portErrorRow.Visible = false
+			setPortError(false)
 			return false
 		end
 		local parsed = parsePortText(portBox.Text)
 		if parsed then
-			portInvalid = false
-			portErrorRow.Visible = false
-			portStroke.Color = lineDividerColor
+			setPortError(false)
 			portBox.Text = tostring(parsed)
 			if parsed ~= currentPort then
 				callbacks.onPortChanged(parsed)
 				return true
 			end
 			return false
-		else
-			local raw = portBox.Text
-			portBox.Text = tostring(currentPort)
-			if string.match(raw, "%S") then
-				portInvalid = true
-				portErrorRow.Visible = true
-				portStroke.Color = statusPalette()["refused"].color
-				callbacks.onInvalidPort(raw)
-			else
-				portInvalid = false
-				portErrorRow.Visible = false
-			end
-			return false
 		end
+		local raw = portBox.Text
+		portBox.Text = tostring(currentPort)
+		local typed = string.match(raw, "%S") ~= nil
+		setPortError(typed)
+		if typed then
+			callbacks.onInvalidPort(raw)
+		end
+		return false
 	end
 
-	local clickConn = button.Click:Connect(function()
-		widget.Enabled = not widget.Enabled
-		button:SetActive(widget.Enabled)
-		if widget.Enabled then
-			updateResponsiveLayout()
-		end
-	end)
-
-	local enabledConn = widget:GetPropertyChangedSignal("Enabled"):Connect(function()
-		button:SetActive(widget.Enabled)
-		if widget.Enabled then
-			updateResponsiveLayout()
-		end
-	end)
-
-	local focusGainedConn = portBox.Focused:Connect(function()
+	track(portBox.Focused:Connect(function()
 		portFocused = true
-		portInvalid = false
-		portErrorRow.Visible = false
-		portStroke.Color = FOCUS_RING_COLOR
-	end)
-
-	local focusLostConn = portBox.FocusLost:Connect(function()
+		setTag(portBox, "u-focused", true)
+		setPortError(false)
+	end))
+	track(portBox.FocusLost:Connect(function()
 		portFocused = false
-		portStroke.Color = lineDividerColor
+		setTag(portBox, "u-focused", false)
 		commitPortInput()
-	end)
-
-	track(unpinBtn.MouseEnter:Connect(function()
-		hoveringUnpin = true
-		unpinBtn.BackgroundColor3 = btnHoverColor
 	end))
-
-	track(unpinBtn.MouseLeave:Connect(function()
-		hoveringUnpin = false
-		unpinBtn.BackgroundColor3 = btnBgColor
-	end))
-
-	onClick(unpinBtn, function()
-		callbacks.onUnpinPort()
-	end)
-
-	track(reconnectBtn.MouseEnter:Connect(function()
-		hoveringReconnect = true
-		reconnectBtn.BackgroundColor3 = btnHoverColor
-	end))
-
-	track(reconnectBtn.MouseLeave:Connect(function()
-		hoveringReconnect = false
-		reconnectBtn.BackgroundColor3 = btnBgColor
+	-- Typing a port without the keyboard focus, for scripts/screenshots.luau (Studio asserts when a script moves the
+	-- focus of a visible window).
+	track(portBox:GetAttributeChangedSignal("TestPort"):Connect(function()
+		local typed = portBox:GetAttribute("TestPort")
+		if typed ~= nil then
+			portBox:SetAttribute("TestPort", nil)
+			portBox.Text = tostring(typed)
+			commitPortInput()
+		end
 	end))
 
 	onClick(reconnectBtn, function()
 		if portFocused then
 			portFocused = false
-			portStroke.Color = lineDividerColor
+			setTag(portBox, "u-focused", false)
 			if portBox:IsFocused() then
 				portBox:ReleaseFocus(false)
 			end
@@ -1180,506 +1664,87 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 			callbacks.onReconnect()
 		end
 	end)
-
-	track(clearBtn.MouseEnter:Connect(function()
-		clearBtn.TextColor3 = mainTextColor
-	end))
-
-	track(clearBtn.MouseLeave:Connect(function()
-		clearBtn.TextColor3 = mutedTextColor
-	end))
-
-	onClick(clearBtn, function()
-		callbacks.onClearActivity()
-	end)
-
-	type ActivityRow = {
-		frame: Frame,
-		iconLabel: TextLabel,
-		timeLabel: TextLabel,
-		msgLabel: TextLabel,
-	}
-	local activityRows: { ActivityRow } = {}
-
-	type HistoryRow = {
-		frame: Frame,
-		headerBtn: TextButton,
-		pathsLabel: TextLabel,
-		key: string,
-	}
-	local historyRows: { HistoryRow } = {}
-
-	type ErrorRow = {
-		btn: TextButton,
-		msgLabel: TextLabel,
-		hintLabel: TextLabel,
-		path: string?,
-	}
-	local errorRows: { ErrorRow } = {}
-
-	local render: (vm: ViewModel) -> ()
-
-	track(pauseBtn.MouseEnter:Connect(function()
-		hoveringPause = true
-		pauseBtn.BackgroundColor3 = btnHoverColor
-	end))
-	track(pauseBtn.MouseLeave:Connect(function()
-		hoveringPause = false
-		pauseBtn.BackgroundColor3 = btnBgColor
-	end))
 	onClick(pauseBtn, function()
 		callbacks.onTogglePause()
 	end)
-
-	track(disableBtn.MouseEnter:Connect(function()
-		hoveringDisable = true
-		disableBtn.BackgroundColor3 = btnHoverColor
-	end))
-	track(disableBtn.MouseLeave:Connect(function()
-		hoveringDisable = false
-		disableBtn.BackgroundColor3 = btnBgColor
-	end))
+	onClick(unpinBtn, function()
+		callbacks.onUnpinPort()
+	end)
+	onClick(calloutAction, function()
+		if calloutHandler then
+			calloutHandler()
+		end
+	end)
+	onClick(clearBtn, function()
+		callbacks.onClearActivity()
+	end)
 	onClick(disableBtn, function()
 		if lastVm and lastVm.state == "disabled" then
 			confirmingDisable = false
 			callbacks.onSetSyncDisabled(false)
 		else
 			confirmingDisable = not confirmingDisable
-			if lastVm then
-				render(lastVm)
-			end
+			schedule()
 		end
 	end)
-
 	onClick(confirmDisableBtn, function()
 		confirmingDisable = false
 		callbacks.onSetSyncDisabled(true)
+		schedule()
 	end)
-
 	onClick(cancelDisableBtn, function()
 		confirmingDisable = false
-		if lastVm then
-			render(lastVm)
-		end
+		schedule()
 	end)
-
-	onClick(tabActivityBtn, function()
-		activeTab = "activity"
-		updateTabsVisual()
-	end)
-	onClick(tabHistoryBtn, function()
-		activeTab = "history"
-		updateTabsVisual()
-	end)
-	onClick(tabErrorsBtn, function()
-		activeTab = "errors"
-		updateTabsVisual()
-	end)
-
-	render = function(vm: ViewModel)
-		lastVm = vm
-		currentPort = vm.port
-		currentPinned = vm.portPinned
-		versionBadge.Text = "v" .. vm.version
-
-		local pal = statusPalette()
-		local hasErrors = #vm.errorItems > 0
-		local meta = pal[vm.state] or pal["connecting"]
-		local showErr = hasErrors and (vm.state == "connected" or vm.state == "busy")
-		local accent = if showErr then pal["refused"].color else meta.color
-		local statusLabel = if showErr then "Sync Error" else meta.label
-
-		statusDot.BackgroundColor3 = accent
-		if vm.state == "connected" or vm.state == "busy" or vm.state == "paused" then
-			projectTitle.Text = if vm.project ~= "" then vm.project else "Connected"
-		elseif vm.state == "disabled" then
-			projectTitle.Text = "Sync Disabled"
-		elseif vm.state == "refused" then
-			projectTitle.Text = "Refused"
-		else
-			projectTitle.Text = "Umbilical"
-		end
-
-		if showErr then
-			statusValue.Text = if vm.revision > 0 then `{statusLabel} · r{vm.revision}` else statusLabel
-		elseif vm.state == "paused" then
-			statusValue.Text = if vm.pendingRevisions > 0
-				then `Paused ({vm.pendingRevisions} pending)`
-				else "Paused"
-		elseif vm.state == "connected" and vm.revision > 0 then
-			statusValue.Text = `{statusLabel} · r{vm.revision}`
-		elseif vm.state == "connecting" then
-			statusValue.Text = `{statusLabel} · :{vm.port}`
-		elseif vm.state == "busy" and vm.detail ~= "" then
-			statusValue.Text = vm.detail
-		else
-			statusValue.Text = statusLabel
-		end
-		statusValue.TextColor3 = accent
-
-		if vm.instances > 0 then
-			telemetryValue.Text = `{vm.instances} inst · {vm.logsCount} logs`
-		elseif vm.logsCount > 0 then
-			telemetryValue.Text = `{vm.logsCount} logs streamed`
-		elseif vm.placeId ~= 0 then
-			telemetryValue.Text = `PlaceId {vm.placeId} (published)`
-		else
-			telemetryValue.Text = "Waiting for sync"
-		end
-
-		if vm.lastSyncTime and vm.lastSyncLatencyMs then
-			local ms = math.max(0, math.floor(vm.lastSyncLatencyMs + 0.5))
-			lastSyncValue.Text = `{vm.lastSyncTime} ({ms} ms)`
-		elseif vm.lastSyncTime then
-			lastSyncValue.Text = vm.lastSyncTime
-		else
-			lastSyncValue.Text = "—"
-		end
-
-		-- Diagnostics callout with actionable next steps
-		local diagMessage: string? = nil
-		local diagColor = pal["refused"].color
-		if vm.state == "disabled" then
-			confirmingDisable = false
-			if vm.placeId ~= 0 and string.sub(vm.detail, 1, 9) == "Published" then
-				diagMessage =
-					`Published place (PlaceId {vm.placeId}). Click Enable Sync to sync your files into it for this session; files win over edits made in Studio.`
-			else
-				diagMessage = "Sync disabled for this place. Click Enable Sync below to resume."
-			end
-			diagColor = pal["connecting"].color
-		elseif vm.state == "paused" then
-			diagMessage = if vm.pendingRevisions > 0
-				then `Sync paused — {vm.pendingRevisions} pending revision(s) not applied. Click Resume for a full sync.`
-				else "Sync paused for this session. Incoming patches are held until you click Resume."
-			diagColor = pal["paused"].color
-		elseif vm.state == "refused" then
-			diagMessage = `Refused: {vm.detail}. Check servePlaceIds/blockedPlaceIds or switch port.`
-			diagColor = pal["refused"].color
-		elseif vm.serverError then
-			diagMessage = `Project error: {vm.serverError}. Fix the project file and save to resume.`
-			diagColor = pal["refused"].color
-		elseif #vm.lastErrors > 0 then
-			diagMessage = `{#vm.lastErrors} apply error(s): {vm.lastErrors[1]}`
-			diagColor = pal["refused"].color
-		elseif vm.state == "connecting" and vm.detail ~= "" and string.sub(vm.detail, 1, 5) ~= "ws://" then
-			diagMessage =
-				`Cannot reach 127.0.0.1:{vm.port} ({vm.detail}). Start 'umbilical serve' or enter another port.`
-			diagColor = pal["connecting"].color
-		end
-
-		if diagMessage then
-			banner.Visible = true
-			bannerDivider.Visible = true
-			bannerText.Text = diagMessage
-			bannerText.TextColor3 = mainTextColor
-			bannerAccent.BackgroundColor3 = diagColor
-			banner.BackgroundColor3 = diagColor:Lerp(bgColor, if dark then 0.86 else 0.90)
-		else
-			banner.Visible = false
-			bannerDivider.Visible = false
-		end
-
-		if not portFocused then
-			portBox.Text = tostring(vm.port)
-		end
-		portBox.TextEditable = not vm.portPinned
-		portBox.TextColor3 = if vm.portPinned then mutedTextColor else mainTextColor
-		pinnedLabel.Visible = vm.portPinned
-		unpinBtn.Visible = vm.portPinned
-		pinHintRow.Visible = vm.portPinned
-		reconnectBtn.Visible = vm.state ~= "disabled"
-
-		pauseBtn.Visible = vm.state ~= "disabled"
-		pauseBtn.Text = if vm.paused then "Resume" else "Pause"
-		disableBtn.Visible = true
-		disableBtn.Text = if vm.state == "disabled" then "Enable Sync" else "Disable Sync"
-		actionsRow.Visible = pauseBtn.Visible or disableBtn.Visible
-		disableConfirmRow.Visible = confirmingDisable and vm.state ~= "disabled"
-
-		-- Activity rows (newest first, fixed time + level icon + wrapped message)
-		local needed = #vm.activity
-		activityEmpty.Visible = needed == 0
-		if needed == 0 then
-			activityEmpty.Text = if vm.state == "connecting"
-				then `No activity yet — waiting for umbilical serve on :{vm.port}.`
-				elseif vm.state == "disabled" then "Sync is disabled for this place."
-				else "No activity yet."
-		end
-		for i = 1, needed do
-			local row = activityRows[i]
-			if not row then
-				local frame = Instance.new("Frame")
-				frame.Size = UDim2.new(1, 0, 0, 0)
-				frame.AutomaticSize = Enum.AutomaticSize.Y
-				frame.BackgroundTransparency = 1
-				frame.ClipsDescendants = true
-				frame.Parent = activityList
-
-				local rl = Instance.new("UIListLayout")
-				rl.FillDirection = Enum.FillDirection.Horizontal
-				rl.VerticalAlignment = Enum.VerticalAlignment.Top
-				rl.Padding = UDim.new(0, 5)
-				rl.SortOrder = Enum.SortOrder.LayoutOrder
-				rl.Parent = frame
-
-				local tLbl = Instance.new("TextLabel")
-				tLbl.LayoutOrder = 1
-				tLbl.Size = UDim2.new(0, 50, 0, 16)
-				tLbl.BackgroundTransparency = 1
-				tLbl.FontFace = FONT_MONO
-				tLbl.TextSize = 11
-				tLbl.TextXAlignment = Enum.TextXAlignment.Left
-				tLbl.Parent = frame
-				flex(tLbl, Enum.UIFlexMode.None)
-
-				local iLbl = Instance.new("TextLabel")
-				iLbl.LayoutOrder = 2
-				iLbl.Size = UDim2.new(0, 12, 0, 16)
-				iLbl.BackgroundTransparency = 1
-				iLbl.FontFace = FONT_BOLD
-				iLbl.TextSize = 11
-				iLbl.TextXAlignment = Enum.TextXAlignment.Center
-				iLbl.Parent = frame
-				flex(iLbl, Enum.UIFlexMode.None)
-
-				local mLbl = Instance.new("TextLabel")
-				mLbl.LayoutOrder = 3
-				mLbl.Size = UDim2.new(0, 0, 0, 0)
-				mLbl.AutomaticSize = Enum.AutomaticSize.Y
-				mLbl.BackgroundTransparency = 1
-				mLbl.FontFace = FONT_REGULAR
-				mLbl.TextSize = 12
-				mLbl.TextWrapped = true
-				mLbl.TextXAlignment = Enum.TextXAlignment.Left
-				mLbl.TextYAlignment = Enum.TextYAlignment.Top
-				mLbl.Parent = frame
-				flex(mLbl, Enum.UIFlexMode.Fill)
-
-				row = { frame = frame, iconLabel = iLbl, timeLabel = tLbl, msgLabel = mLbl }
-				activityRows[i] = row
-			end
-			local entry = vm.activity[needed - i + 1]
-			row.frame.LayoutOrder = i
-			row.frame.Visible = true
-			row.timeLabel.Text = entry.time
-			row.timeLabel.TextColor3 = mutedTextColor
-			row.msgLabel.Text = entry.text
-			if entry.level == "error" then
-				row.iconLabel.Text = "✕"
-				row.iconLabel.TextColor3 = pal["refused"].color
-				row.msgLabel.TextColor3 = pal["refused"].color
-			elseif entry.level == "warn" then
-				row.iconLabel.Text = "!"
-				row.iconLabel.TextColor3 = pal["connecting"].color
-				row.msgLabel.TextColor3 = pal["connecting"].color
-			elseif entry.level == "ok" then
-				row.iconLabel.Text = "✓"
-				row.iconLabel.TextColor3 = pal["connected"].color
-				row.msgLabel.TextColor3 = pal["connected"].color
-			else
-				row.iconLabel.Text = "•"
-				row.iconLabel.TextColor3 = pal["busy"].color
-				row.msgLabel.TextColor3 = mainTextColor
-			end
-		end
-		for i = needed + 1, #activityRows do
-			activityRows[i].frame.Visible = false
-		end
-
-		-- History rows (newest first, expandable to reveal touched instance paths)
-		local histCount = #vm.history
-		historyEmpty.Visible = histCount == 0
-		for i = 1, histCount do
-			local row = historyRows[i]
-			if not row then
-				local frame = Instance.new("Frame")
-				frame.Name = "HistoryRow"
-				frame.Size = UDim2.new(1, 0, 0, 0)
-				frame.AutomaticSize = Enum.AutomaticSize.Y
-				frame.BackgroundTransparency = 1
-				frame.Parent = historyList
-
-				local hl = Instance.new("UIListLayout")
-				hl.FillDirection = Enum.FillDirection.Vertical
-				hl.Padding = UDim.new(0, 2)
-				hl.SortOrder = Enum.SortOrder.LayoutOrder
-				hl.Parent = frame
-
-				local headerBtn = Instance.new("TextButton")
-				headerBtn.Name = "HistoryHeader"
-				headerBtn.LayoutOrder = 1
-				headerBtn.Size = UDim2.new(1, 0, 0, 0)
-				headerBtn.AutomaticSize = Enum.AutomaticSize.Y
-				headerBtn.BackgroundTransparency = 1
-				headerBtn.BorderSizePixel = 0
-				headerBtn.FontFace = FONT_MONO
-				headerBtn.TextSize = 11
-				headerBtn.TextWrapped = true
-				headerBtn.TextXAlignment = Enum.TextXAlignment.Left
-				headerBtn.Parent = frame
-
-				local pathsLabel = Instance.new("TextLabel")
-				pathsLabel.Name = "HistoryPaths"
-				pathsLabel.LayoutOrder = 2
-				pathsLabel.Size = UDim2.new(1, 0, 0, 0)
-				pathsLabel.AutomaticSize = Enum.AutomaticSize.Y
-				pathsLabel.BackgroundTransparency = 1
-				pathsLabel.FontFace = FONT_MONO
-				pathsLabel.TextSize = 11
-				pathsLabel.TextWrapped = true
-				pathsLabel.TextXAlignment = Enum.TextXAlignment.Left
-				pathsLabel.Visible = false
-				pathsLabel.Parent = frame
-				padding(pathsLabel, 0, 4, 4, 14)
-
-				local newRow: HistoryRow = {
-					frame = frame,
-					headerBtn = headerBtn,
-					pathsLabel = pathsLabel,
-					key = "",
-				}
-				onClick(headerBtn, function()
-					if newRow.key ~= "" then
-						expandedHistory[newRow.key] = not expandedHistory[newRow.key]
-						if lastVm then
-							render(lastVm)
-						end
-					end
-				end)
-				row = newRow
-				historyRows[i] = newRow
-			end
-			local entry = vm.history[histCount - i + 1]
-			local key = `{entry.revision}:{entry.time}:{i}`
-			row.key = key
-			row.frame.LayoutOrder = i
-			row.frame.Visible = true
-			local expanded = expandedHistory[key] == true
-			local chevron = if expanded then "▾" else "▸"
-			local ms = math.max(0, math.floor(entry.latencyMs + 0.5))
-			row.headerBtn.Text =
-				`{chevron} r{entry.revision} · {entry.time} · +{entry.added} ~{entry.updated} -{entry.removed} · {ms} ms`
-			row.headerBtn.TextColor3 = if entry.errors > 0 then pal["refused"].color else mainTextColor
-			row.pathsLabel.Visible = expanded
-			row.pathsLabel.TextColor3 = mutedTextColor
-			if expanded then
-				row.pathsLabel.Text = if #entry.paths > 0
-					then table.concat(entry.paths, "\n")
-					else "(no instance paths recorded)"
-			end
-		end
-		for i = histCount + 1, #historyRows do
-			historyRows[i].frame.Visible = false
-		end
-
-		-- Error details rows (clickable to select the instance in Explorer)
-		local errCount = #vm.errorItems
-		errorsEmpty.Visible = errCount == 0
-		for i = 1, errCount do
-			local row = errorRows[i]
-			if not row then
-				local btn = Instance.new("TextButton")
-				btn.Name = "ErrorRow"
-				btn.Size = UDim2.new(1, 0, 0, 0)
-				btn.AutomaticSize = Enum.AutomaticSize.Y
-				btn.BorderSizePixel = 0
-				btn.AutoButtonColor = false
-				btn.Text = ""
-				btn.Parent = errorsList
-				corner(btn, 4)
-				padding(btn, 4, 6, 4, 6)
-
-				local el = Instance.new("UIListLayout")
-				el.FillDirection = Enum.FillDirection.Vertical
-				el.Padding = UDim.new(0, 2)
-				el.SortOrder = Enum.SortOrder.LayoutOrder
-				el.Parent = btn
-
-				local msgLbl = Instance.new("TextLabel")
-				msgLbl.Name = "ErrorMsg"
-				msgLbl.LayoutOrder = 1
-				msgLbl.Size = UDim2.new(1, 0, 0, 0)
-				msgLbl.AutomaticSize = Enum.AutomaticSize.Y
-				msgLbl.BackgroundTransparency = 1
-				msgLbl.FontFace = FONT_REGULAR
-				msgLbl.TextSize = 12
-				msgLbl.TextWrapped = true
-				msgLbl.TextXAlignment = Enum.TextXAlignment.Left
-				msgLbl.Parent = btn
-
-				local hintLbl = Instance.new("TextLabel")
-				hintLbl.Name = "ErrorHint"
-				hintLbl.LayoutOrder = 2
-				hintLbl.Size = UDim2.new(1, 0, 0, 0)
-				hintLbl.AutomaticSize = Enum.AutomaticSize.Y
-				hintLbl.BackgroundTransparency = 1
-				hintLbl.FontFace = FONT_MONO
-				hintLbl.TextSize = 10
-				hintLbl.TextWrapped = true
-				hintLbl.TextXAlignment = Enum.TextXAlignment.Left
-				hintLbl.Parent = btn
-
-				local newErrRow: ErrorRow = {
-					btn = btn,
-					msgLabel = msgLbl,
-					hintLabel = hintLbl,
-					path = nil,
-				}
-				onClick(btn, function()
-					if newErrRow.path then
-						callbacks.onSelectInstance(newErrRow.path)
-					end
-				end)
-				row = newErrRow
-				errorRows[i] = newErrRow
-			end
-			local item = vm.errorItems[i]
-			row.path = item.path
-			row.btn.LayoutOrder = i
-			row.btn.Visible = true
-			local itemColor = if item.kind == "rebuild" then pal["connecting"].color else pal["refused"].color
-			row.btn.BackgroundColor3 = itemColor:Lerp(bgColor, if dark then 0.88 else 0.92)
-			row.msgLabel.Text = item.message
-			row.msgLabel.TextColor3 = mainTextColor
-			if item.path then
-				row.hintLabel.Visible = true
-				row.hintLabel.Text = `Select in Explorer: {item.path}`
-				row.hintLabel.TextColor3 = itemColor
-			else
-				row.hintLabel.Visible = false
-			end
-		end
-		for i = errCount + 1, #errorRows do
-			errorRows[i].btn.Visible = false
-		end
-
-		updateTabsVisual()
-		updateResponsiveLayout()
-		button:SetActive(widget.Enabled)
+	for _, parts in tabs do
+		local key: Tab = parts.key
+		onClick(parts.button, function()
+			selectTab(key)
+		end)
 	end
 
+	-- Theme and window -------------------------------------------------------------------------------------------------
+	local function applyTheme()
+		local override = widget:GetAttribute("TestTheme")
+		tokens, dark = themeTokens(if type(override) == "string" then override else nil)
+		for name, color in tokens do
+			sheet:SetAttribute(name, color)
+		end
+		button.Icon = if dark then ICON_DARK else ICON_LIGHT
+		schedule()
+	end
+	track(settings().Studio.ThemeChanged:Connect(applyTheme))
+	track(widget:GetAttributeChangedSignal("TestTheme"):Connect(applyTheme))
+	track(calloutAction:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitCallout))
+	track(calloutAction:GetPropertyChangedSignal("Visible"):Connect(fitCallout))
+
+	track(button.Click:Connect(function()
+		widget.Enabled = not widget.Enabled
+		button:SetActive(widget.Enabled)
+	end))
+	track(widget:GetPropertyChangedSignal("Enabled"):Connect(function()
+		button:SetActive(widget.Enabled)
+		if not widget.Enabled then
+			hideTip()
+		end
+	end))
+
 	return {
-		render = render,
+		render = function(vm: ViewModel)
+			lastVm = vm
+			currentPort = vm.port
+			currentPinned = vm.portPinned
+			schedule()
+		end,
 		setOpen = function(open: boolean)
 			widget.Enabled = open
 			button:SetActive(open)
-			if open then
-				updateResponsiveLayout()
-			end
 		end,
 		destroy = function()
-			themeConn:Disconnect()
-			sizeConn:Disconnect()
-			rootSizeConn:Disconnect()
-			clickConn:Disconnect()
-			enabledConn:Disconnect()
-			focusGainedConn:Disconnect()
-			focusLostConn:Disconnect()
-			for _, conn in allConnections do
-				conn:Disconnect()
+			for _, connection in connections do
+				connection:Disconnect()
 			end
-			table.clear(allConnections)
+			table.clear(connections)
 		end,
 	}
 end

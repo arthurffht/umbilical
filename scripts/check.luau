@@ -40,7 +40,7 @@ local CODE = {
 	"tests/studio.luau",
 	"tests/lib",
 }
-local ROBLOX_CODE = { "plugin", "tests/studio/runner.luau" }
+local ROBLOX_CODE = { "plugin", "tests/studio/runner.luau", "tests/studio/screens.luau" }
 
 -- Roblox type definitions for the plugin, pinned by commit and sha256 (the same as Subframe's).
 local DEFS_REV = "0de6a18a0259de9596264e925c1bb4e12ad754e8"

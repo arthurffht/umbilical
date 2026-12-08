@@ -146,3 +146,26 @@ to Rojo's in `.rbxl` and `.rbxlx`.
   writing the files takes about 2 minutes here, too slow for `check`): `build` 14.3 to 15.4 s against Rojo 7.7.1's
   18.3 s, the same bytes; almost all of it is reading the files (snapshot 14 to 16 s, writing the place 2 s).
   `serve` is ready in about 20 s; an edit reaches the client in 36 to 51 ms, a new file in 74 ms.
+
+## Studio panel and README (2026-12-08)
+The user asked for a cleaner, simpler panel that adapts to its size and uses Roblox's new UI APIs, and for a README
+with current pictures.
+
+- **Panel (`plugin/UI.luau`, rewritten):** one StyleSheet linked to the panel: design tokens (attributes worked out
+  from the Studio theme, rewritten on `ThemeChanged`), rules by class, tag and name with hover and press
+  transitions, and three StyleQuery layouts on the panel's size: Tiny (under 250 px wide: icon tabs, no
+  timestamps), Short (under 520 by 300 px: status and details only), Wide (520 px and wider: details beside the
+  feed). Code never sets a styled property (it would win over the style); state is shown with tags (`u-focused`,
+  `u-invalid`, tones). One callout with one action replaces the banners; redraws are deferred and batched, and
+  only the visible tab is drawn. The public interface (`UI.create`, view model, callbacks) is unchanged, and the
+  Studio suite checks the layouts through `GetStyled`.
+- **Found while capturing it:** wrapped labels in horizontal lists stayed one line high, rows in the scrolling
+  lists overflowed by the padding and the scroll bar, the Short layout's threshold (230 px) let the feed overlap
+  the footer at 234 px, and "0 ms" read oddly (now "<1 ms"). Each was measured in a hidden Studio
+  (`build/exp-run.luau`) before the fix; see AGENTS.md for the rules learned.
+- **Pictures:** `scripts/screenshots.luau` (Windows) builds a demo project, serves it, starts a visible Studio parked
+  off screen (`scripts/capture-window.ps1 -Park`; Studios already running are never touched) and plays scenes
+  through `tests/studio/screens.luau`: port switch, five edits, theme, tabs, an apply error (a 200,000-character
+  script) and pause. It captures the panel alone, without the window frame, in both themes (`assets/screens/`),
+  with `serve`'s and `status`'s real output. `scripts/readme-art.luau` draws the flow diagram (SVG) and renders
+  the banner and the panel gallery with a headless Chrome or Edge (`assets/readme/`).

@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 470" width="1000" height="470" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#111722"/><stop offset="1" stop-color="#0b0f16"/></linearGradient>
+<marker id="ai" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1,1 L9,5 L1,9 z" fill="#a78bfa"/></marker>
+<marker id="muted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1,1 L9,5 L1,9 z" fill="#9099aa"/></marker>
+<marker id="accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1,1 L9,5 L1,9 z" fill="#f97316"/></marker>
+<filter id="shadow" x="-10%" y="-10%" width="120%" height="140%"><feDropShadow dx="0" dy="6" stdDeviation="9" flood-color="#000" flood-opacity="0.35"/></filter>
+</defs>
+<rect x="0.5" y="0.5" width="999" height="469" rx="18" fill="url(#bg)" stroke="#283244"/>
+<rect x="36" y="48" width="268" height="210" rx="14" fill="#151c27" stroke="#283244" stroke-width="1" filter="url(#shadow)"/>
+<text x="56" y="82" font-size="16" fill="#e8ebf1" font-weight="600">Your project</text>
+<text x="56" y="102" font-size="12" fill="#9099aa">any editor, any git branch</text>
+<rect x="56" y="124" width="10" height="13" rx="2.5" fill="#fbbf24" opacity="0.9"/>
+<text x="74" y="135" font-size="12.5" fill="#e8ebf1" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, Menlo, monospace">default.project.json</text>
+<rect x="56" y="148" width="10" height="13" rx="2.5" fill="#60a5fa" opacity="0.9"/>
+<text x="74" y="159" font-size="12.5" fill="#e8ebf1" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, Menlo, monospace">src/shared/Config.luau</text>
+<rect x="56" y="172" width="10" height="13" rx="2.5" fill="#34d399" opacity="0.9"/>
+<text x="74" y="183" font-size="12.5" fill="#e8ebf1" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, Menlo, monospace">src/server/Race.server.luau</text>
+<rect x="56" y="196" width="10" height="13" rx="2.5" fill="#a78bfa" opacity="0.9"/>
+<text x="74" y="207" font-size="12.5" fill="#e8ebf1" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, Menlo, monospace">src/client/Hud.client.luau</text>
+<rect x="56" y="220" width="10" height="13" rx="2.5" fill="#5f6979" opacity="0.9"/>
+<text x="74" y="231" font-size="12.5" fill="#e8ebf1" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, Menlo, monospace">assets/Kart.rbxm</text>
+<rect x="366" y="48" width="268" height="210" rx="14" fill="#151c27" stroke="#f97316" stroke-width="1.5" filter="url(#shadow)"/>
+<text x="386" y="82" font-size="15" fill="#e8ebf1" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, Menlo, monospace" font-weight="700">umbilical serve</text>
+<text x="386" y="102" font-size="12" fill="#9099aa">one process, no CPU when idle</text>
+<circle cx="391" cy="132" r="3.5" fill="#f97316"/>
+<text x="404" y="136" font-size="13" fill="#e8ebf1">native file watcher</text>
+<circle cx="391" cy="157" r="3.5" fill="#f97316"/>
+<text x="404" y="161" font-size="13" fill="#e8ebf1">snapshot + tree diff</text>
+<circle cx="391" cy="182" r="3.5" fill="#f97316"/>
+<text x="404" y="186" font-size="13" fill="#e8ebf1">sourcemap.json for luau-lsp</text>
+<rect x="386" y="216" width="134" height="24" rx="12" fill="#f9731624"/>
+<text x="453" y="232" font-size="12" fill="#f97316" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, Menlo, monospace" text-anchor="middle">127.0.0.1:34873</text>
+<rect x="696" y="48" width="268" height="210" rx="14" fill="#151c27" stroke="#283244" stroke-width="1" filter="url(#shadow)"/>
+<text x="716" y="82" font-size="16" fill="#e8ebf1" font-weight="600">Roblox Studio</text>
+<text x="716" y="102" font-size="12" fill="#9099aa">the Umbilical plugin</text>
+<rect x="716" y="116" width="228" height="124" rx="9" fill="#1b2330" stroke="#283244"/>
+<circle cx="733" cy="137" r="4.5" fill="#34d399"/>
+<circle cx="733" cy="137" r="8" fill="#34d399" opacity="0.22"/>
+<text x="748" y="135" font-size="13" fill="#e8ebf1" font-weight="600">Skyline</text>
+<text x="748" y="151" font-size="11" fill="#9099aa">In sync · r42</text>
+<line x1="716" y1="162" x2="944" y2="162" stroke="#283244"/>
+<text x="730" y="183" font-size="11" fill="#9099aa">Server</text>
+<text x="800" y="183" font-size="11" fill="#e8ebf1" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, Menlo, monospace">127.0.0.1:34873</text>
+<text x="730" y="203" font-size="11" fill="#9099aa">Tree</text>
+<text x="800" y="203" font-size="11" fill="#e8ebf1" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, Menlo, monospace">1,204 instances</text>
+<text x="730" y="223" font-size="11" fill="#9099aa">Last sync</text>
+<text x="800" y="223" font-size="11" fill="#e8ebf1" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, Menlo, monospace">16:02:11 · 4 ms</text>
+<path d="M 306 150 L 362 150" fill="none" stroke="#9099aa" stroke-width="1.6" stroke-linecap="round" marker-end="url(#muted)"/>
+<text x="334" y="140" font-size="11" fill="#9099aa" text-anchor="middle">save</text>
+<path d="M 636 128 L 692 128" fill="none" stroke="#f97316" stroke-width="1.6" stroke-linecap="round" marker-end="url(#accent)"/>
+<text x="664" y="119" font-size="11" fill="#f97316" text-anchor="middle">patch</text>
+<path d="M 692 172 L 638 172" fill="none" stroke="#9099aa" stroke-width="1.6" stroke-linecap="round" marker-end="url(#muted)"/>
+<text x="664" y="190" font-size="11" fill="#9099aa" text-anchor="middle">ack · logs</text>
+<rect x="36" y="300" width="268" height="134" rx="14" fill="#151c27" stroke="#283244" stroke-width="1" filter="url(#shadow)"/>
+<text x="56" y="333" font-size="16" fill="#e8ebf1" font-weight="600">AI agents</text>
+<text x="56" y="353" font-size="12" fill="#9099aa">Claude Code · Codex · Cursor · VS Code</text>
+<rect x="56" y="368" width="124" height="24" rx="12" fill="#a78bfa24"/>
+<text x="118" y="384" font-size="12" fill="#a78bfa" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, Menlo, monospace" text-anchor="middle">umbilical mcp</text>
+<text x="56" y="418" font-size="11" fill="#9099aa">wait for sync · read the tree and logs · run tests</text>
+<rect x="366" y="300" width="268" height="134" rx="14" fill="#151c27" stroke="#283244" stroke-width="1" filter="url(#shadow)"/>
+<text x="386" y="333" font-size="16" fill="#e8ebf1" font-weight="600">Terminal</text>
+<text x="386" y="357" font-size="12" fill="#5f6979" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, Menlo, monospace">$</text>
+<text x="400" y="357" font-size="12" fill="#e8ebf1" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, Menlo, monospace">umbilical status --wait</text>
+<text x="386" y="376" font-size="12" fill="#5f6979" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, Menlo, monospace">$</text>
+<text x="400" y="376" font-size="12" fill="#e8ebf1" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, Menlo, monospace">umbilical logs -f</text>
+<text x="386" y="395" font-size="12" fill="#5f6979" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, Menlo, monospace">$</text>
+<text x="400" y="395" font-size="12" fill="#e8ebf1" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, Menlo, monospace">umbilical eval "return 1"</text>
+<text x="386" y="414" font-size="12" fill="#5f6979" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, Menlo, monospace">$</text>
+<text x="400" y="414" font-size="12" fill="#e8ebf1" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, Menlo, monospace">umbilical test --open</text>
+<rect x="696" y="300" width="268" height="134" rx="14" fill="#151c27" stroke="#283244" stroke-width="1" filter="url(#shadow)"/>
+<text x="716" y="333" font-size="16" fill="#e8ebf1" font-weight="600">Hidden Studio</text>
+<text x="716" y="353" font-size="12" fill="#9099aa">Play Solo tests that never</text>
+<text x="716" y="369" font-size="12" fill="#9099aa">take your window focus</text>
+<rect x="716" y="386" width="150" height="24" rx="12" fill="#1b2330"/>
+<text x="791" y="402" font-size="12" fill="#e8ebf1" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, Menlo, monospace" text-anchor="middle">StudioTestService</text>
+<path d="M 500 298 L 500 262" fill="none" stroke="#9099aa" stroke-width="1.6" stroke-linecap="round" marker-end="url(#muted)"/>
+<text x="510" y="284" font-size="11" fill="#9099aa">HTTP</text>
+<path d="M 200 298 C 200 276, 420 286, 452 262" fill="none" stroke="#a78bfa" stroke-width="1.6" stroke-linecap="round" marker-end="url(#ai)"/>
+<text x="300" y="279" font-size="11" fill="#a78bfa">MCP</text>
+<path d="M 636 367 L 692 367" fill="none" stroke="#9099aa" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="5 5" marker-end="url(#muted)"/>
+<text x="664" y="358" font-size="11" fill="#9099aa" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, Menlo, monospace">--hidden</text>
+</svg>

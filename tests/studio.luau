@@ -1160,7 +1160,7 @@ end
 		local disRep = waitAuditReport(99, 20)
 		local disOk = disRep ~= nil
 			and disRep.disabledClientCount == 0
-			and disRep.disabledTitle == "Sync Disabled"
+			and disRep.disabledStatus == "Sync off"
 			and disRep.reconnected == true
 			and disRep.reenabledTitle == "Fixture"
 			and disRep.pinnedPortAfterWsReset == SERVER_PORT
@@ -1177,11 +1177,13 @@ end
 		})
 		local divRep = waitAuditReport(98, 15)
 		check(
-			"Audit: UI PaneDivider becomes visible again in wide horizontal split after short layout",
+			"UI layout follows the panel size (StyleQuery): tiny hides the version, short hides the feed, wide puts it beside the details",
 			divRep ~= nil
+				and divRep.tinyVersionVisible == false
 				and divRep.shortVisible == false
+				and divRep.shortFeedVisible == false
 				and divRep.wideVisible == true
-				and divRep.narrowReconnectText == "↻",
+				and divRep.wideSideBySide == true,
 			if divRep then serde.encode("json", divRep) else "no report"
 		)
 
@@ -1251,7 +1253,7 @@ end
 			errBannerRep ~= nil
 				and errBannerRep.diagVisible == true
 				and string.find(tostring(errBannerRep.diagText or ""), "Project error", 1, true) ~= nil
-				and string.find(tostring(errBannerRep.statusText or ""), "Sync Error", 1, true) ~= nil,
+				and string.find(tostring(errBannerRep.statusText or ""), "Sync error", 1, true) ~= nil,
 			if errBannerRep then serde.encode("json", errBannerRep) else "no report"
 		)
 
@@ -1273,8 +1275,8 @@ end
 			"Audit: full sync clears serverError banner and restores In Sync status",
 			clearedBannerRep ~= nil
 				and clearedBannerRep.diagVisible == false
-				and string.find(tostring(clearedBannerRep.statusText or ""), "In Sync", 1, true) ~= nil
-				and string.find(tostring(clearedBannerRep.lastSyncText or ""), "ms)", 1, true) ~= nil,
+				and string.find(tostring(clearedBannerRep.statusText or ""), "In sync", 1, true) ~= nil
+				and string.find(tostring(clearedBannerRep.lastSyncText or ""), " ms", 1, true) ~= nil,
 			if clearedBannerRep then serde.encode("json", clearedBannerRep) else "no report"
 		)
 
@@ -1326,7 +1328,7 @@ end
 				and resumeRep.resumedAcked == true
 				and string.find(tostring(resumeRep.sourceAfterResume or ""), "while-paused-update", 1, true) ~= nil
 				and resumeRep.pauseBtnText == "Pause"
-				and string.find(tostring(resumeRep.statusAfterResume or ""), "In Sync", 1, true) ~= nil,
+				and string.find(tostring(resumeRep.statusAfterResume or ""), "In sync", 1, true) ~= nil,
 			if resumeRep then serde.encode("json", resumeRep) else "no report"
 		)
 
@@ -1389,10 +1391,10 @@ end
 				and disTogRep.attrBeforeConfirm == nil
 				and disTogRep.attrAfterConfirm == true
 				and disTogRep.disabledClientCount == 0
-				and disTogRep.btnTextWhileDisabled == "Enable Sync"
+				and disTogRep.btnTextWhileDisabled == "Enable sync"
 				and disTogRep.reconnected == true
 				and disTogRep.attrAfterEnable == nil
-				and disTogRep.btnTextAfterEnable == "Disable Sync",
+				and disTogRep.btnTextAfterEnable == "Disable sync",
 			if disTogRep then serde.encode("json", disTogRep) else "no report"
 		)
 	end
