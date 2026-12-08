@@ -31,13 +31,17 @@ if fs.isDir(WORK) then
 end
 fs.writeDir(WORK)
 
+-- Variables for every command the test starts: Lune's process.exec does not pass on what the test sets in
+-- process.env after it started.
+local extraEnv: { [string]: string } = {}
+
 local function runCli(args: { string }): process.ExecResult
 	if EXE then
-		return process.exec(EXE, args)
+		return process.exec(EXE, args, { env = extraEnv })
 	end
 	local full = { "run", "src/main.luau" }
 	table.move(args, 1, #args, 3, full)
-	return process.exec("lune", full)
+	return process.exec("lune", full, { env = extraEnv })
 end
 
 type WatchedProc = {
@@ -246,6 +250,7 @@ do
 	-- A machine without Studio (a Linux CI runner) has no plugins folder: point Umbilical at one for the test.
 	if cli.studioPluginsFolder() == nil then
 		process.env.UMBILICAL_STUDIO_PLUGINS = WORK .. "/studio-plugins"
+		extraEnv.UMBILICAL_STUDIO_PLUGINS = WORK .. "/studio-plugins"
 		fs.writeDir(WORK .. "/studio-plugins")
 	end
 	local pluginsFolder = cli.studioPluginsFolder()

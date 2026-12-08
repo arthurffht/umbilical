@@ -102,5 +102,7 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
 - Lune's `deserializeModel` recognises XML only when the text starts with `<roblox`: strip a BOM, `<?xml ...?>` and
   comments first (`src/lib/middleware/rbxm.luau`). It cannot decode TweenInfo (0x24) or InstanceHandle (0x25)
   attributes: `GetAttributes()` is then empty, and builds keep the raw bytes.
+- Lune's `process.exec`/`process.create` do not pass on changes made to `process.env` at run time: give them
+  `{ env = ... }`.
 - A Lune property read costs about 3.3 µs, 18 µs when it fails (no default value): read defaults once per class
   (`src/lib/tree.luau`).
