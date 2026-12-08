@@ -123,3 +123,7 @@ to Rojo's in `.rbxl` and `.rbxlx`.
   the wire cannot carry skipped, failing properties probed once per class in binary models (where all instances of
   a class have the same properties). The encoded tree is byte-identical before and after for the 32 model files in
   Rojo's tests, Umbilical's fixtures and the issue repros.
+- A 50,000-instance project (1,000 folders of 49 scripts, Windows x64 with Defender on, measured once by hand:
+  writing the files takes about 2 minutes here, too slow for `check`): `build` 14.3 to 15.4 s against Rojo 7.7.1's
+  18.3 s, the same bytes; almost all of it is reading the files (snapshot 14 to 16 s, writing the place 2 s).
+  `serve` is ready in about 20 s; an edit reaches the client in 36 to 51 ms, a new file in 74 ms.
