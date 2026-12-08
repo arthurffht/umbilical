@@ -409,8 +409,11 @@ if platform.isWindows() then
 			string.format("watch idle CPU unchanged over 5 s (delta %.2f ms)", deltaCpuMs),
 			deltaCpuMs <= 15
 		)
-		-- 13 MB is what the old C# watcher used on Windows x64; on Arm64 the same helper measures about 14 MB.
-		local ramLimit = if process.arch == "aarch64" then 18 else 13
+		-- 13 MB is what the old C# watcher used on Windows x64; on Arm64 the same helper measures about 14 MB. Lune
+		-- may run emulated as x64 on Windows on Arm (process.arch says x86_64 there), so ask Windows for the CPU too.
+		local armCpu = process.arch == "aarch64"
+			or string.find(string.upper(process.env.PROCESSOR_IDENTIFIER or ""), "ARM", 1, true) ~= nil
+		local ramLimit = if armCpu then 18 else 13
 		check(string.format("watch RAM %.2f MB (< %d MB)", ramMB, ramLimit), ramMB < ramLimit)
 	else
 		check("measured watch process CPU and RAM", false, "could not query process metrics")
