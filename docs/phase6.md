@@ -18,6 +18,13 @@ Roadmap phase 6 (`docs/roadmap.md`). This file is the working plan and the log o
 - **Only Claude works on this phase** (the user's choice on 2026-12-08); the Rojo bug suite was started by the
   Gemini executor and finished by the planner.
 
+## Gate (2026-12-08)
+- CI green on all six targets (check with `--exe`: parity, serve, watch, MCP and Rojo bug suite tests): yes, run
+  48082814232 on commit 729e55a.
+- The Rojo bug suite green: yes, 23 Rojo bugs, one expected failure (#1336 in serve, needs phase 9).
+- One hour of churn with no crash on Windows, macOS and Linux: yes, on all six runners (see Soak).
+- `rokit install` on each target: the release workflow's `install` job, so it is checked when v0.6.0 is published.
+
 ## Rojo bug suite (`tests/rojobugs.luau`)
 Each case reproduces an open Rojo 7.7.1 bug (checked open on 2026-12-08) against `build` or `serve` (a Lune client
 mirrors the tree, as in `tests/serve.luau`). It runs in `check`, with and without `--exe`, in about 60 s.
@@ -99,6 +106,18 @@ on Linux makes `Init.luau` a module named Init, and so does Umbilical now (`vfs.
 macOS, exact on Linux; a unit test checks both shapes, the Linux one against Rojo's rule and, on Windows, with the
 comparison forced exact). File reads in the middlewares now go through `vfs.readFile`, whose error names the file,
 and `main` drops Lune's stack trace from any error it prints.
+
+One hour on each runner (2026-12-08, commit 729e55a, the compiled executable), every round checked against a fresh
+snapshot:
+
+| Runner | Changes | Rounds | Slowest catch-up | Failures |
+|---|---|---|---|---|
+| windows-latest (x64) | 171,487 | 112 | 0.14 s | 0 |
+| windows-11-arm | 164,995 | 112 | 0.21 s | 0 |
+| macos-15 (Apple Silicon) | 208,622 | 112 | 0.14 s | 0 |
+| macos-15-intel | 236,181 | 112 | 0.29 s | 0 |
+| ubuntu-latest (x64) | 262,079 | 113 | 0.08 s | 0 |
+| ubuntu-24.04-arm | 262,088 | 113 | 0.09 s | 0 |
 
 ## Rokit on every target
 The release workflow's `install` job runs after a tag is published: on each of the six runners it installs the new
