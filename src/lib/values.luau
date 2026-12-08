@@ -615,7 +615,11 @@ function values.resolve(className: string, propName: string, raw: any): any
 		return if isArray(raw) then fromVariant("Tags", raw) else wrong()
 	elseif datatype == "Vector2" and isArray(raw) and #raw == 2 then
 		return fromVariant("Vector2", raw)
-	elseif (datatype == "Vector3" or datatype == "Color3") and isArray(raw) and #raw == 3 then
+	elseif
+		(datatype == "Vector3" or datatype == "Color3" or datatype == "Color3uint8")
+		and isArray(raw)
+		and #raw == 3
+	then
 		return fromVariant(datatype, raw)
 	elseif datatype == "CFrame" and isArray(raw) and #raw == 12 then
 		local v = numbers(raw, 12, "12 numbers")

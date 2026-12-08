@@ -15,11 +15,17 @@ type Snapshot = common.Snapshot
 
 local rbxm = {}
 
-local function fromInstance(instance: roblox.Instance, name: string, relevantPaths: { string }): Snapshot
+local function fromInstance(
+	instance: roblox.Instance,
+	name: string,
+	relevantPaths: { string },
+	source: common.ModelSource?
+): Snapshot
 	local node = common.new(name, instance.ClassName, relevantPaths)
 	node.instance = instance
+	node.modelSource = source
 	for _, child in instance:GetChildren() do
-		table.insert(node.children, fromInstance(child, child.Name, {}))
+		table.insert(node.children, fromInstance(child, child.Name, {}, source))
 	end
 	return node
 end
@@ -197,13 +203,56 @@ local function parseRbxmxSourcemap(contents: string, filePath: string, rootName:
 	return roots[1]
 end
 
+-- Lune recognises an XML model only when it starts with `<roblox`. Rojo's XML reader also accepts a UTF-8 BOM,
+-- whitespace, an `<?xml ...?>` declaration and comments before it (files saved by other tools have them), so
+-- drop that prolog. Binary models and anything unexpected are returned unchanged.
+local function stripXmlProlog(contents: string): string
+	if string.sub(contents, 1, 7) == "<roblox" then
+		return contents
+	end
+	local pos = 1
+	if string.sub(contents, 1, 3) == "\239\187\191" then
+		pos = 4
+	end
+	while true do
+		pos = string.find(contents, "[^ \t\r\n]", pos) or #contents + 1
+		if string.sub(contents, pos, pos + 1) == "<?" then
+			local close = string.find(contents, "?>", pos + 2, true)
+			if not close then
+				return contents
+			end
+			pos = close + 2
+		elseif string.sub(contents, pos, pos + 3) == "<!--" then
+			local close = string.find(contents, "-->", pos + 4, true)
+			if not close then
+				return contents
+			end
+			pos = close + 3
+		elseif string.sub(contents, pos, pos + 6) == "<roblox" then
+			return string.sub(contents, pos)
+		else
+			return contents
+		end
+	end
+end
+
+-- First line of a Lune error, without its stack traceback.
+local function errorMessage(err: any): string
+	local text = tostring(err)
+	local cut = string.find(text, "\nstack traceback:", 1, true)
+	if cut then
+		text = string.sub(text, 1, cut - 1)
+	end
+	return (string.gsub(text, "%s+$", ""))
+end
+
 local function snapshotModel(
 	filePath: string,
 	name: string,
 	kind: "rbxm" | "rbxmx",
 	sourcemapOnly: boolean?
 ): Snapshot?
-	local contents = fs.readFile(filePath)
+	local contents = stripXmlProlog(fs.readFile(filePath))
 	if sourcemapOnly and kind == "rbxmx" then
 		local fast = parseRbxmxSourcemap(contents, filePath, name)
 		if fast then
@@ -212,7 +261,7 @@ local function snapshotModel(
 	end
 	local ok, roots = pcall(roblox.deserializeModel, contents)
 	if not ok then
-		common.fail(`Malformed {kind} file: {pathLib.display(filePath)}: {roots}`)
+		common.fail(`Malformed {kind} file: {pathLib.display(filePath)}: {errorMessage(roots)}`)
 	end
 	if #roots ~= 1 then
 		common.fail(
@@ -221,7 +270,11 @@ local function snapshotModel(
 			)}`
 		)
 	end
-	return fromInstance(roots[1], name, { filePath })
+	-- A binary file stores each property of a class for all of its instances at once.
+	local source: common.ModelSource? = if string.sub(contents, 1, 8) == "<roblox!"
+		then { readable = {} }
+		else nil
+	return fromInstance(roots[1], name, { filePath }, source)
 end
 
 function rbxm.rbxm(context: Context, filePath: string, name: string): Snapshot?

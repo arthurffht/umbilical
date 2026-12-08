@@ -27,6 +27,14 @@ export type Snapshot = {
 	refId: string?,
 	-- Optional Lune instance read from a .rbxm or .rbxmx model file; dom.luau clones it to preserve exact properties.
 	instance: any?,
+	-- Shared by the nodes of one binary model file, where every instance of a class has the same properties:
+	-- serve uses it to probe properties per class instead of per instance (tree.luau).
+	modelSource: ModelSource?,
+}
+
+export type ModelSource = {
+	-- className -> property name -> whether instances of that class in this file can be read for it.
+	readable: { [string]: { [string]: boolean } },
 }
 
 export type IgnoreRule = { glob: glob.Glob, base: string }

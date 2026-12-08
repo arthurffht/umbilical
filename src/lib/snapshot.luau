@@ -29,6 +29,7 @@ local R = roblox :: any
 local snapshot = {}
 
 export type Snapshot = common.Snapshot
+export type ModelSource = common.ModelSource
 export type NodeOrigin = {
 	kind: "projectNode" | "dir" | "file",
 	context: Context,

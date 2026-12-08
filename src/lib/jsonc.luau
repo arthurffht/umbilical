@@ -9,6 +9,15 @@ local pathLib = require("./path")
 
 local jsonc = {}
 
+local UTF8_BOM = "\239\187\191"
+
+local function stripBom(text: string): string
+	if string.sub(text, 1, 3) == UTF8_BOM then
+		return string.sub(text, 4)
+	end
+	return text
+end
+
 local function strip(text: string): string
 	local out: { string } = {}
 	local i = 1
@@ -78,6 +87,7 @@ function jsonc.parseAst(text: string, label: string): JsonValue
 	if not utf8.len(text) then
 		error(`{label}: file is not valid UTF-8`, 0)
 	end
+	text = stripBom(text)
 
 	local len = #text
 	local pos = 1
@@ -372,6 +382,7 @@ function jsonc.decode(text: string, label: string): any
 	if not utf8.len(text) then
 		error(`{label}: file is not valid UTF-8`, 0)
 	end
+	text = stripBom(text)
 	local okDirect, direct = pcall(serde.decode, "json" :: "json", text)
 	if okDirect then
 		return direct

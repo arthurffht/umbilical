@@ -81,27 +81,89 @@ local function defaultInstance(className: string): roblox.Instance?
 	return nil
 end
 
-local function extractInstanceProperties(instance: roblox.Instance, className: string): { [string]: any }
+-- Marks a property that a new instance of the class cannot read (no default value): such reads fail, and a
+-- failed read costs Lune about 18 µs against 3 µs for a successful one.
+local NO_DEFAULT = table.freeze({})
+
+type ClassPlan = {
+	-- The properties serve may send, in order.
+	names: { string },
+	-- Each one's default value (nil when it is nil), or NO_DEFAULT.
+	defaults: { [string]: any },
+}
+
+local classPlanCache: { [string]: ClassPlan } = {}
+
+local function readProperty(instance: any, name: string): any
+	return instance[name]
+end
+
+-- Reads the defaults of a class once, and leaves out properties whose type the wire cannot carry.
+local function classPlan(className: string): ClassPlan
+	local cached = classPlanCache[className]
+	if cached then
+		return cached
+	end
+	local def = defaultInstance(className)
+	local names: { string } = {}
+	local defaults: { [string]: any } = {}
+	for _, propName in propertiesOf(className) do
+		if propName == values.ATTRIBUTES or propName == values.TAGS then
+			continue -- read with GetAttributes and GetTags
+		end
+		local ok, defValue = false, nil
+		if def then
+			ok, defValue = pcall(readProperty, def, propName)
+		end
+		if ok and defValue ~= nil and not wire.canEncode(defValue, propName) then
+			continue -- the type of a property is fixed, so no instance's value could be sent either
+		end
+		table.insert(names, propName)
+		defaults[propName] = if ok then defValue else NO_DEFAULT
+	end
+	local plan = { names = names, defaults = defaults }
+	classPlanCache[className] = plan
+	return plan
+end
+
+local function extractInstanceProperties(
+	instance: roblox.Instance,
+	className: string,
+	source: snapshotLib.ModelSource?
+): { [string]: any }
 	local cached = instancePropsCache[instance]
 	if cached then
 		return cached
 	end
 	local out: { [string]: any } = {}
-	local def = defaultInstance(className)
-	for _, propName in propertiesOf(className) do
-		local ok, value = pcall(function()
-			return (instance :: any)[propName]
-		end)
+	local plan = classPlan(className)
+	-- In a binary model every instance of a class has the same properties, so the first one tells which
+	-- properties without a default the others have.
+	local readable: { [string]: boolean }? = nil
+	if source then
+		readable = source.readable[className]
+		if not readable then
+			local probed: { [string]: boolean } = {}
+			for _, propName in plan.names do
+				if plan.defaults[propName] == NO_DEFAULT then
+					probed[propName] = (pcall(readProperty, instance, propName))
+				end
+			end
+			source.readable[className] = probed
+			readable = probed
+		end
+	end
+	for _, propName in plan.names do
+		local default = plan.defaults[propName]
+		if default == NO_DEFAULT and readable and not readable[propName] then
+			continue
+		end
+		local ok, value = pcall(readProperty, instance, propName)
 		if not ok or value == nil or not wire.canEncode(value, propName) then
 			continue
 		end
-		if def then
-			local okDef, defValue = pcall(function()
-				return (def :: any)[propName]
-			end)
-			if okDef and wire.equal(value, defValue) then
-				continue
-			end
+		if default ~= nil and default ~= NO_DEFAULT and wire.equal(value, default) then
+			continue
 		end
 		out[propName] = value
 	end
@@ -143,7 +205,8 @@ function tree.properties(node: Snapshot): { [string]: any }
 	if not node.instance then
 		return node.properties
 	end
-	local extracted = extractInstanceProperties(node.instance :: roblox.Instance, node.className)
+	local extracted =
+		extractInstanceProperties(node.instance :: roblox.Instance, node.className, node.modelSource)
 	if next(node.properties) == nil then
 		return extracted
 	end
