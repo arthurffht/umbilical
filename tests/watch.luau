@@ -243,6 +243,11 @@ end
 
 -- 2. `umbilical build --plugin NAME` and `--plugin NAME --watch`
 do
+	-- A machine without Studio (a Linux CI runner) has no plugins folder: point Umbilical at one for the test.
+	if cli.studioPluginsFolder() == nil then
+		process.env.UMBILICAL_STUDIO_PLUGINS = WORK .. "/studio-plugins"
+		fs.writeDir(WORK .. "/studio-plugins")
+	end
 	local pluginsFolder = cli.studioPluginsFolder()
 	assert(pluginsFolder ~= nil, "Studio Plugins folder is required for --plugin test")
 	local pluginName = `__UmbilicalWatchTest_{os.time()}_{math.floor((os.clock() % 1000) * 1000)}.rbxm`

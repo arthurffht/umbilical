@@ -106,9 +106,12 @@ local function canCreate(className: string): boolean
 	return ok
 end
 
+-- Never destroyed as an unknown child: the DataModel, services, what cannot be created again, and the Workspace's
+-- current camera (Studio would recreate it elsewhere, moving the view: rojo#981).
 local function isPersistent(instance: Instance): boolean
 	return instance == game
 		or instance.Parent == game
+		or instance == workspace.CurrentCamera
 		or isService(instance.ClassName)
 		or not canCreate(instance.ClassName)
 end

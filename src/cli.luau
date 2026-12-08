@@ -451,6 +451,34 @@ function cli.doctor(options: {
 		if not nativeExists then "Run `lune run scripts/native.luau` when running from source" else nil
 	)
 
+	-- 5b. File watching on Linux: inotify needs a watch per folder, and misses changes made from the other side of
+	-- WSL's /mnt drives, network drives and FUSE mounts (the helper polls those).
+	if platform.isLinux() then
+		local mode = process.env.UMBILICAL_WATCH or ""
+		local limitOk, limitText = pcall(fs.readFile, "/proc/sys/fs/inotify/max_user_watches")
+		local limit = if limitOk then tonumber((string.gsub(limitText, "%s+", ""))) else nil
+		local cwd = pathLib.absolute(".")
+		local onWindowsDrive = platform.isWsl() and string.match(cwd, "^/mnt/%a/") ~= nil
+		local detail: string
+		local fix: string? = nil
+		local ok = true
+		if mode == "poll" then
+			detail = "polling (UMBILICAL_WATCH=poll)"
+		elseif onWindowsDrive then
+			detail = "polling: this folder is on a Windows drive seen from WSL, where inotify misses changes"
+			fix = "Keep the project in WSL's own file system (e.g. ~/projects) for instant changes"
+		else
+			detail = `inotify ({if limit then `limit {limit} folders` else "limit unknown"}); polling on network drives, `
+				.. "WSL's /mnt and FUSE mounts"
+			if limit and limit < 8192 then
+				ok = false
+				fix =
+					"Raise the limit: sudo sysctl fs.inotify.max_user_watches=524288 (polling is used past it)"
+			end
+		end
+		add("File watching", ok, detail, fix)
+	end
+
 	-- 6. Project file in current folder (or positional arg)
 	local okLoc, located = pcall(projectLib.locate, options.projectPath)
 	local okLoad = false

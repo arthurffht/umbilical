@@ -450,16 +450,6 @@ local function runHidden(
 	show: boolean,
 	started: number
 ): Report
-	if not platform.canLaunchStudio() then
-		return {
-			ok = false,
-			mode = "hidden",
-			steps = {},
-			seconds = os.clock() - started,
-			error = "a hidden Studio cannot be launched on Linux (Studio runs under WSL's Windows or Wine there): "
-				.. "open the place in that Studio with `umbilical serve` running and use `umbilical test --open`",
-		}
-	end
 	local base = platform.tempDir()
 	local stamp = string.format("%d-%d", os.time(), math.floor((os.clock() % 1000) * 1000))
 	local workDir = pathLib.join(base, `umbilical-test-{stamp}`)
@@ -491,6 +481,18 @@ local function runHidden(
 			steps = {},
 			seconds = os.clock() - started,
 			error = `test needs a DataModel project (this one is {root.className})`,
+		}
+	end
+	-- After the project is read, so its warnings and errors still show.
+	if not platform.canLaunchStudio() then
+		cleanup()
+		return {
+			ok = false,
+			mode = "hidden",
+			steps = {},
+			seconds = os.clock() - started,
+			error = "a hidden Studio cannot be launched on Linux (Studio runs under WSL's Windows or Wine there): "
+				.. "open the place in that Studio with `umbilical serve` running and use `umbilical test --open`",
 		}
 	end
 
