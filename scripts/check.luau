@@ -31,6 +31,7 @@ local CODE = {
 	"tests/unit.luau",
 	"tests/native.luau",
 	"tests/parity.luau",
+	"tests/rojobugs.luau",
 	"tests/serve.luau",
 	"tests/watch.luau",
 	"tests/mcp.luau",
@@ -153,6 +154,7 @@ if CORPUS then
 end
 step("parity with rojo (lune run)", "lune", parityArgs)
 step("serve end to end (lune run)", "lune", { "run", "tests/serve.luau" })
+step("rojo bug suite (lune run)", "lune", { "run", "tests/rojobugs.luau" })
 step("watch commands (lune run)", "lune", { "run", "tests/watch.luau" })
 step("mcp end to end (lune run)", "lune", { "run", "tests/mcp.luau" })
 if EXE then
@@ -164,6 +166,7 @@ if EXE then
 	end
 	step(`parity with rojo ({EXE_PATH})`, "lune", exeParityArgs)
 	step(`serve end to end ({EXE_PATH})`, "lune", { "run", "tests/serve.luau", "--exe", EXE_PATH })
+	step(`rojo bug suite ({EXE_PATH})`, "lune", { "run", "tests/rojobugs.luau", "--exe", EXE_PATH })
 	step(`watch commands ({EXE_PATH})`, "lune", { "run", "tests/watch.luau", "--exe", EXE_PATH })
 	step(`mcp end to end ({EXE_PATH})`, "lune", { "run", "tests/mcp.luau", "--exe", EXE_PATH })
 end
