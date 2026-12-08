@@ -33,6 +33,7 @@ local CODE = {
 	"tests/parity.luau",
 	"tests/rojobugs.luau",
 	"tests/serve.luau",
+	"tests/soak.luau",
 	"tests/watch.luau",
 	"tests/mcp.luau",
 	"tests/studio.luau",

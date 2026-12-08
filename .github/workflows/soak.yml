@@ -1,0 +1,55 @@
+name: soak
+
+# Roadmap phase 6 gate: `serve` under random file churn for an hour, with zero crashes, on every release target.
+# Runs on a push to a `soak/**` branch, or by hand once this file is on the default branch.
+on:
+  push:
+    branches: ["soak/**"]
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: Minutes of churn per runner
+        default: "60"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: soak-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  soak:
+    name: soak (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm, macos-15, macos-15-intel, ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.rokit/tool-storage
+          key: rokit-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rokit.toml') }}
+      - uses: CompeyDev/setup-rokit@1d9390883f7ebce19d48f5b8d006e11d387c92ab # v0.2.1
+        with:
+          version: v1.2.0
+          cache: "false"
+      # The compiled executable, as users run it (scripts/exe.luau also builds and embeds the native helper).
+      - name: Build
+        run: lune run scripts/exe.luau
+      - name: Soak
+        env:
+          MINUTES: ${{ inputs.minutes || '60' }}
+        run: |
+          exe=build/umbilical
+          if [ -f build/umbilical.exe ]; then exe=build/umbilical.exe; fi
+          lune run tests/soak.luau --minutes "$MINUTES" --exe "$exe" | tee soak.log
+          { echo "### Soak (${{ matrix.os }})"; echo '```'; tail -n 3 soak.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
