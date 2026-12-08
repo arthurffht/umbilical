@@ -8,7 +8,7 @@ Each section starts with a one-line summary; the release workflow builds the Git
 `docs/release-notes.md`). The entries for 0.1.0 to 0.3.0 were written after those releases, from the Git history
 and the phase logs in `docs/`.
 
-## [0.5.0] - Unreleased
+## [0.5.0] - 2026-12-08
 
 The Studio plugin syncs published (cloud) places, as Rojo does, after you click Enable Sync.
 
