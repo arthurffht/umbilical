@@ -435,6 +435,95 @@ do
 	check("watch exits cleanly when stdin closes", exited and exitOk)
 end
 
+-- The Linux helper's polling mode (WSL's /mnt drives, network and FUSE file systems, the inotify limit): it sees
+-- creations, changes and deletions, and a rename as a deletion plus a creation.
+if process.os == "linux" then
+	local pollDir = pathLib.join(WORK, "polled")
+	fs.writeDir(pollDir)
+	fs.writeFile(pathLib.join(pollDir, "existing.luau"), "return 0\n")
+	local poller = process.create(
+		helperPath,
+		{ "watch", platform.nativePath(pollDir) },
+		{ env = { UMBILICAL_WATCH = "poll", UMBILICAL_POLL_MS = "50" } }
+	)
+	local pollReady = false
+	local pollEvents: { WatchEvent } = {}
+	task.spawn(function()
+		local pending = ""
+		while true do
+			local chunk = poller.stdout:read()
+			if chunk == nil or chunk == "" then
+				break
+			end
+			pending ..= chunk
+			while true do
+				local nl = string.find(pending, "\n", 1, true)
+				if not nl then
+					break
+				end
+				local line = string.sub(pending, 1, nl - 1)
+				pending = string.sub(pending, nl + 1)
+				local kind, full = string.match(line, "^(%a+)|(.*)$")
+				if line == "ready" or kind == "ready" then
+					pollReady = true
+				elseif kind and full then
+					table.insert(pollEvents, { kind = kind, path = pathLib.normalize(full), at = os.clock() })
+				end
+			end
+		end
+	end)
+	local function waitPoll(kind: string, target: string): boolean
+		local deadline = os.clock() + 5
+		while os.clock() < deadline do
+			for _, ev in pollEvents do
+				if ev.kind == kind and pathEq(ev.path, target) then
+					return true
+				end
+			end
+			task.wait(0.01)
+		end
+		return false
+	end
+	local readyWait = os.clock()
+	while not pollReady and os.clock() - readyWait < 10 do
+		task.wait(0.01)
+	end
+	local fileA = pathLib.join(pollDir, "polled.luau")
+	local deep = pathLib.join(pollDir, "a/b/Deep.luau")
+	local moved = pathLib.join(pollDir, "moved.luau")
+	fs.writeFile(fileA, "return 1\n")
+	local created = waitPoll("Created", fileA)
+	task.wait(0.1)
+	fs.writeFile(fileA, "return 2\n") -- same size: only the modification time tells
+	local changed = waitPoll("Changed", fileA)
+	fs.writeDir(pathLib.join(pollDir, "a/b"))
+	fs.writeFile(deep, "return 'deep'\n")
+	local nested = waitPoll("Created", deep)
+	fs.move(fileA, moved)
+	local renamed = waitPoll("Deleted", fileA) and waitPoll("Created", moved)
+	fs.removeFile(moved)
+	local deleted = waitPoll("Deleted", moved)
+	check(
+		"watch polling mode sees create, change, nested create, rename and delete",
+		pollReady and created and changed and nested and renamed and deleted,
+		`ready={pollReady}, created={created}, changed={changed}, nested={nested}, renamed={renamed}, deleted={deleted}`
+	)
+	poller.stdin:close()
+	local pollExit = os.clock()
+	local exited = false
+	task.spawn(function()
+		poller:status()
+		exited = true
+	end)
+	while not exited and os.clock() - pollExit < 5 do
+		task.wait(0.01)
+	end
+	if not exited then
+		poller:kill()
+	end
+	check("watch polling mode exits when stdin closes", exited)
+end
+
 -- 3. `tray` subcommand: the status icon.
 type Helper = {
 	child: process.ChildProcess,
