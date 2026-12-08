@@ -253,12 +253,12 @@ local function watchProject(
 	local roots: { string }
 	if okInit then
 		relevant = watcher.relevantSet(rootOrErr, projectOrNil)
-		roots = watcher.watchRoots(relevant, projectOrNil.folder)
+		roots = watcher.watchRoots(watcher.relevantPaths(rootOrErr, projectOrNil), projectOrNil.folder)
 	else
 		local okLoad, loaded = pcall(projectLib.load, projectPath, nil)
 		if okLoad and type(loaded) == "table" then
 			relevant = watcher.relevantSet(nil, loaded)
-			roots = watcher.watchRoots(relevant, loaded.folder)
+			roots = watcher.watchRoots(watcher.relevantPaths(nil, loaded), loaded.folder)
 		else
 			relevant = { [string.lower(projectPath)] = true }
 			roots = { pathLib.parent(projectPath) }
@@ -271,6 +271,7 @@ local function watchProject(
 
 	local watching = watcher.createSession({
 		roots = roots,
+		folders = if okInit then watcher.relevantFolders(rootOrErr) else nil,
 		relevant = relevant,
 		ignorePaths = ignorePaths,
 		onStopped = function()

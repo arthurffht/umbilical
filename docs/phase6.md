@@ -41,6 +41,8 @@ mirrors the tree, as in `tests/serve.luau`). It runs in `check`, with and withou
 | #1336 (serve) | the StyleSheet's other attributes reach the plugin | **expected failure**: Lune cannot decode the attributes, so serve sends none; needs models as rbxm bytes (phase 9) |
 | #1324, #1346, #1377 | 4 s of random file churn (about 250 changes, a nested project vanishing), then equal to a fresh snapshot | passed already |
 | #1136 | a 10,000-part model added, changed and deleted while serving | passed, now 2.7 s per step (was 10.7 s) |
+| #392, #278 | a folder linked into `src` (a junction on Windows, a symbolic link elsewhere): build, and serve sees edits through the link and in its target | fixed: serve missed both (events arrive under the target's path) |
+| #392 (loop) | a folder linked into its own parent | fixed: `build` failed with a localized system error and a stack trace; now one line names the endless path |
 
 Not covered yet:
 - **#1312 (Mass 0 on parts from old models):** Umbilical writes the same bytes as Rojo 7.7.1 for the issue's
@@ -61,6 +63,28 @@ case-sensitive file system, and its parent never listed the new one. Now an even
 differently from the node's also re-reads the parent folder. Windows can turn on case sensitivity per folder
 (`fsutil file setCaseSensitiveInfo`, no administrator needed), so a unit test replays inotify's events there: it
 fails without the fix (no children) and passes with it. The Windows watcher's own events did not show the bug.
+
+## Linked folders (Rojo #278, #392)
+Builds always followed links. `serve` did not see changes in a linked folder: Windows reports them under the
+target's path (ReadDirectoryChangesW does not enter junctions), macOS too (FSEvents reports real paths), and the
+target may be outside every watched folder. Now `watcher.start` takes the folders of the project's files, asks the
+helper's new `realpath` command (one path per line on stdin, the canonical path or an empty line on stdout:
+`GetFinalPathNameByHandleW`, `/proc/self/fd`, `realpath(3)`) which of them resolve elsewhere, also watches targets
+outside the watched folders, and reports each event under the target's path again under the project's path. Links
+made while serving are followed after the watcher restarts. A folder linked into its own parent makes `build` fail
+with one line (`too many links in a row`) instead of the system's error and a stack trace, and the Linux helper no
+longer walks such a loop: with two of them, inotify's walk doubled at each of its 128 levels; the polling mode's
+walk now stops at a folder it is already inside.
+
+Found on the way: Lune's `process.exec` with `stdio.stdin` sometimes gives the child no input while other processes
+run (11 of 40 calls with six `serve` processes running; 0 of 40 with `process.create`, `stdin:write` and
+`stdin:close`).
+
+Found while reading the watcher for this: the folders to watch outside the project were worked out from the
+relevant paths in lower case. On Windows and macOS that finds the same folders; on Linux `/home/Ana/Shared` in
+lower case does not exist, and its nearest existing ancestor was watched instead, as far up as `/home`. They now
+come from the paths as the project spells them (`watcher.relevantPaths`); a unit test checks the spelling and fails
+on the old code.
 
 ## Soak (`tests/soak.luau`, `.github/workflows/soak.yml`)
 Random churn against `serve` (scripts, folders, meta and model files, JSON, `.rbxm`, moves, a nested project that

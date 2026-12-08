@@ -526,6 +526,127 @@ if process.os == "linux" then
 	check("watch polling mode exits when stdin closes", exited)
 end
 
+-- Links (Rojo #278, #392): `realpath` resolves them (serve maps events from a link's target back to the project's
+-- path), and a link to an ancestor does not make the watch endless (the Linux helper walks into linked folders).
+do
+	local linkDir = pathLib.join(WORK, "links")
+	fs.writeDir(pathLib.join(linkDir, "target/inner"))
+	fs.writeFile(pathLib.join(linkDir, "target/inner/File.luau"), "return 1\n")
+	local function makeLink(link: string, target: string): boolean
+		local result = if process.os == "windows"
+			then process.exec(
+				"cmd.exe",
+				{ "/d", "/c", "mklink", "/J", platform.nativePath(link), platform.nativePath(target) }
+			)
+			else process.exec("ln", { "-s", target, link })
+		return result.ok
+	end
+	local linked = makeLink(pathLib.join(linkDir, "via"), pathLib.join(linkDir, "target"))
+		and makeLink(pathLib.join(linkDir, "target/inner/up"), linkDir)
+		and makeLink(pathLib.join(linkDir, "target/inner/up2"), linkDir)
+	if not linked then
+		print("note: skipped the link tests: cannot create links here")
+	else
+		local resolver = process.create(helperPath, { "realpath" })
+		resolver.stdin:write(table.concat({
+			platform.nativePath(pathLib.join(linkDir, "via/inner")),
+			platform.nativePath(pathLib.join(linkDir, "target")),
+			platform.nativePath(pathLib.join(linkDir, "missing")),
+		}, "\n") .. "\n")
+		resolver.stdin:close()
+		local answers = string.split((string.gsub(resolver.stdout:readToEnd(), "\r", "")), "\n")
+		resolver:status()
+		local shown = table.concat(answers, " | ")
+		check(
+			"realpath resolves a path through a link",
+			#answers == 4
+				and answers[1] ~= ""
+				and answers[2] ~= ""
+				and pathEq(
+					pathLib.normalize(answers[1]),
+					pathLib.join(pathLib.normalize(answers[2]), "inner")
+				),
+			shown
+		)
+		check(
+			"realpath answers an empty line for a missing path",
+			answers[3] == "" and answers[4] == "",
+			shown
+		)
+
+		-- Both the native watch and, on Linux, the polling mode.
+		local modes: { { name: string, env: { [string]: string }? } } = { { name = "watch", env = nil } }
+		if process.os == "linux" then
+			table.insert(
+				modes,
+				{ name = "watch polling mode", env = { UMBILICAL_WATCH = "poll", UMBILICAL_POLL_MS = "50" } }
+			)
+		end
+		for index, mode in modes do
+			local watching = process.create(
+				helperPath,
+				{ "watch", platform.nativePath(linkDir) },
+				if mode.env then { env = mode.env } else nil
+			)
+			local linkReady = false
+			local seen: { string } = {}
+			task.spawn(function()
+				local pending = ""
+				while true do
+					local chunk = watching.stdout:read()
+					if chunk == nil or chunk == "" then
+						break
+					end
+					pending ..= chunk
+					for line in string.gmatch(pending, "([^\n]*)\n") do
+						line = string.gsub(line, "\r$", "")
+						if line == "ready" or string.sub(line, 1, 6) == "ready|" then
+							linkReady = true
+						else
+							table.insert(seen, line)
+						end
+					end
+					pending = string.match(pending, "[^\n]*$") or ""
+				end
+			end)
+			local readyWait = os.clock()
+			while not linkReady and os.clock() - readyWait < 10 do
+				task.wait(0.01)
+			end
+			local name = `New{index}.luau`
+			fs.writeFile(pathLib.join(linkDir, `target/inner/{name}`), "return 2\n")
+			local reported = false
+			local eventWait = os.clock()
+			while not reported and os.clock() - eventWait < 5 do
+				for _, line in seen do
+					if string.find(line, name, 1, true) then
+						reported = true
+					end
+				end
+				task.wait(0.01)
+			end
+			check(
+				`{mode.name} starts over a link to an ancestor and reports changes`,
+				linkReady and reported,
+				`ready={linkReady}, events: {table.concat(seen, " ; ")}`
+			)
+			watching.stdin:close()
+			local exitWait = os.clock()
+			local exited = false
+			task.spawn(function()
+				watching:status()
+				exited = true
+			end)
+			while not exited and os.clock() - exitWait < 5 do
+				task.wait(0.01)
+			end
+			if not exited then
+				watching:kill()
+			end
+		end
+	end
+end
+
 -- 3. `tray` subcommand: the status icon.
 type Helper = {
 	child: process.ChildProcess,

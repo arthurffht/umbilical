@@ -1194,6 +1194,101 @@ do
 	)
 end
 
+do
+	-- Rojo #392 and #278: a symlinked folder in src (a junction on Windows, which needs no administrator). The
+	-- build includes it, and serve sees edits made through the link and in the folder it points to (Rojo drops
+	-- events that arrive under the target's path).
+	local dir = `{WORK}/case392`
+	local projFile = `{dir}/default.project.json`
+	writeFile(
+		projFile,
+		'{"name":"SymlinkTest","tree":{"$className":"DataModel","ReplicatedStorage":{"$className":"ReplicatedStorage","Src":{"$path":"src"}}}}'
+	)
+	writeFile(`{dir}/vendor/lib/Util.luau`, "return 'v1'\n")
+	writeFile(`{dir}/src/Keep.luau`, "return 'keep'\n")
+	local linked = if process.os == "windows"
+		then process.exec("cmd.exe", {
+			"/d",
+			"/c",
+			"mklink",
+			"/J",
+			(string.gsub(`{dir}/src/Lib`, "/", "\\")),
+			(string.gsub(`{dir}/vendor/lib`, "/", "\\")),
+		})
+		else process.exec("ln", { "-s", "../vendor/lib", `{dir}/src/Lib` })
+	if not linked.ok then
+		skip("#392/#278 symlinked folder in build and serve", `cannot create a link here: {linked.stderr}`)
+	else
+		local outFile = `{dir}/out.rbxl`
+		local res = runCli({ "build", projFile, "-o", outFile })
+		local buildOk = false
+		local detail: string? = nil
+		if res.ok then
+			local place = roblox.deserializePlace(fs.readFile(outFile))
+			local util = findInstancePath(place, { "ReplicatedStorage", "Src", "Lib", "Util" }) :: any
+			buildOk = util ~= nil and util.Source == "return 'v1'\n"
+			detail = if buildOk then nil else "the linked folder is missing from the build"
+		else
+			detail = res.stdout .. res.stderr
+		end
+
+		local throughLink, inTarget = false, false
+		if buildOk then
+			local srv = startServe(projFile)
+			local utilPath = { "ReplicatedStorage", "Src", "Lib", "Util" }
+			writeFile(`{dir}/src/Lib/Util.luau`, "return 'through the link'\n")
+			srv.waitFor("patch", 5)
+			srv.drainPatches()
+			local node = findPath(srv.client.root, utilPath)
+			throughLink = node ~= nil and node.properties.Source == "return 'through the link'\n"
+			writeFile(`{dir}/vendor/lib/Util.luau`, "return 'in the target'\n")
+			srv.waitFor("patch", 5)
+			srv.drainPatches()
+			node = findPath(srv.client.root, utilPath)
+			inTarget = node ~= nil and node.properties.Source == "return 'in the target'\n"
+			local synced, diff = inSync(srv.client, projFile)
+			srv.stop()
+			detail =
+				`through the link={throughLink}, in the target={inTarget}{if diff then ", " .. diff else ""}`
+			inTarget = inTarget and synced
+		end
+		check("#392/#278 symlinked folder in build and serve", buildOk and throughLink and inTarget, detail)
+	end
+
+	-- A folder linked into its own parent makes an endless path: the build fails with one line that says so,
+	-- not a stack trace.
+	local loopDir = `{WORK}/case392loop`
+	local loopProject = `{loopDir}/default.project.json`
+	writeFile(
+		loopProject,
+		'{"name":"LoopTest","tree":{"$className":"DataModel","ReplicatedStorage":{"$className":"ReplicatedStorage","Src":{"$path":"src"}}}}'
+	)
+	writeFile(`{loopDir}/src/Keep.luau`, "return 'keep'\n")
+	local loopLinked = if process.os == "windows"
+		then process.exec("cmd.exe", {
+			"/d",
+			"/c",
+			"mklink",
+			"/J",
+			(string.gsub(`{loopDir}/src/Loop`, "/", "\\")),
+			(string.gsub(`{loopDir}/src`, "/", "\\")),
+		})
+		else process.exec("ln", { "-s", "../src", `{loopDir}/src/Loop` })
+	if not loopLinked.ok then
+		skip("#392 a folder linked into its own parent", `cannot create a link here: {loopLinked.stderr}`)
+	else
+		local res = runCli({ "build", loopProject, "-o", `{loopDir}/out.rbxl` })
+		local output = res.stdout .. res.stderr
+		check(
+			"#392 a folder linked into its own parent",
+			not res.ok
+				and string.find(output, "too many links in a row", 1, true) ~= nil
+				and string.find(output, "traceback", 1, true) == nil,
+			output
+		)
+	end
+end
+
 if failures > 0 then
 	print(`ROJOBUGS FAILED: {failures} check(s)`)
 	process.exit(1)

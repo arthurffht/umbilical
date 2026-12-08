@@ -127,7 +127,7 @@ function serve.run(projectPath: string, options: Options)
 	writeSourcemap(root, project, files, incState.smCache)
 
 	local relevant = incState.relevant
-	local roots = watcher.watchRoots(relevant, project.folder)
+	local roots = watcher.watchRoots(watcher.relevantPaths(incState.root, project), project.folder)
 
 	local clients: { Client } = {}
 	local nextClient = 0
@@ -569,14 +569,14 @@ function serve.run(projectPath: string, options: Options)
 
 	local watchSession = {
 		start = function()
-			watchHandle = watcher.start(roots, onWatchEvent)
+			watchHandle = watcher.start(roots, onWatchEvent, watcher.relevantFolders(incState.root))
 		end,
 		restart = function()
 			if watchHandle then
 				watchHandle.stop()
 				watchHandle = nil
 			end
-			watchHandle = watcher.start(roots, onWatchEvent)
+			watchHandle = watcher.start(roots, onWatchEvent, watcher.relevantFolders(incState.root))
 		end,
 		stop = function()
 			running = false
@@ -1049,7 +1049,8 @@ function serve.run(projectPath: string, options: Options)
 		end
 
 		if didFull then
-			local newRoots = watcher.watchRoots(relevant, activeProject.folder)
+			local newRoots =
+				watcher.watchRoots(watcher.relevantPaths(incState.root, activeProject), activeProject.folder)
 			if rootsDiffer(roots, newRoots) then
 				roots = newRoots
 				watchSession.restart()

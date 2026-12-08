@@ -1284,17 +1284,16 @@ end
 do
 	local projDir = pathLib.join(ROOT, "watch-roots-proj")
 	fs.writeDir(projDir)
-	local missingLeaf = string.lower(pathLib.join(ROOT, "missing-ext-root/nested/Opt.luau"))
+	local missingLeaf = pathLib.join(ROOT, "missing-ext-root/nested/Opt.luau")
 	local extA = pathLib.join(ROOT, "ext-a")
 	local extB = pathLib.join(ROOT, "ext-b")
 	fs.writeDir(extA)
 	fs.writeDir(extB)
-	local set: { [string]: boolean } = {
-		[missingLeaf] = true,
-		[string.lower(pathLib.join(extB, "B.luau"))] = true,
-		[string.lower(pathLib.join(extA, "A.luau"))] = true,
-	}
-	local roots = watcher.watchRoots(set, projDir)
+	local roots = watcher.watchRoots({
+		missingLeaf,
+		pathLib.join(extB, "B.luau"),
+		pathLib.join(extA, "A.luau"),
+	}, projDir)
 	local expectedAncestor = string.lower(ROOT)
 	check(
 		"watchRoots resolves missing external parent to nearest existing ancestor without failing",
@@ -1303,11 +1302,7 @@ do
 	)
 
 	-- With only existing external folders, watchRoots returns projectDir followed by sorted external folders.
-	local set2: { [string]: boolean } = {
-		[string.lower(pathLib.join(extB, "B.luau"))] = true,
-		[string.lower(pathLib.join(extA, "A.luau"))] = true,
-	}
-	local roots2 = watcher.watchRoots(set2, projDir)
+	local roots2 = watcher.watchRoots({ pathLib.join(extB, "B.luau"), pathLib.join(extA, "A.luau") }, projDir)
 	check(
 		"watchRoots returns deterministic sorted external roots",
 		#roots2 == 3
@@ -1315,6 +1310,16 @@ do
 			and string.lower(roots2[2]) == string.lower(extA)
 			and string.lower(roots2[3]) == string.lower(extB),
 		table.concat(roots2, ", ")
+	)
+
+	-- An external folder keeps its spelling: in lower case, Linux would find no such folder and watch an ancestor.
+	local extUpper = pathLib.join(ROOT, "Ext-Upper")
+	fs.writeDir(extUpper)
+	local roots3 = watcher.watchRoots({ pathLib.join(extUpper, "Lib.luau") }, projDir)
+	check(
+		"watchRoots keeps the spelling of an external folder",
+		#roots3 == 2 and roots3[2] == extUpper,
+		table.concat(roots3, ", ")
 	)
 end
 

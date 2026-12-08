@@ -491,11 +491,36 @@ private func runSelfTest() -> Never {
     Darwin.exit(0)
 }
 
+// MARK: - realpath
+
+/// Reads paths from stdin, one per line, and prints each one's canonical path (realpath(3): every symbolic link
+/// resolved, as FSEvents reports it), or an empty line for a path that does not exist. Serve maps events from a
+/// linked folder's target back to the path the project uses (src/lib/watcher.luau).
+private func runRealpath() -> Never {
+    let data = FileHandle.standardInput.readDataToEndOfFile()
+    let text = String(decoding: data, as: UTF8.self)
+    var lines = text.components(separatedBy: "\n")
+    if lines.last == "" {
+        lines.removeLast()  // the newline after the last path
+    }
+    var output = ""
+    for raw in lines {
+        let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
+        if !line.isEmpty, let resolved = Darwin.realpath(line, nil) {
+            output += String(cString: resolved)
+            free(resolved)
+        }
+        output += "\n"
+    }
+    writeStdout(output)
+    Darwin.exit(0)
+}
+
 // MARK: - main
 
 let rawArgs = Array(CommandLine.arguments.dropFirst())
 guard let cmd = rawArgs.first else {
-    writeStderr("usage: umbilical-native <watch|studio|open|selftest> ...\n")
+    writeStderr("usage: umbilical-native <watch|studio|open|tray|realpath|selftest> ...\n")
     Darwin.exit(1)
 }
 
@@ -509,6 +534,8 @@ case "open":
     runOpen(rest)
 case "tray":
     MainActor.assumeIsolated { runTray(rest) }
+case "realpath":
+    runRealpath()
 case "selftest":
     runSelfTest()
 default:

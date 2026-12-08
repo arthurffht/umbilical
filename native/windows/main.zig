@@ -153,6 +153,8 @@ const LPTHREAD_START_ROUTINE = *const fn (?*anyopaque) callconv(.winapi) DWORD;
 
 extern "kernel32" fn GetCommandLineW() callconv(.winapi) LPCWSTR;
 extern "kernel32" fn GetLastError() callconv(.winapi) DWORD;
+extern "kernel32" fn GetFileType(hFile: HANDLE) callconv(.winapi) DWORD;
+const FILE_TYPE_PIPE: DWORD = 3;
 pub extern "kernel32" fn GetStdHandle(nStdHandle: DWORD) callconv(.winapi) HANDLE;
 pub extern "kernel32" fn ReadFile(hFile: HANDLE, lpBuffer: [*]u8, nNumberOfBytesToRead: DWORD, lpNumberOfBytesRead: ?*DWORD, lpOverlapped: ?*OVERLAPPED) callconv(.winapi) BOOL;
 extern "kernel32" fn WriteFile(hFile: HANDLE, lpBuffer: [*]const u8, nNumberOfBytesToWrite: DWORD, lpNumberOfBytesWritten: ?*DWORD, lpOverlapped: ?*OVERLAPPED) callconv(.winapi) BOOL;
@@ -181,6 +183,7 @@ const RESWSTR = [*:0]align(1) const u16;
 pub extern "kernel32" fn GetEnvironmentVariableW(lpName: LPCWSTR, lpBuffer: ?[*]u16, nSize: DWORD) callconv(.winapi) DWORD;
 extern "kernel32" fn SearchPathW(lpPath: ?LPCWSTR, lpFileName: LPCWSTR, lpExtension: ?LPCWSTR, nBufferLength: DWORD, lpBuffer: [*]u16, lpFilePart: ?*?LPWSTR) callconv(.winapi) DWORD;
 extern "kernel32" fn GetFileAttributesW(lpFileName: LPCWSTR) callconv(.winapi) DWORD;
+extern "kernel32" fn GetFinalPathNameByHandleW(hFile: HANDLE, lpszFilePath: [*]u16, cchFilePath: DWORD, dwFlags: DWORD) callconv(.winapi) DWORD;
 extern "kernel32" fn BeginUpdateResourceW(pFileName: LPCWSTR, bDeleteExistingResources: BOOL) callconv(.winapi) ?HANDLE;
 extern "kernel32" fn UpdateResourceW(hUpdate: HANDLE, lpType: RESWSTR, lpName: RESWSTR, wLanguage: WORD, lpData: ?*const anyopaque, cb: DWORD) callconv(.winapi) BOOL;
 extern "kernel32" fn EndUpdateResourceW(hUpdate: HANDLE, fDiscard: BOOL) callconv(.winapi) BOOL;
@@ -1147,6 +1150,71 @@ fn runResources(alloc: std.mem.Allocator, args: [][*:0]u16) u8 {
     return 0;
 }
 
+// ---- realpath ---------------------------------------------------------------
+
+/// `realpath`: reads paths (UTF-8, one per line) on stdin until it closes, and prints for each the path it really
+/// is, with junctions and symbolic links resolved, or an empty line when it cannot be opened. The watcher reports
+/// changes under real paths; Umbilical maps them back to the paths its project uses.
+fn runRealpath(alloc: std.mem.Allocator) u8 {
+    const stdin = GetStdHandle(STD_INPUT_HANDLE);
+    // A pipe ends with ERROR_BROKEN_PIPE; a read of 0 bytes from one is a write of 0 bytes (Lune makes them), not
+    // the end. A file or NUL ends with a read of 0 bytes.
+    const from_pipe = GetFileType(stdin) == FILE_TYPE_PIPE;
+    var input: std.ArrayList(u8) = .empty;
+    var chunk: [65536]u8 = undefined;
+    while (true) {
+        var got: DWORD = 0;
+        if (ReadFile(stdin, &chunk, chunk.len, &got, null) == 0) break;
+        if (got == 0) {
+            if (from_pipe) continue;
+            break;
+        }
+        input.appendSlice(alloc, chunk[0..got]) catch return 1;
+    }
+    var out: std.ArrayList(u8) = .empty;
+    var wide: [32768]u16 = undefined;
+    var lines = std.mem.splitScalar(u8, input.items, '\n');
+    while (lines.next()) |raw| {
+        const line = std.mem.trimEnd(u8, raw, "\r");
+        if (line.len == 0) {
+            if (lines.peek() == null) break; // the newline after the last path
+            out.append(alloc, '\n') catch return 1;
+            continue;
+        }
+        resolve: {
+            const path_w = utf8ToUtf16Z(alloc, line) catch break :resolve;
+            const handle = CreateFileW(
+                path_w.ptr,
+                0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                null,
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS,
+                null,
+            );
+            if (handle == INVALID_HANDLE_VALUE) break :resolve;
+            defer _ = CloseHandle(handle);
+            const len = GetFinalPathNameByHandleW(handle, &wide, wide.len, 0);
+            if (len == 0 or len >= wide.len) break :resolve;
+            var final: []const u16 = wide[0..len];
+            // `\\?\C:\...` becomes `C:\...`, and `\\?\UNC\server\share\...` becomes `\\server\share\...`.
+            const unc = [_]u16{ '\\', '\\', '?', '\\', 'U', 'N', 'C', '\\' };
+            const local = [_]u16{ '\\', '\\', '?', '\\' };
+            if (std.mem.startsWith(u16, final, &unc)) {
+                wide[6] = '\\';
+                final = wide[6..len];
+            } else if (std.mem.startsWith(u16, final, &local)) {
+                final = final[4..];
+            }
+            const utf8 = utf16SliceToUtf8(alloc, final) catch break :resolve;
+            out.appendSlice(alloc, utf8) catch return 1;
+        }
+        out.append(alloc, '\n') catch return 1;
+    }
+    writeStdout(out.items);
+    return 0;
+}
+
 // ---- main -----------------------------------------------------------------
 
 pub fn main() void {
@@ -1162,7 +1230,7 @@ pub fn main() void {
 
     const n: usize = @intCast(argc);
     if (n < 2) {
-        writeStderr("usage: umbilical-native <watch|studio|open|resources> ...\n");
+        writeStderr("usage: umbilical-native <watch|studio|open|realpath|resources> ...\n");
         ExitProcess(1);
     }
 
@@ -1182,8 +1250,10 @@ pub fn main() void {
         tray.run(alloc, rest)
     else if (std.mem.eql(u8, cmd_utf8, "resources"))
         runResources(alloc, rest)
+    else if (std.mem.eql(u8, cmd_utf8, "realpath"))
+        runRealpath(alloc)
     else blk: {
-        writeStderr("unknown command (expected watch, studio, open, or resources)\n");
+        writeStderr("unknown command (expected watch, studio, open, realpath, or resources)\n");
         break :blk 1;
     };
 

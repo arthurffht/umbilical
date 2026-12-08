@@ -4,6 +4,7 @@
 -- do not exist (init scripts, meta files). Windows names are case-insensitive, so the check is too.
 
 local fs = require("@lune/fs")
+local process = require("@lune/process")
 
 local pathLib = require("./path")
 
@@ -18,12 +19,38 @@ export type Kind = "file" | "dir" | "none"
 
 export type Vfs = {
 	listings: { [string]: Listing },
-	unreadable: { [string]: boolean },
+	-- Folders that could not be listed, and why.
+	unreadable: { [string]: string },
 	kinds: { [string]: Kind },
 }
 
 function vfs.new(): Vfs
 	return { listings = {}, unreadable = {}, kinds = {} }
+end
+
+-- Why a file system call on `target` failed, for an error message. A folder linked into one of its own parents
+-- makes an endless path, which the system cuts off after some dozens of links.
+local function failure(target: string, err: unknown): string
+	local message = string.match(tostring(err), "^[^\r\n]*") or ""
+	local code = tonumber(string.match(message, "os error (%d+)"))
+	if code == 1921 or (code == 40 and process.os == "linux") or (code == 62 and process.os == "macos") then
+		-- The start of the path shows the link that repeats.
+		local shown = pathLib.display(target)
+		if #shown > 120 then
+			shown = string.sub(shown, 1, 120) .. "..."
+		end
+		return `{shown}: too many links in a row (does a linked folder lead back to a folder that contains it?)`
+	end
+	return `{pathLib.display(target)}: {message}`
+end
+
+-- Whether an entry is a folder, with a readable error when the system cannot tell.
+local function isDir(target: string): boolean
+	local ok, result = pcall(fs.isDir, target)
+	if not ok then
+		error(failure(target, result), 0)
+	end
+	return result
 end
 
 local function listing(self: Vfs, folder: string): Listing?
@@ -35,7 +62,7 @@ local function listing(self: Vfs, folder: string): Listing?
 	end
 	local ok, names = pcall(fs.readDir, folder)
 	if not ok then
-		self.unreadable[folder] = true
+		self.unreadable[folder] = failure(folder, names)
 		return nil
 	end
 	table.sort(names)
@@ -56,7 +83,7 @@ local function kind(self: Vfs, target: string): Kind
 	local parent = pathLib.parent(target)
 	local result: Kind
 	if parent == target or parent == "." then
-		if fs.isDir(target) then
+		if isDir(target) then
 			result = "dir"
 		elseif fs.isFile(target) then
 			result = "file"
@@ -67,7 +94,7 @@ local function kind(self: Vfs, target: string): Kind
 		local list = listing(self, parent)
 		if not list or not list.lower[string.lower(pathLib.fileName(target))] then
 			result = "none"
-		elseif fs.isDir(target) then
+		elseif isDir(target) then
 			result = "dir"
 		else
 			result = "file"
@@ -81,7 +108,7 @@ end
 function vfs.readDir(self: Vfs, folder: string): { string }
 	local list = listing(self, folder)
 	if not list then
-		error(`cannot read folder {pathLib.display(folder)}`, 0)
+		error(`cannot read folder {self.unreadable[folder] or pathLib.display(folder)}`, 0)
 	end
 	return list.names
 end
@@ -89,7 +116,7 @@ end
 function vfs.readDirListing(self: Vfs, folder: string): Listing
 	local list = listing(self, folder)
 	if not list then
-		error(`cannot read folder {pathLib.display(folder)}`, 0)
+		error(`cannot read folder {self.unreadable[folder] or pathLib.display(folder)}`, 0)
 	end
 	return list
 end
@@ -104,7 +131,7 @@ function vfs.entryKind(self: Vfs, target: string): Kind
 	if cached then
 		return cached :: Kind
 	end
-	local result: Kind = if fs.isDir(target) then "dir" else "file"
+	local result: Kind = if isDir(target) then "dir" else "file"
 	self.kinds[target] = result
 	return result
 end
@@ -124,7 +151,7 @@ function vfs.isFileInListing(self: Vfs, list: Listing, lowerName: string, target
 	if cached then
 		return cached == "file"
 	end
-	local result: Kind = if fs.isDir(target) then "dir" else "file"
+	local result: Kind = if isDir(target) then "dir" else "file"
 	self.kinds[target] = result
 	return result == "file"
 end

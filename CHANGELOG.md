@@ -22,7 +22,7 @@ a four times faster `serve` for large models.
   Wine. `test --hidden` and the status icon are not available on Linux.
 - `doctor` checks file watching on Linux: the method in use, WSL drives that need polling, and a low inotify limit.
 - `UMBILICAL_STUDIO_PLUGINS` sets Studio's plugins folder on every platform.
-- Rojo bug suite (`tests/rojobugs.luau`, part of `check`): 21 open Rojo bugs reproduced against `build` and
+- Rojo bug suite (`tests/rojobugs.luau`, part of `check`): 23 open Rojo bugs reproduced against `build` and
   `serve`, from UTF-8 byte order marks to a 10,000-instance model added while serving.
 - Soak test (`tests/soak.luau`): random file churn against `serve` for as long as asked, checking after every round
   that the server answers and matches a fresh snapshot; CI runs it for an hour on every target.
@@ -46,6 +46,13 @@ a four times faster `serve` for large models.
   recently, say) as Rojo does, byte for byte, instead of failing with a stack trace.
 - `serve` on a case-sensitive file system (Linux): renaming a file or folder by case only (`shared` to `Shared`)
   removed it from the served tree (rojo#640).
+- `serve` follows linked folders (symbolic links, and junctions on Windows): edits made through the link or in the
+  folder it points to are synced, also when that folder is outside the project (rojo#278, rojo#392). A folder
+  linked into its own parent makes `build` and `serve` fail with one line that says so, instead of a system error
+  and a stack trace; on Linux the file watcher no longer walks such a loop.
+- `serve` and the `--watch` commands on Linux: a `$path` outside the project folder whose path has capital letters
+  made the watcher watch an ancestor instead (as far up as `/home` for `/home/Ana/Shared`), since the watched
+  folders were worked out from paths in lower case.
 
 ## [0.5.0] - 2026-12-08
 

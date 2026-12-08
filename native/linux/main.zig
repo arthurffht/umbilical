@@ -194,8 +194,12 @@ const Inotify = struct {
         const wd: i32 = @intCast(rc);
         const gop = self.paths.getOrPut(gpa, wd) catch return false;
         if (gop.found_existing) {
-            if (std.mem.eql(u8, gop.value_ptr.*, path)) return true;
-            gpa.free(gop.value_ptr.*);
+            const old = gop.value_ptr.*;
+            if (std.mem.eql(u8, old, path)) return true;
+            // The same folder again below itself: a symbolic link to one of its own ancestors. Walking it would
+            // never end (two such links double the walk at every level), so keep the first path.
+            if (path.len > old.len and std.mem.startsWith(u8, path, old) and path[old.len] == '/') return false;
+            gpa.free(old);
         }
         gop.value_ptr.* = gpa.dupe(u8, path) catch {
             _ = self.paths.remove(wd);
@@ -348,7 +352,7 @@ const Snapshot = struct {
         self.arena.deinit();
     }
 
-    fn scan(self: *Snapshot, dir: [:0]const u8, depth: u32) void {
+    fn scan(self: *Snapshot, dir: [:0]const u8, depth: u32, ancestors: *[130]FolderId) void {
         if (depth > 128) return;
         const a = self.arena.allocator();
         const entries = readDir(a, dir) orelse return;
@@ -357,16 +361,29 @@ const Snapshot = struct {
             const st = statPath(full, true) orelse continue;
             const is_dir = isDirMode(st.mode);
             self.files.put(a, full, .{ .sec = st.mtime.sec, .nsec = st.mtime.nsec, .size = st.size, .dir = is_dir }) catch continue;
-            if (is_dir) self.scan(full, depth + 1);
+            if (!is_dir) continue;
+            // A symbolic link to one of its own ancestors: walking it would never end.
+            const id: FolderId = .{ .dev_major = st.dev_major, .dev_minor = st.dev_minor, .ino = st.ino };
+            const looped = for (ancestors[0 .. depth + 1]) |seen| {
+                if (std.meta.eql(seen, id)) break true;
+            } else false;
+            if (looped) continue;
+            ancestors[depth + 1] = id;
+            self.scan(full, depth + 1, ancestors);
         }
     }
 };
+
+/// A folder's identity, to notice a symbolic link back to an ancestor.
+const FolderId = struct { dev_major: u32 = 0, dev_minor: u32 = 0, ino: u64 = 0 };
 
 fn takeSnapshot(roots: []const []const u8) Snapshot {
     var snap = Snapshot.init();
     for (roots) |root| {
         const z = snap.arena.allocator().dupeSentinel(u8, root, 0) catch continue;
-        snap.scan(z, 0);
+        var ancestors: [130]FolderId = undefined;
+        ancestors[0] = if (statPath(z, true)) |st| .{ .dev_major = st.dev_major, .dev_minor = st.dev_minor, .ino = st.ino } else .{};
+        snap.scan(z, 0, &ancestors);
     }
     return snap;
 }
@@ -677,13 +694,57 @@ fn runTray(args: []const [*:0]const u8) u8 {
     return 0;
 }
 
+// ---- realpath -------------------------------------------------------------
+
+/// Reads paths from stdin, one per line, and prints each one's canonical path (every symbolic link resolved), or
+/// an empty line for a path that cannot be opened. Serve maps events from a linked folder's target back to the
+/// path the project uses (src/lib/watcher.luau).
+fn runRealpath() u8 {
+    var input: std.ArrayList(u8) = .empty;
+    var chunk: [16 * 1024]u8 = undefined;
+    while (true) {
+        const n = linux.read(0, &chunk, chunk.len);
+        switch (linux.errno(n)) {
+            .SUCCESS => {},
+            .INTR => continue,
+            else => break,
+        }
+        if (n == 0) break;
+        input.appendSlice(gpa, chunk[0..n]) catch return 1;
+    }
+    var path: [4096]u8 = undefined;
+    var target: [4096]u8 = undefined;
+    var lines = std.mem.splitScalar(u8, input.items, '\n');
+    while (lines.next()) |raw| {
+        const line = std.mem.trimEnd(u8, raw, "\r");
+        if (line.len == 0 and lines.peek() == null) break; // the newline after the last path
+        resolve: {
+            if (line.len == 0 or line.len >= path.len) break :resolve;
+            @memcpy(path[0..line.len], line);
+            path[line.len] = 0;
+            const fd_rc = linux.open(@ptrCast(&path), .{ .PATH = true, .CLOEXEC = true }, 0);
+            if (linux.errno(fd_rc) != .SUCCESS) break :resolve;
+            const fd: i32 = @intCast(fd_rc);
+            defer _ = linux.close(fd);
+            var proc_buf: [64]u8 = undefined;
+            const proc = std.fmt.bufPrintSentinel(&proc_buf, "/proc/self/fd/{d}", .{fd}, 0) catch break :resolve;
+            const len = linux.readlink(proc.ptr, &target, target.len);
+            if (linux.errno(len) != .SUCCESS or len == 0 or len >= target.len) break :resolve;
+            out.appendSlice(gpa, target[0..len]) catch return 1;
+        }
+        out.append(gpa, '\n') catch return 1;
+    }
+    flush();
+    return 0;
+}
+
 // ---- main -----------------------------------------------------------------
 
 pub fn main(init: std.process.Init.Minimal) u8 {
     environ = init.environ;
     const argv = init.args.vector;
     if (argv.len < 2) {
-        writeStderr("usage: umbilical-native <watch|studio|open|tray> ...\n");
+        writeStderr("usage: umbilical-native <watch|studio|open|tray|realpath> ...\n");
         return 1;
     }
     const cmd = std.mem.span(argv[1]);
@@ -692,6 +753,7 @@ pub fn main(init: std.process.Init.Minimal) u8 {
     if (std.mem.eql(u8, cmd, "studio")) return runStudio(rest);
     if (std.mem.eql(u8, cmd, "open")) return runOpen(rest);
     if (std.mem.eql(u8, cmd, "tray")) return runTray(rest);
-    writeStderr("unknown command (expected watch, studio, open or tray)\n");
+    if (std.mem.eql(u8, cmd, "realpath")) return runRealpath();
+    writeStderr("unknown command (expected watch, studio, open, tray or realpath)\n");
     return 1;
 }

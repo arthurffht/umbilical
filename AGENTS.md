@@ -52,7 +52,7 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
 ## Code
 - Luau with `--!strict`, tabs, StyLua. Layout: `src/` (the tool; `src/lib/snapshot.luau` is the instance tree that
   build, sourcemap and serve share), `tests/` (unit, Rojo parity, fixtures), `scripts/` (`check`, `exe`, `icons`); `plugin/` (Studio plugin, Roblox Luau; type-checked against
-  Roblox definitions pinned in `scripts/check.luau`). The native helper `umbilical-native` (file watching, hidden
+  Roblox definitions pinned in `scripts/check.luau`). The native helper `umbilical-native` (file watching, link resolution, hidden
   Studio, opening files) is in `native/` (Zig on Windows and Linux, Swift on macOS), built and embedded by `scripts/native.luau`
   (also run by `check` and `exe`; the Zig toolchain is cached in `%LOCALAPPDATA%\Umbilical\tools`) and located by
   `src/lib/native.luau`. Lune 0.11 type definitions: `~/.lune/.typedefs/0.11.1/`.
@@ -103,6 +103,7 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
   comments first (`src/lib/middleware/rbxm.luau`). It cannot decode TweenInfo (0x24) or InstanceHandle (0x25)
   attributes: `GetAttributes()` is then empty, and builds keep the raw bytes.
 - Lune's `process.exec`/`process.create` do not pass on changes made to `process.env` at run time: give them
-  `{ env = ... }`.
+  `{ env = ... }`. `process.exec` with `stdio.stdin` sometimes gives the child no input while other processes run
+  (11 of 40 calls): use `process.create`, `stdin:write`, `stdin:close`.
 - A Lune property read costs about 3.3 µs, 18 µs when it fails (no default value): read defaults once per class
   (`src/lib/tree.luau`).
