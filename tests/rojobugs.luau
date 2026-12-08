@@ -1084,6 +1084,116 @@ do
 	check("#1136 a 10,000-instance model added, changed and deleted while serving", ok and synced, diff)
 end
 
+do
+	-- Phase 6, no crash on input: every kind of file Umbilical reads, broken in a typical way. While serving, the
+	-- server must keep answering, any error must name the file and carry no Lune stack trace, and deleting the
+	-- file must bring the tree back. A build must fail (or succeed) with the same kind of message.
+	local dir = `{WORK}/malformed`
+	local projFile = `{dir}/default.project.json`
+	writeFile(
+		projFile,
+		'{"name":"Malformed","tree":{"$className":"DataModel","ReplicatedStorage":{"$className":"ReplicatedStorage","Src":{"$path":"src"}}}}'
+	)
+	writeFile(`{dir}/src/Keep.luau`, "return 'keep'\n")
+	local BAD_FILES: { { name: string, contents: string } } = {
+		{ name = "Truncated.model.json", contents = '{ "className": ' },
+		{ name = "Empty.model.json", contents = "" },
+		{ name = "UnknownClass.model.json", contents = '{"className":"NoSuchClass"}' },
+		{ name = "WrongType.model.json", contents = '{"className":"Part","properties":{"Anchored":"yes"}}' },
+		{
+			name = "UnknownProperty.model.json",
+			contents = '{"className":"Part","properties":{"NoSuchProperty":1}}',
+		},
+		{ name = "Truncated.json", contents = '{"a": [1, 2' },
+		{ name = "Empty.json", contents = "" },
+		{ name = "Broken.toml", contents = "a = = 1\n" },
+		{ name = "Broken.yaml", contents = "a: [1, 2\n" },
+		{ name = "Broken.csv", contents = 'Key,Source,en\n"unterminated,x\n' },
+		{ name = "Garbage.rbxm", contents = "<roblox!\137\255\13\10\26\10garbage" },
+		{ name = "Empty.rbxm", contents = "" },
+		{
+			name = "Truncated.rbxmx",
+			contents = '<roblox version="4"><Item class="Part" referent="0"><Properties>',
+		},
+		{ name = "NotUtf8.luau", contents = "return '\255\254'\n" },
+		{ name = "NotUtf8.txt", contents = "\255\254\253" },
+		{ name = "Folder/init.meta.json", contents = '{"properties":{"NoSuchProperty":1}}' },
+		{ name = "Folder2/init.meta.json", contents = "{ nope" },
+		{ name = "Nested.project.json", contents = '{"name":"Nested","tree":{"$path":"does-not-exist"}}' },
+		{ name = "Broken.project.json", contents = '{"name":' },
+	}
+	local srv = startServe(projFile)
+	local problems: { string } = {}
+	for _, bad in BAD_FILES do
+		local badPath = `{dir}/src/{bad.name}`
+		writeFile(badPath, bad.contents)
+		srv.settle(0.6, 15)
+		local st = srv.status()
+		if st == nil then
+			table.insert(problems, `{bad.name}: server stopped answering`)
+			break
+		end
+		local leaf = string.match(bad.name, "([^/]+)$") :: string
+		local folderName = string.match(bad.name, "^([^/]+)/")
+		local err = st.lastError
+		if type(err) == "string" then
+			if string.find(err, "stack traceback", 1, true) or string.find(err, "[Stack Begin]", 1, true) then
+				table.insert(problems, `{bad.name}: error carries a stack trace`)
+			elseif
+				not string.find(err, leaf, 1, true)
+				and not (folderName and string.find(err, folderName, 1, true))
+			then
+				table.insert(problems, `{bad.name}: error does not name the file: {string.sub(err, 1, 160)}`)
+			end
+		end
+		-- The same file in a build.
+		local built = runCli({ "build", projFile, "-o", `{dir}/out.rbxl` })
+		local output = built.stdout .. built.stderr
+		if
+			string.find(output, "stack traceback", 1, true) or string.find(output, "[Stack Begin]", 1, true)
+		then
+			table.insert(problems, `{bad.name}: build printed a stack trace`)
+		elseif
+			not built.ok
+			and not string.find(output, leaf, 1, true)
+			and not (folderName and string.find(output, folderName, 1, true))
+		then
+			table.insert(
+				problems,
+				`{bad.name}: build error does not name the file: {string.sub(output, 1, 160)}`
+			)
+		end
+		-- Remove it again: the server must be back to a clean state.
+		if folderName then
+			fs.removeDir(`{dir}/src/{folderName}`)
+		else
+			fs.removeFile(badPath)
+		end
+		srv.settle(0.6, 15)
+		local after = srv.status()
+		local synced, diff = inSync(srv.client, projFile)
+		if after == nil or after.lastError ~= nil or not synced then
+			table.insert(
+				problems,
+				`{bad.name}: no recovery after removal ({if after
+					then tostring(after.lastError)
+					else "stopped"}{if diff then ", " .. diff else ""})`
+			)
+		end
+		print(
+			`     {bad.name}: {if type(err) == "string"
+				then "error: " .. string.sub((string.gsub(err, "%s+", " ")), 1, 110)
+				else "no error"}`
+		)
+	end
+	srv.stop()
+	check(
+		`no crash, a named error and recovery for {#BAD_FILES} malformed files`,
+		#problems == 0,
+		table.concat(problems, "; ")
+	)
+end
+
 if failures > 0 then
 	print(`ROJOBUGS FAILED: {failures} check(s)`)
 	process.exit(1)

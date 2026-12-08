@@ -78,6 +78,24 @@ local function fail(message: string): never
 	error(message, 0)
 end
 
+-- A Lune error without its stack trace.
+local function errorText(err: any): string
+	local text = tostring(err)
+	local cut = string.find(text, "\n", 1, true)
+	return if cut then string.sub(text, 1, cut - 1) else text
+end
+
+-- An instance of a class Lune's reflection database does not know, such as one Roblox added after it: Rojo writes
+-- such classes as they are, and Lune's XML reader accepts them.
+local function newUnknownClass(className: string): roblox.Instance
+	if not string.match(className, "^[%a_][%w_]*$") then
+		error(`'{className}' is not a valid class name`, 0)
+	end
+	local doc =
+		`<roblox version="4"><Item class="{className}" referent="0"><Properties><string name="Name">x</string></Properties></Item></roblox>`
+	return roblox.deserializeModel(doc)[1]
+end
+
 local function setProp(target: any, name: string, value: any): any
 	target[name] = value
 	return nil
@@ -291,13 +309,16 @@ function dom.instantiate(root: Snapshot, options: InstantiateOptions?): roblox.I
 					)}</Properties></Item></roblox>`
 				local ok, decoded = pcall(roblox.deserializeModel, doc)
 				if not ok or #decoded ~= 1 then
-					fail(`{where}: cannot create an instance of class {node.className}: {decoded}`)
+					fail(`{where}: cannot create an instance of class {node.className}: {errorText(decoded)}`)
 				end
 				instance = decoded[1]
 			else
 				local ok, result = pcall(roblox.Instance.new, node.className)
 				if not ok then
-					fail(`{where}: cannot create an instance of class {node.className}: {result}`)
+					ok, result = pcall(newUnknownClass, node.className)
+				end
+				if not ok then
+					fail(`{where}: cannot create an instance of class {node.className}: {errorText(result)}`)
 				end
 				instance = result
 			end
