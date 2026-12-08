@@ -107,7 +107,13 @@ local version: string = string.match(fs.readFile("src/main.luau"), 'local VERSIO
 local start = os.clock()
 run("darklua", { "process", "src/main.luau", BUNDLE, "--config", ".darklua.json" })
 local bundled = os.clock()
-run("lune", { "build", BUNDLE, "-o", OUT })
+-- Lune's own target unless UMBILICAL_TARGET names another (an emulated x64 Lune on Windows on Arm).
+local buildArgs = { "build", BUNDLE, "-o", OUT }
+if platform.target() ~= `{process.os}-{process.arch}` then
+	table.insert(buildArgs, "--target")
+	table.insert(buildArgs, platform.target())
+end
+run("lune", buildArgs)
 if platform.isWindows() then
 	applyWindowsResources(OUT, version)
 end

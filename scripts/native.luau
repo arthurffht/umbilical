@@ -173,7 +173,8 @@ local function infoPlist(): string
 	return table.concat(lines, "\n")
 end
 
-local arch = process.arch
+-- The target's architecture, not Lune's: UMBILICAL_TARGET may name another (see platform.target).
+local arch = string.match(target, "%-(.+)$") :: string
 local started = os.clock()
 if platform.isWindows() then
 	if not fs.isDir(outDir) then

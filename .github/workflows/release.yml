@@ -24,6 +24,9 @@ jobs:
         # One runner per release target (scripts/lib/release.luau, TARGETS).
         os: [windows-latest, windows-11-arm, macos-15, macos-15-intel, ubuntu-latest, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
+    env:
+      # Lune runs emulated as x64 on windows-11-arm: build the Arm target anyway (src/lib/platform.luau).
+      UMBILICAL_TARGET: ${{ matrix.os == 'windows-11-arm' && 'windows-aarch64' || '' }}
     timeout-minutes: 35 # windows-11-arm needs about 20 minutes (see ci.yml)
     defaults:
       run:

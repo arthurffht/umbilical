@@ -122,3 +122,5 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
 - Floating plugin widgets are top-level windows without a title (Qtitan): `scripts/screenshots.luau` finds the
   panel's window by hiding and showing the widget. A parked, unfocused Studio sometimes keeps showing the panel as
   it was, even after a resize: `scripts/capture-window.ps1 -Expect` checks the theme and captures again.
+- On GitHub's windows-11-arm runner Rokit and Lune are x64 builds run emulated (`process.arch` is x86_64): the
+  workflows set `UMBILICAL_TARGET=windows-aarch64`, and `platform.target()`, Zig and `lune build --target` follow it.

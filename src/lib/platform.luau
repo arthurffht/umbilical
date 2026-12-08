@@ -56,11 +56,20 @@ end
 
 -- The release target of this machine: `<os>-<arch>`, the names Rojo, Lune and Rokit use (`windows-x86_64`,
 -- `windows-aarch64`, `macos-aarch64`, `macos-x86_64`, `linux-x86_64`, `linux-aarch64`).
+-- `UMBILICAL_TARGET` names it for a build that runs emulated: on GitHub's windows-11-arm runner Lune runs as x64
+-- (`process.arch` says x86_64), and the release built there still targets windows-aarch64.
 function platform.target(): string
 	local os = process.os
 	local arch = process.arch
 	if os ~= "windows" and os ~= "macos" and os ~= "linux" then
 		error(`unsupported OS: {os}`, 0)
+	end
+	local forced = process.env.UMBILICAL_TARGET
+	if forced and forced ~= "" then
+		if forced ~= `{os}-x86_64` and forced ~= `{os}-aarch64` then
+			error(`UMBILICAL_TARGET {forced} is not a target of this OS ({os})`, 0)
+		end
+		return forced
 	end
 	if arch ~= "x86_64" and arch ~= "aarch64" then
 		error(`unsupported architecture: {arch}`, 0)

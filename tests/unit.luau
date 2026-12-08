@@ -1379,7 +1379,12 @@ end
 do
 	if platform.isWindows() then
 		equal("platform.exeSuffix windows", platform.exeSuffix(), ".exe")
-		equal("platform.target windows", platform.target(), `windows-{process.arch}`)
+		local forced = process.env.UMBILICAL_TARGET
+		equal(
+			"platform.target windows",
+			platform.target(),
+			if forced and forced ~= "" then forced else `windows-{process.arch}`
+		)
 		equal("platform.nativePath windows", platform.nativePath("C:/a/b"), "C:\\a\\b")
 		check("platform.pathsEqual windows case", platform.pathsEqual("C:/A/B", "c:\\a\\b"))
 	elseif platform.isMacOS() then
