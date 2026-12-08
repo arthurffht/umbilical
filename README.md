@@ -38,7 +38,7 @@ If you build Roblox games from an external editor with Git and coding agents, fo
 
 ### How it compares to Rojo
 
-| Capability | Umbilical `v0.4.0` | Rojo `7.7.1` |
+| Capability | Umbilical `v0.5.0` | Rojo `7.7.1` |
 |---|---|---|
 | Every Rojo file type and project feature: scripts, `.meta.json`, `.model.json`, `.json`, `.toml`, `.yaml`, `.csv`/`init.csv`, `.txt`, `.rbxm`/`.rbxmx`, `syncRules`, references (`$id`, `Rojo_Target_*`), JSONC, `globIgnorePaths` | Byte-identical `build` & `sourcemap`, checked on Rojo's 47 build tests and 8 open-source projects | Reference implementation |
 | Live file sync to Roblox Studio (`serve`) | Incremental re-snapshot and tree diff (p95 75 ms on 5,000 files), every revision acknowledged | Incremental middleware watcher |
@@ -98,9 +98,9 @@ Intel Macs and Linux are not supported. If you try Umbilical on a Mac, please [o
 `umbilical doctor` verifies your entire setup in under a second:
 
 ```text
-umbilical doctor (v0.4.0)
+umbilical doctor (v0.5.0)
   ok   Roblox Studio: 1 install(s) found (version-7f4fdf0456f844a4)
-  ok   Studio plugin: up to date (0.4.0)
+  ok   Studio plugin: up to date (0.5.0)
   ok   Plugin icons: Dark and Light icons installed
   ok   Hidden test flags: StudioDelayRenderThrottleOnFocusLoss configured
   ok   Native helper: windows-x86_64 (%LOCALAPPDATA%\Umbilical\umbilical-native-<hash>.exe)
@@ -190,7 +190,7 @@ The plugin is designed to stay out of your way and feel like a native Roblox Stu
 - **Native Studio Foundation look & automatic Dark/Light themes:** `BuilderSans` typography, flat 1 px hairline dividers, Properties-style `CONNECTION` rows (including a `Last sync` timestamp and apply latency), live Dark/Light Bayonet icon switching on `Studio.ThemeChanged`, and a tabbed activity pane (`Activity`, `History`, `Errors`).
 - **Pause/Resume, Sync History & Error Explorer:** temporarily pause incoming patches without disconnecting (`Pause` tracks queued updates and `Resume` re-syncs cleanly), inspect the last 20 revisions in `History` with expandable touched paths, and review `Errors` (apply errors and project diagnostics with actionable hints) where clicking an item selects the target instance in Explorer.
 - **Responsive across every dock shape:** vertical stack when floating or docked in a narrow 210 px sidebar (with compact icon actions), and an automatic side-by-side split (`CONNECTION` | `ACTIVITY`) when docked horizontally at the bottom next to Output.
-- **Safe by default:** refuses published places (`game.PlaceId ~= 0`) and Play Solo DataModels (`RunService:IsRunning()`), so you never overwrite a published experience by mistake, and lets you toggle `Disable Sync` cleanly from the panel with an inline confirmation prompt.
+- **Safe by default:** never syncs into Play Solo DataModels (`RunService:IsRunning()`), and in a published (cloud) place (`game.PlaceId ~= 0`) it waits until you click `Enable Sync` for that session, like Rojo's Connect button, so opening a live experience never overwrites it by itself; and lets you toggle `Disable Sync` cleanly from the panel with an inline confirmation prompt.
 - **Per-place port management & isolation:** remembers the port per place, applies port edits immediately with inline validation, lets you pin a test place via `Workspace.UmbilicalPort` (with a one-click `Unpin` button and explanation banner), or disable sync on disposable places via `UmbilicalDisableSync = true`.
 
 ## AI agents (MCP)
@@ -302,7 +302,8 @@ HTTP endpoints on `http://127.0.0.1:<port>` (full spec in [docs/protocol.md](doc
 <details>
 <summary><strong>Troubleshooting &amp; FAQ</strong></summary>
 
-- **Plugin shows `Refused` in Studio:** Umbilical refuses to sync into published experiences (`game.PlaceId ~= 0`) so it can never overwrite live games. Build a local `.rbxl` (`umbilical build -o build/Dev.rbxl`) and open that file in Studio.
+- **Plugin shows `Off` in a published (cloud) place:** it waits for you: click `Enable Sync` in the panel to sync your files into that place for this session (your files win over edits made in Studio). To keep a project away from the wrong places, list the allowed ones in `servePlaceIds` or the forbidden ones in `blockedPlaceIds`; the plugin then shows `Refused`.
+- **Plugin shows `Refused` in Studio:** the place's id is not in the project's `servePlaceIds`, or is in its `blockedPlaceIds`.
 - **Running two projects at the same time:** Give each project a different `servePort` in `default.project.json` (or `--port <N>`) and set the `Workspace` attribute `UmbilicalPort = <N>` on the local place file so each Studio window stays pinned to its own server.
 - **Plugin upgraded but UI still looks old:** Run `umbilical plugin install`, check `umbilical doctor`, and restart Roblox Studio — Studio only reloads `.rbxm` plugins on startup.
 - **Using `umbilical` on CI (no Roblox Studio installed):** `build`, `sourcemap`, `serve`, `mcp`, and `doctor` all work without Studio installed; `umbilical doctor` cleanly reports Studio as missing rather than crashing.

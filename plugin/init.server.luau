@@ -1,8 +1,9 @@
 --!strict
 -- Umbilical Studio plugin: keeps the open place in sync with `umbilical serve`, streams Output logs, and handles
 -- agent RPCs (`tree`, `eval`, `playtest`) in Edit mode (docs/protocol.md). Connects by itself and reconnects
--- forever, applies every change without asking, works on local places only (PlaceId 0), and shows its telemetry
--- in a compact DockWidget (toolbar: Umbilical).
+-- forever, applies every change without asking, syncs a local place by itself and a published
+-- (cloud) place only after Enable Sync is clicked in that session, and shows its telemetry in a compact DockWidget
+-- (toolbar: Umbilical).
 
 local HttpService = game:GetService("HttpService")
 local RunService = game:GetService("RunService")
@@ -15,7 +16,7 @@ local UI = require(script.UI)
 local Utf8 = require(script.Utf8)
 
 local PROTOCOL = 1
-local VERSION = "0.4.0"
+local VERSION = "0.5.0"
 local DEFAULT_PORT = 34873
 local INITIAL_RETRY_SECONDS = 1
 local MAX_RETRY_SECONDS = 10
@@ -44,7 +45,22 @@ local serverError: string? = nil
 local active = true
 local paused = false
 local pendingRevisions = 0
-local syncDisabled = game.PlaceId ~= 0 or workspace:GetAttribute("UmbilicalDisableSync") == true
+-- A published (cloud) place could hold work that a sync would overwrite: like Rojo's Connect button, it syncs only
+-- after the user clicks Enable Sync, for this session. The project's servePlaceIds/blockedPlaceIds still apply.
+local publishedPlace = game.PlaceId ~= 0
+local publishedConfirmed = false
+
+local function disabledReason(): string?
+	if workspace:GetAttribute("UmbilicalDisableSync") == true then
+		return "Disabled by Workspace.UmbilicalDisableSync"
+	elseif publishedPlace and not publishedConfirmed then
+		return `Published place (PlaceId {game.PlaceId}); click Enable Sync to connect`
+	end
+	return nil
+end
+
+local syncDisabled = disabledReason() ~= nil
+local updateDisabledState: () -> ()
 local sessionReady = false
 local socket: any = nil
 local pendingClient: any = nil
@@ -323,7 +339,16 @@ ui = UI.create(pluginObject, {
 		end
 	end,
 	onSetSyncDisabled = function(disabled: boolean)
-		workspace:SetAttribute("UmbilicalDisableSync", if disabled then true else nil)
+		if publishedPlace then
+			-- Session-only: an attribute would be saved into the published place.
+			publishedConfirmed = not disabled
+			if not disabled and workspace:GetAttribute("UmbilicalDisableSync") ~= nil then
+				workspace:SetAttribute("UmbilicalDisableSync", nil)
+			end
+			updateDisabledState()
+		else
+			workspace:SetAttribute("UmbilicalDisableSync", if disabled then true else nil)
+		end
 	end,
 	onSelectInstance = function(path: string)
 		local target = resolveInstancePath(path)
@@ -794,23 +819,18 @@ table.insert(
 	end)
 )
 
-if game.PlaceId ~= 0 then
-	-- Syncing files into a published place could overwrite work there: local place files only.
-	setState("disabled", `Published place (PlaceId {game.PlaceId}); Umbilical syncs local places only`)
-	return
-end
-
-local function updateDisabledState()
-	local nowDisabled = workspace:GetAttribute("UmbilicalDisableSync") == true
+function updateDisabledState()
+	local reason = disabledReason()
+	local nowDisabled = reason ~= nil
 	if nowDisabled == syncDisabled then
 		return
 	end
 	syncDisabled = nowDisabled
-	if syncDisabled then
+	if reason then
 		Logs.stop()
 		forceReconnect()
-		setState("disabled", "Disabled by Workspace.UmbilicalDisableSync")
-		record("info", "Sync disabled by Workspace.UmbilicalDisableSync")
+		setState("disabled", reason)
+		record("info", `Sync disabled: {reason}`)
 	else
 		startLogs()
 		setState("connecting", `ws://127.0.0.1:{currentPort()}`)
@@ -824,8 +844,9 @@ table.insert(
 	workspace:GetAttributeChangedSignal("UmbilicalDisableSync"):Connect(updateDisabledState)
 )
 
-if syncDisabled then
-	setState("disabled", "Disabled by Workspace.UmbilicalDisableSync")
+local initialReason = disabledReason()
+if initialReason then
+	setState("disabled", initialReason)
 else
 	startLogs()
 	setState("connecting", `ws://127.0.0.1:{currentPort()}`)

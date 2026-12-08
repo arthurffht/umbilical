@@ -8,6 +8,16 @@ Each section starts with a one-line summary; the release workflow builds the Git
 `docs/release-notes.md`). The entries for 0.1.0 to 0.3.0 were written after those releases, from the Git history
 and the phase logs in `docs/`.
 
+## [0.5.0] - Unreleased
+
+The Studio plugin syncs published (cloud) places, as Rojo does, after you click Enable Sync.
+
+### Changed
+- Studio plugin: a published place (`game.PlaceId ~= 0`) is no longer refused. The plugin waits in `Off` until you
+  click `Enable Sync`, like Rojo's Connect button, and then syncs it for the rest of the session; local places still
+  connect by themselves. The project's `servePlaceIds` and `blockedPlaceIds` still decide which places a server
+  accepts. In a published place, `Disable Sync` lasts for the session and writes no attribute into the place.
+
 ## [0.4.0] - 2026-12-02
 
 macOS on Apple Silicon (experimental), native helpers, a much faster incremental `serve`, a hardened server and
@@ -127,6 +137,7 @@ First release: `build`, `sourcemap` and live `serve` for Rojo-style projects, wi
 - Studio plugin and `umbilical plugin install`.
 - One Windows x64 executable (`umbilical-0.1.0-windows-x86_64.zip`), installable with Rokit.
 
+[0.5.0]: https://github.com/arthurffht/umbilical/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/arthurffht/umbilical/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/arthurffht/umbilical/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/arthurffht/umbilical/compare/v0.1.1...v0.2.0

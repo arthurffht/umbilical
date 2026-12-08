@@ -295,7 +295,7 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 	versionBadge.BackgroundTransparency = 1
 	versionBadge.FontFace = FONT_MONO
 	versionBadge.TextSize = 11
-	versionBadge.Text = "0.4.0"
+	versionBadge.Text = "0.5.0"
 	versionBadge.Parent = header
 	flex(versionBadge, Enum.UIFlexMode.None)
 
@@ -1322,7 +1322,7 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 		elseif vm.logsCount > 0 then
 			telemetryValue.Text = `{vm.logsCount} logs streamed`
 		elseif vm.placeId ~= 0 then
-			telemetryValue.Text = `PlaceId {vm.placeId} (local only)`
+			telemetryValue.Text = `PlaceId {vm.placeId} (published)`
 		else
 			telemetryValue.Text = "Waiting for sync"
 		end
@@ -1341,8 +1341,9 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 		local diagColor = pal["refused"].color
 		if vm.state == "disabled" then
 			confirmingDisable = false
-			if vm.placeId ~= 0 then
-				diagMessage = `Published place (PlaceId {vm.placeId}). Open a local .rbxl file to sync.`
+			if vm.placeId ~= 0 and string.sub(vm.detail, 1, 9) == "Published" then
+				diagMessage =
+					`Published place (PlaceId {vm.placeId}). Click Enable Sync to sync your files into it for this session; files win over edits made in Studio.`
 			else
 				diagMessage = "Sync disabled for this place. Click Enable Sync below to resume."
 			end
@@ -1391,10 +1392,10 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 
 		pauseBtn.Visible = vm.state ~= "disabled"
 		pauseBtn.Text = if vm.paused then "Resume" else "Pause"
-		disableBtn.Visible = vm.placeId == 0
+		disableBtn.Visible = true
 		disableBtn.Text = if vm.state == "disabled" then "Enable Sync" else "Disable Sync"
 		actionsRow.Visible = pauseBtn.Visible or disableBtn.Visible
-		disableConfirmRow.Visible = confirmingDisable and vm.state ~= "disabled" and vm.placeId == 0
+		disableConfirmRow.Visible = confirmingDisable and vm.state ~= "disabled"
 
 		-- Activity rows (newest first, fixed time + level icon + wrapped message)
 		local needed = #vm.activity
