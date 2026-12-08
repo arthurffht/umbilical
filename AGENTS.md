@@ -27,8 +27,11 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
 - **Phase 5 (done, 2026-12-02, `docs/phase5.md`, released as v0.4.0):** macOS on Apple Silicon (experimental: built
   and tested on CI without Studio, never run on a real Mac), native helpers (Zig, Swift), incremental `serve` (phase
   6's speed work), 25 review fixes (`docs/phase5-review.md`), icons, status icon, release layout.
-- **Phases 7 to 9 (next, `docs/roadmap.md`):** one tool instead of the toolchain (7), live Studio-to-files sync (8),
-  1.0 polish and proof (9). Each phase has a measured gate; the scoreboard there defines "better than Rojo".
+- v0.5.0 (2026-12-08): the plugin syncs published (cloud) places after Enable Sync is clicked.
+- **Phases 6 to 11 (next, `docs/roadmap.md`, proposed 2026-12-08):** every platform Rojo ships (Linux, ARM) and the
+  Rojo bug suite (6), Roblox cloud: publish, cloud tests, assets (7), one tool instead of the toolchain (8), safe
+  two-way sync (9), agents and editors (10), 1.0 (11). Each phase has a measured gate; the scoreboard there defines
+  "better than Rojo", now also against Roblox's own Script Sync and Studio MCP.
 
 ## Working with the user
 - Talk to the user in Brazilian Portuguese. Code, comments, docs and commit messages are in English.
