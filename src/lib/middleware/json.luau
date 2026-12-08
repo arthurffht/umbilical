@@ -2,10 +2,9 @@
 -- Snapshot middleware for .json and .jsonc files (Rojo 7.7.1, src/snapshot_middleware/json.rs).
 -- Produces a ModuleScript whose Source returns the parsed JSON as a Luau literal.
 
-local fs = require("@lune/fs")
-
 local jsonc = require("../jsonc")
 local pathLib = require("../path")
+local vfsLib = require("../vfs")
 local common = require("./common")
 local luaLiteral = require("./lua_literal")
 
@@ -41,7 +40,7 @@ end
 function jsonMiddleware.snapshot(context: common.Context, filePath: string, name: string): common.Snapshot?
 	local result = common.new(name, "ModuleScript", { filePath })
 	if not context.sourcemapOnly then
-		local contents = fs.readFile(filePath)
+		local contents = vfsLib.readFile(filePath)
 		local parsed = jsonc.parseAst(contents, pathLib.display(filePath))
 		result.properties.Source = luaLiteral.formatReturn(toLuaLiteral(parsed))
 	end

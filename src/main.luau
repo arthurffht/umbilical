@@ -768,5 +768,9 @@ end
 local rest = table.move(process.args, 2, #process.args, 1, {})
 local ok: boolean, err: any = pcall(handler :: (args: { string }) -> (), rest)
 if not ok then
-	fail(tostring(err))
+	-- Errors raised by Lune itself (a file system call, say) carry its stack trace: the message is what matters.
+	local message = tostring(err)
+	local trace = string.find(message, "\n[Stack Begin]", 1, true)
+		or string.find(message, "\nstack traceback:", 1, true)
+	fail(if trace then string.sub(message, 1, trace - 1) else message)
 end

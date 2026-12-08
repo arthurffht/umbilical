@@ -1,10 +1,9 @@
 --!strict
 -- `.model.json` and `.model.jsonc` files to snapshots (Rojo 7.7, src/snapshot_middleware/json_model.rs).
 
-local fs = require("@lune/fs")
-
 local jsonc = require("../jsonc")
 local pathLib = require("../path")
+local vfsLib = require("../vfs")
 local common = require("./common")
 
 type Context = common.Context
@@ -118,7 +117,7 @@ end
 
 local function snapshotJsonModel(context: Context, filePath: string, name: string): Snapshot?
 	local origin = pathLib.display(filePath)
-	local contents = fs.readFile(filePath)
+	local contents = vfsLib.readFile(filePath)
 	if not utf8.len(contents) then
 		fail(`{origin}: not valid UTF-8`)
 	end

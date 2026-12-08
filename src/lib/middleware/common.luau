@@ -3,8 +3,6 @@
 -- A middleware turns one file into a snapshot (Rojo 7.7, src/snapshot_middleware/*.rs); `snapshot.luau` picks the
 -- middleware from the file name and the sync rules.
 
-local fs = require("@lune/fs")
-
 local glob = require("../glob")
 local jsonc = require("../jsonc")
 local pathLib = require("../path")
@@ -164,7 +162,7 @@ function common.applyAdjacentMeta(
 	local dirListing = listing or vfsLib.list(context.vfs, dir)
 	local jsonName = name .. ".meta.json"
 	local jsoncName = name .. ".meta.jsonc"
-	local lowerBase = string.lower(name)
+	local lowerBase = vfsLib.fold(name)
 	local lowerJson = lowerBase .. ".meta.json"
 	local lowerJsonc = lowerBase .. ".meta.jsonc"
 	if context.sourcemapOnly then
@@ -213,7 +211,7 @@ end
 
 -- A text file that must be UTF-8, with CRLF line ends turned into LF (as Rojo does for scripts).
 function common.readSource(filePath: string): string
-	local contents = fs.readFile(filePath)
+	local contents = vfsLib.readFile(filePath)
 	if not utf8.len(contents) then
 		fail(`{pathLib.display(filePath)}: not valid UTF-8`)
 	end

@@ -1,7 +1,8 @@
 --!strict
 -- Cached view of the file system for one snapshot. Each folder is listed once and existence checks are answered
 -- from the listing: a Lune fs call costs about 0.05 ms, and a project asks for about ten files per instance that
--- do not exist (init scripts, meta files). Windows names are case-insensitive, so the check is too.
+-- do not exist (init scripts, meta files). The check ignores case where the file system does (Windows, macOS) and
+-- not on Linux, where `Init.luau` is a module named Init, not a folder's init script, as in Rojo on Linux.
 
 local fs = require("@lune/fs")
 local process = require("@lune/process")
@@ -12,6 +13,7 @@ local vfs = {}
 
 export type Listing = {
 	names: { string },
+	-- The names folded by `vfs.fold`.
 	lower: { [string]: boolean },
 }
 
@@ -23,6 +25,13 @@ export type Vfs = {
 	unreadable: { [string]: string },
 	kinds: { [string]: Kind },
 }
+
+local CASE_SENSITIVE = process.os == "linux"
+
+-- A file name as listings compare it: in lower case, except on Linux.
+function vfs.fold(name: string): string
+	return if CASE_SENSITIVE then name else string.lower(name)
+end
 
 function vfs.new(): Vfs
 	return { listings = {}, unreadable = {}, kinds = {} }
@@ -42,6 +51,15 @@ local function failure(target: string, err: unknown): string
 		return `{shown}: too many links in a row (does a linked folder lead back to a folder that contains it?)`
 	end
 	return `{pathLib.display(target)}: {message}`
+end
+
+-- Reads a file; an error names it (a file can vanish between a listing and its reading while serving).
+function vfs.readFile(filePath: string): string
+	local ok, contents = pcall(fs.readFile, filePath)
+	if not ok then
+		error(failure(filePath, contents), 0)
+	end
+	return contents
 end
 
 -- Whether an entry is a folder, with a readable error when the system cannot tell.
@@ -68,7 +86,7 @@ local function listing(self: Vfs, folder: string): Listing?
 	table.sort(names)
 	local lower: { [string]: boolean } = {}
 	for _, name in names do
-		lower[string.lower(name)] = true
+		lower[vfs.fold(name)] = true
 	end
 	local result = { names = names, lower = lower }
 	self.listings[folder] = result
@@ -92,7 +110,7 @@ local function kind(self: Vfs, target: string): Kind
 		end
 	else
 		local list = listing(self, parent)
-		if not list or not list.lower[string.lower(pathLib.fileName(target))] then
+		if not list or not list.lower[vfs.fold(pathLib.fileName(target))] then
 			result = "none"
 		elseif isDir(target) then
 			result = "dir"
@@ -142,8 +160,8 @@ function vfs.markNone(self: Vfs, target: string)
 	end
 end
 
-function vfs.isFileInListing(self: Vfs, list: Listing, lowerName: string, target: string): boolean
-	if not list.lower[lowerName] then
+function vfs.isFileInListing(self: Vfs, list: Listing, foldedName: string, target: string): boolean
+	if not list.lower[foldedName] then
 		self.kinds[target] = "none"
 		return false
 	end

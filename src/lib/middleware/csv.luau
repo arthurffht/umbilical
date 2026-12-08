@@ -2,10 +2,10 @@
 -- Snapshot middleware for .csv files and init.csv folders (Rojo 7.7.1, src/snapshot_middleware/csv.rs).
 -- Produces a LocalizationTable whose Contents property is the JSON array Rojo writes.
 
-local fs = require("@lune/fs")
 local serde = require("@lune/serde")
 
 local pathLib = require("../path")
+local vfsLib = require("../vfs")
 local common = require("./common")
 
 local csvMiddleware = {}
@@ -191,7 +191,7 @@ local function convertLocalizationCsv(contents: string, label: string): string
 end
 
 function csvMiddleware.convertContents(filePath: string): string
-	local contents = fs.readFile(filePath)
+	local contents = vfsLib.readFile(filePath)
 	local label = pathLib.display(filePath)
 	if not utf8.len(contents) then
 		common.fail(`{label}: not valid UTF-8`)

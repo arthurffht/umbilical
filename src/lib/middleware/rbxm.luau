@@ -4,10 +4,10 @@
 -- are kept on each snapshot node so `build` preserves every property and internal Ref, while `sourcemap` and
 -- `serve` see the full child hierarchy.
 
-local fs = require("@lune/fs")
 local roblox = require("@lune/roblox")
 
 local pathLib = require("../path")
+local vfsLib = require("../vfs")
 local common = require("./common")
 
 type Context = common.Context
@@ -252,7 +252,7 @@ local function snapshotModel(
 	kind: "rbxm" | "rbxmx",
 	sourcemapOnly: boolean?
 ): Snapshot?
-	local contents = stripXmlProlog(fs.readFile(filePath))
+	local contents = stripXmlProlog(vfsLib.readFile(filePath))
 	if sourcemapOnly and kind == "rbxmx" then
 		local fast = parseRbxmxSourcemap(contents, filePath, name)
 		if fast then

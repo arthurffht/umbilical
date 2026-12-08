@@ -226,6 +226,58 @@ local function tree(body: string): string
 	return `\{ "name": "T", "tree": {body} }`
 end
 
+-- A file that vanished between a folder's listing and its reading: the error names it, without Lune's stack trace.
+do
+	local missing = `{ROOT}/vanished/Gone.luau`
+	local ok, err = pcall(vfsLib.readFile, missing)
+	local message = tostring(err)
+	check(
+		"reading a vanished file names it",
+		not ok
+			and string.find(message, pathLib.display(missing), 1, true) == 1
+			and not string.find(message, "\n", 1, true),
+		message
+	)
+end
+
+-- `Init.luau` with a capital I makes the folder a script where names ignore case (Windows, macOS; the file is also
+-- a child, since Rojo's init exclusion is case-sensitive) and is only a module named Init on Linux, as Rojo does on
+-- each. On Linux the folder was taken for a script whose file (`init.luau`) did not exist, and serve stopped with a
+-- stack trace (the soak test's first project).
+do
+	local projectPath = project("capital-init", {
+		["default.project.json"] = tree('{ "$className": "Folder", "Lib": { "$path": "lib" } }'),
+		["lib/Init.luau"] = "return 'init'",
+		["lib/Other.luau"] = "return 1",
+	})
+	local ok, result = pcall(function(): snapshot.Snapshot
+		return (snapshot.fromProject(projectPath))
+	end)
+	local shape = "error: " .. tostring(result)
+	if ok then
+		local lib: snapshot.Snapshot? = nil
+		for _, child in result.children do
+			if child.name == "Lib" then
+				lib = child
+			end
+		end
+		if lib then
+			local names = {}
+			for _, child in lib.children do
+				table.insert(names, `{child.name}:{child.className}`)
+			end
+			table.sort(names)
+			shape = `{lib.className}[{table.concat(names, ",")}]`
+		else
+			shape = "no Lib"
+		end
+	end
+	local expected = if process.os == "linux"
+		then "Folder[Init:ModuleScript,Other:ModuleScript]"
+		else "ModuleScript[Init:ModuleScript,Other:ModuleScript]"
+	check("Init.luau with a capital I", shape == expected, shape)
+end
+
 -- A nested project whose tree resolves to nothing makes no instance (NevermoreEngine's node_modules projects);
 -- only an empty top-level project is an error.
 local emptyNested = snapshot.fromProject(project("empty-nested", {

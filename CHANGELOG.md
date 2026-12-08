@@ -53,6 +53,11 @@ a four times faster `serve` for large models.
 - `serve` and the `--watch` commands on Linux: a `$path` outside the project folder whose path has capital letters
   made the watcher watch an ancestor instead (as far up as `/home` for `/home/Ana/Shared`), since the watched
   folders were worked out from paths in lower case.
+- On Linux, a folder with `Init.luau` (capital I) made `build` and `serve` fail with "No such file or directory":
+  file names were compared without case, as on Windows and macOS. On Linux `Init.luau` is now a module named
+  Init, as Rojo does there (found by the soak test on the Linux runners).
+- A file system error (a file that vanishes while being read, say) names the file and no longer prints Lune's stack
+  trace.
 
 ## [0.5.0] - 2026-12-08
 

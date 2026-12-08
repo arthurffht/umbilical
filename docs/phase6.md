@@ -92,6 +92,14 @@ vanishes) in rounds of 30 s; after each round the server must answer, report no 
 The workflow runs it for an hour on all six runners when a `soak/**` branch is pushed. Locally (Windows x64, one
 minute): 2,373 changes in 4 rounds, the server caught up within 0.18 s each time, no failure.
 
+The first runs on the Linux runners stopped at once: `serve` of the soak project failed with "No such file or
+directory" and a stack trace. The project has `inner/lib/Init.luau`; the cached listings compared names without
+case, so the folder was taken for a script whose `init.luau` does not exist on a case-sensitive file system. Rojo
+on Linux makes `Init.luau` a module named Init, and so does Umbilical now (`vfs.fold`: lower case on Windows and
+macOS, exact on Linux; a unit test checks both shapes, the Linux one against Rojo's rule and, on Windows, with the
+comparison forced exact). File reads in the middlewares now go through `vfs.readFile`, whose error names the file,
+and `main` drops Lune's stack trace from any error it prints.
+
 ## Rokit on every target
 The release workflow's `install` job runs after a tag is published: on each of the six runners it installs the new
 version with Rokit (`rokit install --no-trust-check` in a folder whose `rokit.toml` names it), checks

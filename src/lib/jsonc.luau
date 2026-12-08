@@ -2,10 +2,10 @@
 -- JSON with comments and trailing commas, as Rojo accepts in project and meta files. Comments and trailing
 -- commas are blanked out (newlines kept, so decode errors still point at the right line), then decoded as JSON.
 
-local fs = require("@lune/fs")
 local serde = require("@lune/serde")
 
 local pathLib = require("./path")
+local vfsLib = require("./vfs")
 
 local jsonc = {}
 
@@ -398,7 +398,7 @@ function jsonc.decode(text: string, label: string): any
 end
 
 function jsonc.readFile(filePath: string): any
-	return jsonc.decode(fs.readFile(filePath), pathLib.display(filePath))
+	return jsonc.decode(vfsLib.readFile(filePath), pathLib.display(filePath))
 end
 
 return jsonc

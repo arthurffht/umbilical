@@ -2,10 +2,10 @@
 -- Snapshot middleware for .toml files (Rojo 7.7.1, src/snapshot_middleware/toml.rs).
 -- Produces a ModuleScript whose Source returns the parsed TOML table as a Luau literal.
 
-local fs = require("@lune/fs")
 local serde = require("@lune/serde")
 
 local pathLib = require("../path")
+local vfsLib = require("../vfs")
 local common = require("./common")
 local luaLiteral = require("./lua_literal")
 
@@ -614,7 +614,7 @@ end
 function tomlMiddleware.snapshot(context: common.Context, filePath: string, name: string): common.Snapshot?
 	local result = common.new(name, "ModuleScript", { filePath })
 	if not context.sourcemapOnly then
-		local contents = fs.readFile(filePath)
+		local contents = vfsLib.readFile(filePath)
 		local label = pathLib.display(filePath)
 		local parsed = parseToml(contents, label)
 		result.properties.Source = luaLiteral.formatReturn(toLuaLiteral(parsed))

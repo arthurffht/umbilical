@@ -6,7 +6,6 @@
 -- The rules follow Rojo 7.7 (src/snapshot_middleware): same instance names, classes, child order and relevant
 -- paths, so the output matches `rojo build` and `rojo sourcemap`.
 
-local fs = require("@lune/fs")
 local roblox = require("@lune/roblox")
 local stdio = require("@lune/stdio")
 
@@ -463,7 +462,7 @@ snapshotFile = function(
 	elseif kind == "Text" then
 		local textSnap = new(name, "StringValue", { filePath })
 		if not context.sourcemapOnly then
-			local contents = fs.readFile(filePath)
+			local contents = vfsLib.readFile(filePath)
 			if not utf8.len(contents) then
 				fail(`{pathLib.display(filePath)}: not valid UTF-8`)
 			end

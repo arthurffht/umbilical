@@ -3,10 +3,10 @@
 -- Produces a ModuleScript whose Source returns the parsed YAML document as a Luau literal,
 -- preserving mapping insertion order, explicit nulls, and empty mappings vs empty sequences.
 
-local fs = require("@lune/fs")
 local serde = require("@lune/serde")
 
 local pathLib = require("../path")
+local vfsLib = require("../vfs")
 local common = require("./common")
 local luaLiteral = require("./lua_literal")
 
@@ -1361,7 +1361,7 @@ end
 function yamlMiddleware.snapshot(context: common.Context, filePath: string, name: string): common.Snapshot?
 	local result = common.new(name, "ModuleScript", { filePath })
 	if not context.sourcemapOnly then
-		local contents = fs.readFile(filePath)
+		local contents = vfsLib.readFile(filePath)
 		local label = pathLib.display(filePath)
 		local parsed = parseYaml(contents, label)
 		result.properties.Source = luaLiteral.formatReturn(parsed)
