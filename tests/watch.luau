@@ -104,7 +104,26 @@ local function spawnWatched(args: { string }, stopName: string, extra: { [string
 			if fs.isFile(stopFile) then
 				fs.removeFile(stopFile)
 			end
-			local status = child:status()
+			local exited: { ok: boolean, code: number }? = nil
+			task.spawn(function()
+				exited = child:status()
+			end)
+			local waitStarted = os.clock()
+			while exited == nil and os.clock() - waitStarted < 20 do
+				task.wait(0.05)
+			end
+			local status = exited
+			if status == nil then
+				local tail = table.move(lines, math.max(1, #lines - 5), #lines, 1, {})
+				print(
+					`  still running 20 s after its stop file was deleted; last output: {table.concat(
+						tail,
+						" | "
+					)}`
+				)
+				child:kill()
+				return false
+			end
 			if not status.ok then
 				-- Diagnostics for a rare failure seen once on the Windows CI runner.
 				local tail = table.move(lines, math.max(1, #lines - 5), #lines, 1, {})

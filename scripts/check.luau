@@ -12,6 +12,7 @@ local fs = require("@lune/fs")
 local net = require("@lune/net")
 local process = require("@lune/process")
 local serde = require("@lune/serde")
+local task = require("@lune/task")
 
 local platform = require("../src/lib/platform")
 
@@ -69,10 +70,45 @@ local function report(name: string, ok: boolean, started: number, output: string
 	end
 end
 
-local function step(name: string, program: string, args: { string })
+-- A step that runs longer than this fails with the output it printed so far, instead of hanging until the CI job's
+-- own timeout cancels it without a word. The slowest step takes about 2.5 minutes on CI (windows-11-arm).
+local STEP_TIMEOUT = 6 * 60
+
+local function step(name: string, program: string, args: { string }, timeoutSeconds: number?)
+	local limit = timeoutSeconds or STEP_TIMEOUT
 	local started = os.clock()
-	local result = process.exec(program, args)
-	local output = result.stdout .. result.stderr
+	local child = process.create(program, args)
+	child.stdin:close()
+	local output = ""
+	local openStreams = 2
+	local function drain(stream: typeof(child.stdout))
+		task.spawn(function()
+			while true do
+				local chunk = stream:read()
+				if chunk == nil or chunk == "" then
+					break
+				end
+				output ..= chunk
+			end
+			openStreams -= 1
+		end)
+	end
+	drain(child.stdout)
+	drain(child.stderr)
+	local status: { ok: boolean, code: number }? = nil
+	task.spawn(function()
+		status = child:status()
+	end)
+	while (status == nil or openStreams > 0) and os.clock() - started < limit do
+		task.wait(0.05)
+	end
+	local result = status
+	if result == nil or openStreams > 0 then
+		-- Through a Rokit shim this stops only the shim (AGENTS.md): the process exits at the end of the check.
+		child:kill()
+		report(name, false, started, `{output}\n(stopped after {limit} s)`)
+		return
+	end
 	-- luau-lsp exits 0 even when it reports errors.
 	local ok = result.ok and not string.find(output, "%): %a*Error")
 	report(name, ok, started, output)
@@ -153,7 +189,7 @@ local parityArgs = { "run", "tests/parity.luau" }
 if CORPUS then
 	table.insert(parityArgs, "--corpus")
 end
-step("parity with rojo (lune run)", "lune", parityArgs)
+step("parity with rojo (lune run)", "lune", parityArgs, if CORPUS then 20 * 60 else nil)
 step("serve end to end (lune run)", "lune", { "run", "tests/serve.luau" })
 step("rojo bug suite (lune run)", "lune", { "run", "tests/rojobugs.luau" })
 step("watch commands (lune run)", "lune", { "run", "tests/watch.luau" })
@@ -165,7 +201,7 @@ if EXE then
 	if CORPUS then
 		table.insert(exeParityArgs, "--corpus")
 	end
-	step(`parity with rojo ({EXE_PATH})`, "lune", exeParityArgs)
+	step(`parity with rojo ({EXE_PATH})`, "lune", exeParityArgs, if CORPUS then 20 * 60 else nil)
 	step(`serve end to end ({EXE_PATH})`, "lune", { "run", "tests/serve.luau", "--exe", EXE_PATH })
 	step(`rojo bug suite ({EXE_PATH})`, "lune", { "run", "tests/rojobugs.luau", "--exe", EXE_PATH })
 	step(`watch commands ({EXE_PATH})`, "lune", { "run", "tests/watch.luau", "--exe", EXE_PATH })
@@ -178,7 +214,7 @@ if STUDIO then
 			table.insert(args, "--exe")
 			table.insert(args, EXE_PATH)
 		end
-		step("plugin in Roblox Studio", "lune", args)
+		step("plugin in Roblox Studio", "lune", args, 15 * 60)
 	else
 		print("skip plugin in Roblox Studio (Roblox Studio is not installed)")
 	end
@@ -189,3 +225,4 @@ if #failed > 0 then
 	process.exit(1)
 end
 print("CHECK OK")
+process.exit(0)

@@ -361,6 +361,8 @@ function serveclient.start(projectFile: string, options: StartOptions): ServeSes
 		then process.create(EXE, args, NO_TRAY)
 		else process.create("lune", { "run", "src/main.luau", table.unpack(args) }, NO_TRAY)
 
+	-- The server's last output, shown when it fails to start.
+	local output = ""
 	local function drainStream(stream: typeof(server.stdout))
 		task.spawn(function()
 			while true do
@@ -368,6 +370,7 @@ function serveclient.start(projectFile: string, options: StartOptions): ServeSes
 				if chunk == nil or chunk == "" then
 					break
 				end
+				output = string.sub(output .. chunk, -4000)
 			end
 		end)
 	end
@@ -396,7 +399,7 @@ function serveclient.start(projectFile: string, options: StartOptions): ServeSes
 		if os.clock() - started > 20 then
 			serveclient.requestStop(port)
 			server:kill()
-			error(`server did not start for {projectFile}`)
+			error(`server did not start for {projectFile}; its output:\n{output}`)
 		end
 		task.wait(0.03)
 	end
