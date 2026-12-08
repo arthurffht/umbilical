@@ -6,7 +6,7 @@ name: release
 # (workflow_dispatch) for a dry run that only uploads the files and the notes as the artifact `release-files`.
 #
 # Nothing is published when the tag differs from VERSION, CHANGELOG.md has no dated section for it, an asset is
-# missing or malformed, or the plugin differs between the Windows and macOS builds.
+# missing or malformed, or the plugin differs between the builds.
 on:
   push:
     tags: ["v*"]
@@ -21,7 +21,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-15]
+        # One runner per release target (scripts/lib/release.luau, TARGETS).
+        os: [windows-latest, windows-11-arm, macos-15, macos-15-intel, ubuntu-latest, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     defaults:
@@ -81,8 +82,7 @@ jobs:
         run: |
           tag=()
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then tag=(--tag "$GITHUB_REF_NAME"); fi
-          lune run scripts/package.luau --assemble build/artifacts/build-windows-latest build/artifacts/build-macos-15 \
-            --out build/release ${tag[@]+"${tag[@]}"}
+          lune run scripts/package.luau --assemble build/artifacts/build-* --out build/release ${tag[@]+"${tag[@]}"}
           (cd build/release/assets && sha256sum --check --strict SHA256SUMS.txt)
           {
             echo '### Release files'

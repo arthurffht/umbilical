@@ -6,7 +6,7 @@ local release = {}
 
 release.REPOSITORY = "https://github.com/arthurffht/umbilical"
 
--- "windows-x86_64" or "macos-aarch64" (platform.target()).
+-- `<os>-<arch>`, as platform.target() names it: "windows-x86_64", "linux-aarch64", ...
 export type Target = string
 
 export type Section = {
@@ -21,7 +21,60 @@ export type Section = {
 	previous: string?,
 }
 
-release.TARGETS = { "windows-x86_64", "macos-aarch64" } :: { Target }
+-- Every platform a release ships, in the order of the downloads table: the six of Rojo, Lune and Rokit.
+release.TARGETS = {
+	"windows-x86_64",
+	"windows-aarch64",
+	"macos-aarch64",
+	"macos-x86_64",
+	"linux-x86_64",
+	"linux-aarch64",
+} :: { Target }
+
+export type TargetInfo = {
+	-- The system, for people: "Windows 10/11 x64".
+	system: string,
+	-- "Tested" or "Experimental".
+	status: string,
+	-- How the release workflow and the maintainer test it.
+	tested: string,
+}
+
+local STUDIO_ON_LINUX = "Roblox Studio does not run on Linux itself: Umbilical finds Studio on the Windows side of WSL "
+	.. "or under Vinegar/Wine, which has never been tried with a real Studio."
+
+release.TARGET_INFO = {
+	["windows-x86_64"] = {
+		system = "Windows 10/11 x64",
+		status = "Tested",
+		tested = "CI on GitHub's Windows runners, and a real Roblox Studio on the maintainer's machine.",
+	},
+	["windows-aarch64"] = {
+		system = "Windows 11 on Arm",
+		status = "Experimental",
+		tested = "Built and tested on GitHub's Windows Arm runners, without Roblox Studio.",
+	},
+	["macos-aarch64"] = {
+		system = "macOS 13+ on Apple Silicon",
+		status = "Experimental",
+		tested = "Built and tested on GitHub's macOS runners, without Roblox Studio; never run on a real Mac with Studio.",
+	},
+	["macos-x86_64"] = {
+		system = "macOS 13+ on Intel",
+		status = "Experimental",
+		tested = "Built and tested on GitHub's Intel macOS runners, without Roblox Studio.",
+	},
+	["linux-x86_64"] = {
+		system = "Linux x86_64 (static, any distribution)",
+		status = "Experimental",
+		tested = "Built and tested on GitHub's Ubuntu runners. " .. STUDIO_ON_LINUX,
+	},
+	["linux-aarch64"] = {
+		system = "Linux arm64 (static, any distribution)",
+		status = "Experimental",
+		tested = "Built and tested on GitHub's Ubuntu Arm runners. " .. STUDIO_ON_LINUX,
+	},
+} :: { [Target]: TargetInfo }
 
 function release.zipName(version: string, target: Target): string
 	return `umbilical-{version}-{target}.zip`
@@ -35,15 +88,16 @@ release.SUMS = "SHA256SUMS.txt"
 
 -- Every release asset that SHA256SUMS.txt covers, in the order of the downloads table.
 function release.assets(version: string): { string }
-	return {
-		release.zipName(version, "windows-x86_64"),
-		release.zipName(version, "macos-aarch64"),
-		release.pluginName(version),
-	}
+	local names: { string } = {}
+	for _, target in release.TARGETS do
+		table.insert(names, release.zipName(version, target))
+	end
+	table.insert(names, release.pluginName(version))
+	return names
 end
 
 function release.executableName(target: Target): string
-	return if target == "windows-x86_64" then "umbilical.exe" else "umbilical"
+	return if string.sub(target, 1, 8) == "windows-" then "umbilical.exe" else "umbilical"
 end
 
 -- The files at the top of a release zip. Rokit picks the executable by its name (lib/sources/extraction.rs).
@@ -69,15 +123,26 @@ function release.zipReadme(version: string, target: Target): string
 		"    umbilical plugin install",
 		""
 	)
-	if target == "macos-aarch64" then
+	local info = release.TARGET_INFO[target]
+	if info and info.status ~= "Tested" then
 		add(
-			"macOS support is EXPERIMENTAL (Apple Silicon only). It is built and tested on GitHub's macOS runners",
-			"without Roblox Studio, and has never run on a real Mac with Studio. Please report problems:",
+			`{info.system} support is EXPERIMENTAL. {info.tested}`,
+			"Please report problems:",
 			`{release.REPOSITORY}/issues`,
-			"",
+			""
+		)
+	end
+	if string.sub(target, 1, 6) == "macos-" then
+		add(
 			"The executable is not notarized. If macOS blocks a copy downloaded with a browser:",
 			"",
 			"    xattr -d com.apple.quarantine umbilical",
+			""
+		)
+	elseif string.sub(target, 1, 6) == "linux-" then
+		add(
+			"On Linux, `umbilical plugin install` looks for Studio's plugins folder in WSL's Windows user and in",
+			"Vinegar's or Wine's prefix; set UMBILICAL_STUDIO_PLUGINS to the folder to choose it yourself.",
 			""
 		)
 	end
@@ -226,6 +291,31 @@ function release.compareLink(version: string, previous: string?): string
 	return `[commits up to v{version}]({release.REPOSITORY}/commits/v{version})`
 end
 
+-- The rows of the notes' downloads table, one per release zip.
+function release.downloadRows(version: string): string
+	local rows: { string } = {}
+	for _, target in release.TARGETS do
+		local info = release.TARGET_INFO[target]
+		local note = if info.status == "Tested" then "" else ", **experimental**"
+		table.insert(
+			rows,
+			`| \`{release.zipName(version, target)}\` | {info.system}{note}: \`{release.executableName(target)}\`, \`LICENSE\`, \`README.txt\`. |`
+		)
+	end
+	return table.concat(rows, "\n")
+end
+
+-- The rows of the notes' platform support table.
+function release.platformRows(): string
+	local rows: { string } = {}
+	for _, target in release.TARGETS do
+		local info = release.TARGET_INFO[target]
+		local status = if info.status == "Tested" then info.status else `**{info.status}**`
+		table.insert(rows, `| {info.system} | {status} | {info.tested} |`)
+	end
+	return table.concat(rows, "\n")
+end
+
 -- Fills docs/release-notes.md: `{{name}}` placeholders; HTML comments (notes for the template's editors) are dropped.
 function release.render(template: string, section: Section): (string?, string?)
 	local values: { [string]: string } = {
@@ -235,6 +325,8 @@ function release.render(template: string, section: Section): (string?, string?)
 		compare = release.compareLink(section.version, section.previous),
 		windowsZip = release.zipName(section.version, "windows-x86_64"),
 		macosZip = release.zipName(section.version, "macos-aarch64"),
+		downloads = release.downloadRows(section.version),
+		platforms = release.platformRows(),
 		plugin = release.pluginName(section.version),
 		sums = release.SUMS,
 	}

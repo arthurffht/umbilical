@@ -977,7 +977,7 @@ do
 	local fakeBase = pathLib.join(ROOT, "fake-studio-root")
 	local badSettingsPath: string
 	local goodSettingsPath: string
-	if platform.isWindows() then
+	if platform.isWindows() or platform.isLinux() then
 		local versionDir = pathLib.join(fakeBase, "Roblox/Versions/version-test")
 		badSettingsPath = pathLib.join(versionDir, "ClientSettings/ClientAppSettings.json")
 		fs.writeDir(pathLib.parent(badSettingsPath))
@@ -1278,12 +1278,12 @@ end
 do
 	if platform.isWindows() then
 		equal("platform.exeSuffix windows", platform.exeSuffix(), ".exe")
-		equal("platform.target windows", platform.target(), "windows-x86_64")
+		equal("platform.target windows", platform.target(), `windows-{process.arch}`)
 		equal("platform.nativePath windows", platform.nativePath("C:/a/b"), "C:\\a\\b")
 		check("platform.pathsEqual windows case", platform.pathsEqual("C:/A/B", "c:\\a\\b"))
 	elseif platform.isMacOS() then
 		equal("platform.exeSuffix macos", platform.exeSuffix(), "")
-		equal("platform.target macos", platform.target(), "macos-aarch64")
+		equal("platform.target macos", platform.target(), `macos-{process.arch}`)
 		equal("platform.nativePath macos", platform.nativePath("/a/b"), "/a/b")
 		check(
 			"platform.cacheDir macos",
@@ -1291,6 +1291,37 @@ do
 		)
 		check("platform.pathsEqual macos exact", platform.pathsEqual("/a/b", "/a/b"))
 		check("platform.pathsEqual macos case", not platform.pathsEqual("/a/B", "/a/b"))
+	elseif platform.isLinux() then
+		equal("platform.exeSuffix linux", platform.exeSuffix(), "")
+		equal("platform.target linux", platform.target(), `linux-{process.arch}`)
+		check("platform.cacheDir linux", string.find(platform.cacheDir(), "umbilical", 1, true) ~= nil)
+		check("platform.pathsEqual linux case", not platform.pathsEqual("/a/B", "/a/b"))
+		check("platform cannot launch Studio on linux", not platform.canLaunchStudio())
+		equal("platform finds no Studio to launch on linux", platform.findStudioExecutable(), nil)
+	end
+	check("platform.target is a release target", table.find(release.TARGETS, platform.target()) ~= nil)
+	-- Studio under Wine (Vinegar): installs and the plugins folder come from a prefix's Windows user.
+	do
+		local fake = pathLib.absolute(`build/unit-wine-{os.time()}`)
+		local version = pathLib.join(fake, "Roblox/Versions/version-abc")
+		fs.writeDir(version)
+		fs.writeFile(pathLib.join(version, "RobloxStudioBeta.exe"), "")
+		if platform.isLinux() then
+			local installs = platform.studioInstalls(fake)
+			check(
+				"platform finds a Wine install of Studio",
+				#installs == 1 and installs[1].name == "version-abc",
+				tostring(#installs)
+			)
+		end
+		fs.removeDir(fake)
+	end
+	-- UMBILICAL_STUDIO_PLUGINS chooses the plugins folder on every OS.
+	do
+		local before = process.env.UMBILICAL_STUDIO_PLUGINS
+		process.env.UMBILICAL_STUDIO_PLUGINS = "/somewhere/Plugins"
+		equal("UMBILICAL_STUDIO_PLUGINS wins", platform.studioPluginsFolder(), "/somewhere/Plugins")
+		process.env.UMBILICAL_STUDIO_PLUGINS = before
 	end
 	check("platform.cacheDir non-empty", platform.cacheDir() ~= "")
 	check("platform.homeDir non-empty", platform.homeDir() ~= "")
@@ -1384,11 +1415,15 @@ do
 			check(
 				`release committed notes {of} name every asset`,
 				text ~= nil
-					and string.find(text, release.zipName(of, "windows-x86_64"), 1, true) ~= nil
-					and string.find(text, release.zipName(of, "macos-aarch64"), 1, true) ~= nil
 					and string.find(text, release.pluginName(of), 1, true) ~= nil
 					and string.find(text, release.SUMS, 1, true) ~= nil
 			)
+			for _, target in release.TARGETS do
+				check(
+					`release committed notes {of} name {target}`,
+					text ~= nil and string.find(text, release.zipName(of, target), 1, true) ~= nil
+				)
+			end
 		end
 	end
 
@@ -1436,6 +1471,27 @@ do
 		release.zipProblem(zipOf({ "stage/umbilical", "LICENSE", "README.txt" }), "macos-aarch64") ~= nil
 	)
 	check("release not a zip", release.zipList("hello") == nil)
+	equal(
+		"release zip of windows on arm",
+		release.zipProblem(zipOf({ "README.txt", "umbilical.exe", "LICENSE" }), "windows-aarch64"),
+		nil
+	)
+	equal(
+		"release zip of linux",
+		release.zipProblem(zipOf({ "README.txt", "umbilical", "LICENSE" }), "linux-x86_64"),
+		nil
+	)
+	equal("release ships six platforms", #release.TARGETS, 6)
+	equal("release assets: six zips and the plugin", #release.assets("1.0.0"), 7)
+	for _, target in release.TARGETS do
+		check(`release describes {target}`, release.TARGET_INFO[target] ~= nil)
+		check(
+			`release readme of {target} names the system`,
+			string.find(release.zipReadme("1.0.0", target), release.TARGET_INFO[target].system, 1, true)
+					~= nil
+				or release.TARGET_INFO[target].status == "Tested"
+		)
+	end
 end
 
 -- The status icon (src/lib/tray.luau); tests/native.luau, serve.luau and watch.luau drive it.

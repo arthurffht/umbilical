@@ -1,7 +1,7 @@
 <!--
 Template of the GitHub release notes. `lune run scripts/package.luau --notes <version>` fills it from the version's
 section of CHANGELOG.md; the release workflow publishes the result with the title "Umbilical <version>".
-Placeholders: version, summary, changes, compare, windowsZip, macosZip, plugin, sums. HTML comments are dropped.
+Placeholders: version, summary, changes, compare, downloads, platforms, windowsZip, macosZip, plugin, sums. HTML comments are dropped.
 -->
 {{summary}}
 
@@ -9,10 +9,11 @@ Placeholders: version, summary, changes, compare, windowsZip, macosZip, plugin, 
 
 | File | Who needs it |
 |---|---|
-| `{{windowsZip}}` | Windows 10/11 x64: `umbilical.exe`, `LICENSE`, `README.txt`. Rokit downloads this one. |
-| `{{macosZip}}` | macOS 13+ on Apple Silicon, **experimental**: `umbilical`, `LICENSE`, `README.txt`. Rokit downloads this one on a Mac. |
+{{downloads}}
 | `{{plugin}}` | The Roblox Studio plugin, only for a manual install. `umbilical plugin install` already contains it. |
-| `{{sums}}` | SHA-256 of the three files above. |
+| `{{sums}}` | SHA-256 of the files above. |
+
+Rokit downloads the zip of your system by itself.
 
 ## Install
 
@@ -36,15 +37,15 @@ To install only the plugin by hand, copy `{{plugin}}` into Studio's plugins fold
 |---|---|
 | Windows | `%LOCALAPPDATA%\Roblox\Plugins` |
 | macOS (experimental) | `~/Documents/Roblox/Plugins` |
+| Linux (experimental) | Studio's own folder: the Windows one above, seen from WSL under `/mnt/c`, or `drive_c/users/<you>/AppData/Local/Roblox/Plugins` in Vinegar's or Wine's prefix |
 
 ## Platform support
 
 | Platform | Status | How it is tested |
 |---|---|---|
-| Windows 10/11 x64 | Tested | CI on GitHub's Windows runners, and a real Roblox Studio on the maintainer's machine. |
-| macOS 13+ on Apple Silicon | **Experimental** | Built and tested on GitHub's macOS runners without Roblox Studio. It has never run on a real Mac with Studio, because the maintainer has no Mac. |
+{{platforms}}
 
-Intel Macs and Linux are not supported. If you try Umbilical on a Mac, please [open an issue](https://github.com/arthurffht/umbilical/issues/new) with what worked and what did not. A browser download of the macOS executable is not notarized; if macOS blocks it, run `xattr -d com.apple.quarantine umbilical`.
+The maintainer has only a Windows x64 machine. If you try Umbilical anywhere else, please [open an issue](https://github.com/arthurffht/umbilical/issues/new) with what worked and what did not. A browser download of the macOS executable is not notarized; if macOS blocks it, run `xattr -d com.apple.quarantine umbilical`.
 
 ## Verify the download
 

@@ -12,12 +12,33 @@ local serde = require("@lune/serde")
 local platform = require("../src/lib/platform")
 
 local ZIG_VERSION = "0.17.1"
-local ZIG_URL = `https://ziglang.org/download/{ZIG_VERSION}/zig-x86_64-windows-{ZIG_VERSION}.zip`
-local ZIG_SHA256 = "b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e"
+-- Zig builds the helper on Windows and Linux (macOS uses swiftc): the archive of this machine's OS and architecture,
+-- from https://ziglang.org/download/index.json.
+local ZIG_ARCHIVES: { [string]: { name: string, sha256: string } } = {
+	["windows-x86_64"] = {
+		name = `zig-x86_64-windows-{ZIG_VERSION}.zip`,
+		sha256 = "b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e",
+	},
+	["windows-aarch64"] = {
+		name = `zig-aarch64-windows-{ZIG_VERSION}.zip`,
+		sha256 = "4789895bdb1e312a2ea73b2a7c0a0cc8d2ab62ba6976e834a7c54cf443377c15",
+	},
+	["linux-x86_64"] = {
+		name = `zig-x86_64-linux-{ZIG_VERSION}.tar.xz`,
+		sha256 = "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a",
+	},
+	["linux-aarch64"] = {
+		name = `zig-aarch64-linux-{ZIG_VERSION}.tar.xz`,
+		sha256 = "a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795",
+	},
+}
 -- The toolchain (about 400 MB) is shared by every checkout of this machine, so a new worktree does not download it.
 local TOOLS = platform.toolsDir()
-local ZIG_DIR = `{TOOLS}/zig-{ZIG_VERSION}`
-local ZIG_EXE = `{ZIG_DIR}/zig.exe`
+-- The x86_64 Windows toolchain keeps its old folder name, so existing caches stay valid.
+local ZIG_DIR = if platform.target() == "windows-x86_64"
+	then `{TOOLS}/zig-{ZIG_VERSION}`
+	else `{TOOLS}/zig-{ZIG_VERSION}-{platform.target()}`
+local ZIG_EXE = `{ZIG_DIR}/zig{platform.exeSuffix()}`
 
 local function fail(message: string): never
 	print(`native: FAIL: {message}`)
@@ -47,29 +68,32 @@ local function ensureZig(): string
 		fs.writeDir(TOOLS)
 	end
 	-- Unique names: two checkouts may install at the same time; the first to finish wins.
+	local archive = ZIG_ARCHIVES[platform.target()] or fail(`no pinned Zig for {platform.target()}`)
+	local url = `https://ziglang.org/download/{ZIG_VERSION}/{archive.name}`
 	local unique = `{os.time()}-{math.random(1, 1e9)}`
-	local zipPath = `{TOOLS}/zig-{ZIG_VERSION}-{unique}.zip`
-	local zipBytes: string? = if fs.isFile(zipPath) then fs.readFile(zipPath) else nil
-	if not zipBytes or serde.hash("sha256", zipBytes) ~= ZIG_SHA256 then
-		print(`native: downloading Zig {ZIG_VERSION} from {ZIG_URL}...`)
-		local curlRes = process.exec("curl.exe", { "-fsSL", "-o", zipPath, ZIG_URL })
-		if not curlRes.ok then
-			local ok, res = pcall(net.request, ZIG_URL)
-			if not ok or not res.ok then
-				fail(`could not download {ZIG_URL}: {curlRes.stderr} {tostring(res)}`)
-			end
-			fs.writeFile(zipPath, res.body)
+	local zipPath = `{TOOLS}/{unique}-{archive.name}`
+	print(`native: downloading Zig {ZIG_VERSION} from {url}...`)
+	local curlRes =
+		process.exec(if platform.isWindows() then "curl.exe" else "curl", { "-fsSL", "-o", zipPath, url })
+	if not curlRes.ok then
+		local ok, res = pcall(net.request, url)
+		if not ok or not res.ok then
+			fail(`could not download {url}: {curlRes.stderr} {tostring(res)}`)
 		end
-		local actual = serde.hash("sha256", fs.readFile(zipPath))
-		if actual ~= ZIG_SHA256 then
-			pcall(fs.removeFile, zipPath)
-			fail(`sha256 mismatch for Zig {ZIG_VERSION}: expected {ZIG_SHA256}, got {actual}`)
-		end
+		fs.writeFile(zipPath, res.body)
+	end
+	local actual = serde.hash("sha256", fs.readFile(zipPath))
+	if actual ~= archive.sha256 then
+		pcall(fs.removeFile, zipPath)
+		fail(`sha256 mismatch for {archive.name}: expected {archive.sha256}, got {actual}`)
 	end
 	local staging = `{TOOLS}/staging-{unique}`
 	fs.writeDir(staging)
 	local tarRes = process.exec("tar", { "-xf", zipPath, "-C", staging })
 	if not tarRes.ok then
+		if not platform.isWindows() then
+			fail(`could not extract {archive.name}: {tarRes.stderr}`)
+		end
 		run("powershell", {
 			"-NoProfile",
 			"-Command",
@@ -77,7 +101,8 @@ local function ensureZig(): string
 		})
 	end
 	pcall(fs.removeFile, zipPath)
-	local extracted = `{staging}/zig-x86_64-windows-{ZIG_VERSION}`
+	local folderName = string.gsub(string.gsub(archive.name, "%.zip$", ""), "%.tar%.xz$", "")
+	local extracted = `{staging}/{folderName}`
 	if not fs.isDir(extracted) then
 		fail(`expected extracted folder {extracted}`)
 	end
@@ -148,6 +173,7 @@ local function infoPlist(): string
 	return table.concat(lines, "\n")
 end
 
+local arch = process.arch
 local started = os.clock()
 if platform.isWindows() then
 	if not fs.isDir(outDir) then
@@ -167,7 +193,6 @@ if platform.isWindows() then
 	local zig = ensureZig()
 	run(zig, {
 		"build-exe",
-		"native/windows/main.zig",
 		"-rcincludes=gnu",
 		"-rcflags",
 		"-i",
@@ -179,7 +204,12 @@ if platform.isWindows() then
 		"-O",
 		"ReleaseSmall",
 		"-target",
-		"x86_64-windows",
+		`{arch}-windows`,
+		-- The status icon's state model is shared with the Linux helper.
+		"--dep",
+		"tray_state",
+		"-Mmain=native/windows/main.zig",
+		"-Mtray_state=native/common/tray_state.zig",
 		"-femit-bin=" .. outBin,
 		"-lkernel32",
 		"-luser32",
@@ -188,6 +218,29 @@ if platform.isWindows() then
 	})
 	-- Remove intermediate pdb/obj/res if zig emits any alongside outBin.
 	for _, extra in { "umbilical-native.pdb", "umbilical-native.exe.obj", "umbilical.res" } do
+		local p = `{outDir}/{extra}`
+		if fs.isFile(p) then
+			pcall(fs.removeFile, p)
+		end
+	end
+elseif platform.isLinux() then
+	if not fs.isDir(outDir) then
+		fs.writeDir(outDir)
+	end
+	-- Static (musl, no libc calls): one binary runs on every distribution.
+	run(ensureZig(), {
+		"build-exe",
+		"-O",
+		"ReleaseSmall",
+		"-target",
+		`{arch}-linux-musl`,
+		"--dep",
+		"tray_state",
+		"-Mmain=native/linux/main.zig",
+		"-Mtray_state=native/common/tray_state.zig",
+		"-femit-bin=" .. outBin,
+	})
+	for _, extra in { "umbilical-native.o" } do
 		local p = `{outDir}/{extra}`
 		if fs.isFile(p) then
 			pcall(fs.removeFile, p)
@@ -203,7 +256,7 @@ elseif platform.isMacOS() then
 	run("swiftc", {
 		"-O",
 		"-target",
-		"arm64-apple-macos13",
+		`{if arch == "aarch64" then "arm64" else "x86_64"}-apple-macos13`,
 		"-framework",
 		"CoreServices",
 		"-framework",

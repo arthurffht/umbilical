@@ -138,7 +138,8 @@ local function openFolder(folder: string, log: (string) -> ())
 	local program: string = if manager and manager ~= ""
 		then manager
 		elseif platform.isWindows() then "explorer.exe"
-		else "/usr/bin/open"
+		elseif platform.isMacOS() then "/usr/bin/open"
+		else "xdg-open"
 	local ok, err = pcall(function()
 		local child = process.create(program, { platform.nativePath(folder) })
 		-- explorer.exe exits with 1 even when it opens the folder.

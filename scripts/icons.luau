@@ -30,9 +30,25 @@ local RESVG_ARCHIVES: { [string]: { name: string, sha256: string } } = {
 		name = "resvg-win-x86_64.zip",
 		sha256 = "e4817e40ac63d3eb5c9e5762526cf6cc91f0cc108de38cd09dd60be765184efd",
 	},
+	["windows-aarch64"] = {
+		name = "resvg-win-aarch64.zip",
+		sha256 = "f3a6e7b8f07c9e6253fb18d45034e144baccbe203a5f3ab294d6f730807f22ed",
+	},
 	["macos-aarch64"] = {
 		name = "resvg-macos-aarch64.zip",
 		sha256 = "8155b569f2b93723ba3645b53536eead3b591c8faf62bdaafd3033ba37838837",
+	},
+	["macos-x86_64"] = {
+		name = "resvg-macos-x86_64.zip",
+		sha256 = "f47150b41b41842c629ea9c397ce0f3373451549f47ea1c44f950866a992363f",
+	},
+	["linux-x86_64"] = {
+		name = "resvg-linux-x86_64.tar.gz",
+		sha256 = "5d1c9ffd43c82fb802d92cef8100055c612cd3e248d5a787c20079293a456e21",
+	},
+	["linux-aarch64"] = {
+		name = "resvg-linux-aarch64.tar.gz",
+		sha256 = "b197bf704c9da5d572ae565c799727da3067dffacaf32a2476c8143af90e2f9c",
 	},
 }
 
@@ -126,6 +142,8 @@ local function ensureResvg(): string
 				staging
 			)}' -Force`,
 		})
+	elseif string.sub(archive.name, -7) == ".tar.gz" then
+		run("tar", { "-xzf", zipPath, "-C", staging })
 	else
 		run("unzip", { "-q", "-o", zipPath, "-d", staging })
 	end

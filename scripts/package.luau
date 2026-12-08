@@ -9,8 +9,8 @@
 --       Only the guards on the version and CHANGELOG.md (the release workflow runs them before building).
 --   lune run scripts/package.luau --notes <v> [--out <file>] [--tag vX.Y.Z]
 --       The release notes of <v> from docs/release-notes.md and CHANGELOG.md, in dist/release-notes.md.
---   lune run scripts/package.luau --assemble <windows dist> <macos dist> [--out <dir>] [--tag vX.Y.Z]
---       Both platforms' dist/ folders into <dir> (default build/release): assets/ (what gets published, with one
+--   lune run scripts/package.luau --assemble <dist>... [--out <dir>] [--tag vX.Y.Z]
+--       Every platform's dist/ folder into <dir> (default build/release): assets/ (what gets published, with one
 --       SHA256SUMS.txt) and notes.md; without a tag, also notes-preview-<v>.md for a newer CHANGELOG.md section.
 --
 -- With --tag (the release workflow passes the pushed tag), the tag must match VERSION in src/main.luau and the
@@ -180,15 +180,29 @@ local function notes(of: string)
 	print(`{out}  {#text} bytes`)
 end
 
-local function assemble(windows: string, macos: string)
+local function assemble(folders: { string })
 	local out = value("--out") or "build/release"
-	local sources: { [release.Target]: string } = { ["windows-x86_64"] = windows, ["macos-aarch64"] = macos }
 	local plugin = release.pluginName(version)
+	-- Each target's zip, from the one build folder that has it.
+	local sources: { [release.Target]: string } = {}
 	for _, target in release.TARGETS do
-		requireZip(`{sources[target]}/{release.zipName(version, target)}`, target)
+		local zip = release.zipName(version, target)
+		for _, folder in folders do
+			if fs.isFile(`{folder}/{zip}`) then
+				if sources[target] then
+					fail(`{zip} is in both {sources[target]} and {folder}`)
+				end
+				sources[target] = folder
+			end
+		end
+		local folder = sources[target] or fail(`no build folder has {zip}`)
+		requireZip(`{folder}/{zip}`, target)
 	end
-	if requireAsset(`{windows}/{plugin}`) ~= requireAsset(`{macos}/{plugin}`) then
-		fail(`{plugin} differs between the Windows and macOS builds`)
+	local firstPlugin = requireAsset(`{folders[1]}/{plugin}`)
+	for _, folder in folders do
+		if requireAsset(`{folder}/{plugin}`) ~= firstPlugin then
+			fail(`{plugin} differs between {folders[1]} and {folder}`)
+		end
 	end
 	-- Render before writing anything: a bad changelog or template stops here.
 	local text = renderNotes(version)
@@ -201,7 +215,7 @@ local function assemble(windows: string, macos: string)
 		local zip = release.zipName(version, target)
 		fs.copy(`{sources[target]}/{zip}`, `{assets}/{zip}`)
 	end
-	fs.copy(`{windows}/{plugin}`, `{assets}/{plugin}`)
+	fs.copy(`{folders[1]}/{plugin}`, `{assets}/{plugin}`)
 	checksums(assets, release.assets(version))
 
 	local published = release.assets(version)
@@ -224,8 +238,20 @@ end
 if table.find(process.args, "--notes") then
 	notes(value("--notes") :: string)
 elseif table.find(process.args, "--assemble") then
-	local folders = option("--assemble", 2) :: { string }
-	assemble(folders[1], folders[2])
+	-- Every argument after --assemble up to the next option is a build folder.
+	local index = table.find(process.args, "--assemble") :: number
+	local folders: { string } = {}
+	for i = index + 1, #process.args do
+		local arg = process.args[i]
+		if string.sub(arg, 1, 2) == "--" then
+			break
+		end
+		table.insert(folders, arg)
+	end
+	if #folders == 0 then
+		fail("--assemble needs at least one build folder")
+	end
+	assemble(folders)
 elseif table.find(process.args, "--verify") then
 	section(version)
 	print(`version {version}{if tag then `, tag {tag}` else ""}: CHANGELOG.md has its section`)

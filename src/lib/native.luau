@@ -1,9 +1,10 @@
 --!strict
 -- Locates the `umbilical-native` helper binary.
--- On Windows, running from source (`lune run`) uses `build/native/<target>/umbilical-native.exe` if present.
--- Otherwise the embedded helper is extracted once into the user cache folder, named by its content hash:
--- `%LOCALAPPDATA%\Umbilical\umbilical-native-<hash>.exe`, or `~/Library/Caches/Umbilical/Umbilical-<hash>.app` on
--- macOS (also when running from source, so the helper always runs inside its bundle).
+-- On Windows and Linux, running from source (`lune run`) uses `build/native/<target>/umbilical-native[.exe]` if
+-- present. Otherwise the embedded helper is extracted once into the user cache folder, named by its content hash:
+-- `%LOCALAPPDATA%\Umbilical\umbilical-native-<hash>.exe`, `~/.cache/umbilical/umbilical-native-<hash>` on Linux, or
+-- `~/Library/Caches/Umbilical/Umbilical-<hash>.app` on macOS (also when running from source, so the helper always runs
+-- inside its bundle).
 
 local fs = require("@lune/fs")
 local process = require("@lune/process")
@@ -104,6 +105,13 @@ function native.extractCached(): string
 		`umbilical-native-{hash}-{os.time()}-{math.floor((os.clock() % 1000) * 1000)}.tmp`
 	)
 	fs.writeFile(tmp, decodeHex(embedded.hex))
+	if not platform.isWindows() then
+		local chmod = process.exec("chmod", { "755", tmp })
+		if not chmod.ok then
+			pcall(fs.removeFile, tmp)
+			error(`chmod failed on {tmp}: {chmod.stdout}{chmod.stderr}`, 0)
+		end
+	end
 	fs.move(tmp, exe, true)
 	return exe
 end

@@ -56,7 +56,7 @@ if EXE then
 	if platform.isWindows() then
 		identity.windows(check, "umbilical.exe", EXE :: string, "umbilical.exe")
 		identity.windows(check, "extracted umbilical-native.exe", helperPath, "umbilical-native.exe")
-	else
+	elseif platform.isMacOS() then
 		identity.macBundle(check, helperPath)
 	end
 else
@@ -516,6 +516,18 @@ local function utf16Length(text: string): number
 	return units
 end
 
+-- There is no status icon on Linux yet: the helper says so, and `serve` goes on without one.
+if platform.isLinux() then
+	local helper = spawnHelper({ "tray", "Näme" })
+	local first = helper.read(10)
+	check(
+		"tray says it is unavailable on linux",
+		first == "unavailable|no status icon on Linux",
+		tostring(first)
+	)
+	check("an unavailable tray exits cleanly on linux", helper.wait() == 0)
+end
+
 -- Test mode: no UI, every applied state is echoed and menu clicks are simulated.
 do
 	local helper = spawnHelper({ "tray", "Näme", "--test" })
@@ -640,7 +652,7 @@ do
 end
 
 -- Over SSH there is no desktop to show the icon on.
-do
+if not platform.isLinux() then
 	local helper = spawnHelper({ "tray", "ssh" }, { SSH_CONNECTION = "10.0.0.2 50000 10.0.0.1 22" })
 	local line = helper.read(10)
 	local code = helper.wait()

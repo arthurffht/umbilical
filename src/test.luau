@@ -450,6 +450,16 @@ local function runHidden(
 	show: boolean,
 	started: number
 ): Report
+	if not platform.canLaunchStudio() then
+		return {
+			ok = false,
+			mode = "hidden",
+			steps = {},
+			seconds = os.clock() - started,
+			error = "a hidden Studio cannot be launched on Linux (Studio runs under WSL's Windows or Wine there): "
+				.. "open the place in that Studio with `umbilical serve` running and use `umbilical test --open`",
+		}
+	end
 	local base = platform.tempDir()
 	local stamp = string.format("%d-%d", os.time(), math.floor((os.clock() % 1000) * 1000))
 	local workDir = pathLib.join(base, `umbilical-test-{stamp}`)
