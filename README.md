@@ -67,9 +67,9 @@ umbilical doctor           # checks the whole setup in under a second
 ```
 
 ```text
-umbilical doctor (v0.5.0)
+umbilical doctor (v0.6.0)
   ok   Roblox Studio: 1 install(s) found (version-7f4fdf0456f844a4)
-  ok   Studio plugin: up to date (0.5.0)
+  ok   Studio plugin: up to date (0.6.0)
   ok   Plugin icons: Dark and Light icons installed
   ok   Hidden test flags: StudioDelayRenderThrottleOnFocusLoss configured
   ok   Native helper: windows-x86_64 (%LOCALAPPDATA%\Umbilical\umbilical-native-<hash>.exe)

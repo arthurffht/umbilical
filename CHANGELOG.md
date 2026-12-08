@@ -8,7 +8,7 @@ Each section starts with a one-line summary; the release workflow builds the Git
 `docs/release-notes.md`). The entries for 0.1.0 to 0.3.0 were written after those releases, from the Git history
 and the phase logs in `docs/`.
 
-## [0.6.0] - Unreleased
+## [0.6.0] - 2026-12-08
 
 Every platform Rojo ships (Linux, Windows on Arm and Intel Macs are experimental), a suite of Rojo's open bugs, a
 four times faster `serve` for large models, and a redesigned Studio panel.
@@ -195,6 +195,7 @@ First release: `build`, `sourcemap` and live `serve` for Rojo-style projects, wi
 - Studio plugin and `umbilical plugin install`.
 - One Windows x64 executable (`umbilical-0.1.0-windows-x86_64.zip`), installable with Rokit.
 
+[0.6.0]: https://github.com/arthurffht/umbilical/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/arthurffht/umbilical/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/arthurffht/umbilical/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/arthurffht/umbilical/compare/v0.2.0...v0.3.0

@@ -16,7 +16,7 @@ local UI = require(script.UI)
 local Utf8 = require(script.Utf8)
 
 local PROTOCOL = 1
-local VERSION = "0.5.0"
+local VERSION = "0.6.0"
 local DEFAULT_PORT = 34873
 local INITIAL_RETRY_SECONDS = 1
 local MAX_RETRY_SECONDS = 10
