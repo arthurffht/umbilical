@@ -17,7 +17,7 @@ and checks run before the car leaves the pit lane. Umbilical is that cable for R
 
 ## Engineering history
 
-- [Roadmap to 1.0](roadmap.md) · [Adoption plan](adoption.md) · [Benchmarks](bench.md)
+- [Roadmap to 1.0](roadmap.md) · [Adoption plan](adoption.md) · [Remembered sync (design)](pairing.md) · [Benchmarks](bench.md)
 - [Phase 1 spike](spike.md) · [Build spike](spike-build.md) · [Phase 2](phase2.md) · [Phase 3](phase3.md) · [Phase 4](phase4.md)
 - [Phase 5](phase5.md) · [Phase 5 review](phase5-review.md) · [Phase 6](phase6.md)
 - [Release notes](release-notes.md) · [Changelog](../CHANGELOG.md)
