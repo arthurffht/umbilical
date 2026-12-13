@@ -1,6 +1,6 @@
 --!strict
 -- Every check, in order: plugin build, formatting (StyLua), types (luau-lsp; the plugin against Roblox's type
--- definitions), unit tests, parity with Rojo, serve end to end.
+-- definitions, like the examples), unit tests, the examples, parity with Rojo, serve end to end.
 --
 --   lune run scripts/check.luau [--fix] [--exe] [--studio] [--corpus]
 --
@@ -30,6 +30,7 @@ local CODE = {
 	"src/lib",
 	"scripts",
 	"tests/unit.luau",
+	"tests/examples.luau",
 	"tests/native.luau",
 	"tests/parity.luau",
 	"tests/rojobugs.luau",
@@ -41,6 +42,9 @@ local CODE = {
 	"tests/lib",
 }
 local ROBLOX_CODE = { "plugin", "tests/studio/runner.luau", "tests/studio/screens.luau" }
+-- Roblox code of a project of its own, type-checked against that project's sourcemap.
+local EXAMPLE_PROJECT = "examples/first-fix/default.project.json"
+local EXAMPLE_CODE = { "examples/first-fix/src" }
 
 -- Roblox type definitions for the plugin, pinned by commit and sha256 (the same as Subframe's).
 local DEFS_REV = "0de6a18a0259de9596264e925c1bb4e12ad754e8"
@@ -163,7 +167,7 @@ step("native helper", "lune", { "run", "scripts/native.luau" })
 step(
 	if FIX then "format" else "format check",
 	"stylua",
-	concat(if FIX then {} else { "--check" }, CODE, ROBLOX_CODE)
+	concat(if FIX then {} else { "--check" }, CODE, ROBLOX_CODE, EXAMPLE_CODE)
 )
 step("types", "luau-lsp", concat({ "analyze", "--platform=standard" }, CODE))
 if defs() then
@@ -182,8 +186,33 @@ if defs() then
 			"--sourcemap=build/plugin-sourcemap.json",
 		}, ROBLOX_CODE)
 	)
+	step(
+		"examples sourcemap",
+		"lune",
+		-- Absolute paths: luau-lsp reads relative ones from the working folder, not the project's.
+		{
+			"run",
+			"src/main.luau",
+			"sourcemap",
+			EXAMPLE_PROJECT,
+			"--absolute",
+			"-o",
+			"build/examples-sourcemap.json",
+		}
+	)
+	step(
+		"examples types",
+		"luau-lsp",
+		concat({
+			"analyze",
+			"--platform=roblox",
+			"--definitions=" .. DEFS,
+			"--sourcemap=build/examples-sourcemap.json",
+		}, EXAMPLE_CODE)
+	)
 end
 step("unit tests", "lune", { "run", "tests/unit.luau" })
+step("examples (lune run)", "lune", { "run", "tests/examples.luau" })
 step("native helper tests (lune run)", "lune", { "run", "tests/native.luau" })
 local parityArgs = { "run", "tests/parity.luau" }
 if CORPUS then
