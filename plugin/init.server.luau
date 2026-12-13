@@ -2,8 +2,8 @@
 -- Umbilical Studio plugin: keeps the open place in sync with `umbilical serve`, streams Output logs, and handles
 -- agent RPCs (`tree`, `eval`, `playtest`) in Edit mode (docs/protocol.md). Connects by itself and reconnects
 -- forever, applies every change without asking, syncs a local place by itself and a published
--- (cloud) place only after Enable Sync is clicked in that session, and shows its telemetry in a compact DockWidget
--- (toolbar: Umbilical).
+-- (cloud) place after Sync once, or by itself once remembered on this device (docs/pairing.md), and shows its
+-- telemetry in a compact DockWidget (toolbar: Umbilical).
 
 local HttpService = game:GetService("HttpService")
 local RunService = game:GetService("RunService")
@@ -12,6 +12,7 @@ local Selection = game:GetService("Selection")
 local Apply = require(script.Apply)
 local Bridge = require(script.Bridge)
 local Logs = require(script.Logs)
+local Trust = require(script.Trust)
 local UI = require(script.UI)
 local Utf8 = require(script.Utf8)
 
@@ -45,18 +46,94 @@ local serverError: string? = nil
 local active = true
 local paused = false
 local pendingRevisions = 0
--- A published (cloud) place could hold work that a sync would overwrite: like Rojo's Connect button, it syncs only
--- after the user clicks Enable Sync, for this session. The project's servePlaceIds/blockedPlaceIds still apply.
+-- A published (cloud) place could hold work that a sync would overwrite. The plugin connects asking the server to
+-- wait (`confirm`), and sends `start` only after Sync once, or by itself when this device remembers the place for
+-- the same project checkout and the place has not changed since (docs/pairing.md). The project's
+-- servePlaceIds/blockedPlaceIds still apply on the server.
 local publishedPlace = game.PlaceId ~= 0
-local publishedConfirmed = false
+local BINDING_KEY = Trust.key(game.GameId, game.PlaceId)
+-- Consent for this session, bound to the server that got it: the projectId confirmed (current servers), or
+-- `legacyConfirmed` for a server that sends no projectId (older than this plugin, so it cannot wait for `start`).
+local confirmedProjectId: string? = nil
+local legacyConfirmed = false
+-- Disable sync in a published place: off until Enable sync, for this session only (an attribute would be saved
+-- into the place).
+local sessionOff = false
+local syncedThisSession = false
+-- The fingerprint of the place as it opened, taken before this session's first sync.
+local sessionOpenDigest: string? = nil
+local welcomeInfo: { projectId: string?, roots: { string } }? = nil
+local awaiting: { project: string, reason: string?, canRemember: boolean }? = nil
+local remembered = false
+local digestGen = 0
+local digestPending = false
 
 local function disabledReason(): string?
 	if workspace:GetAttribute("UmbilicalDisableSync") == true then
 		return "Disabled by Workspace.UmbilicalDisableSync"
-	elseif publishedPlace and not publishedConfirmed then
-		return `Published place (PlaceId {game.PlaceId}); click Enable Sync to connect`
+	elseif publishedPlace and sessionOff then
+		return "Sync turned off for this session"
 	end
 	return nil
+end
+
+local function loadBinding(): Trust.Binding?
+	local ok, stored = pcall(function()
+		return pluginObject:GetSetting(Trust.SETTING)
+	end)
+	return if ok then Trust.binding(stored, BINDING_KEY) else nil
+end
+
+local function saveBinding(binding: Trust.Binding?)
+	pcall(function()
+		local stored = pluginObject:GetSetting(Trust.SETTING)
+		pluginObject:SetSetting(Trust.SETTING, Trust.with(stored, BINDING_KEY, binding))
+	end)
+	remembered = binding ~= nil
+end
+
+remembered = publishedPlace and loadBinding() ~= nil
+
+local function digestOfRoots(names: { string }): string?
+	local roots: { Instance } = {}
+	for _, name in names do
+		local okService, service = pcall(function()
+			return game:FindService(name)
+		end)
+		local inst: Instance? = if okService and service then service else game:FindFirstChild(name)
+		if inst then
+			table.insert(roots, inst)
+		end
+	end
+	local ok, digest = pcall(Trust.digest, roots)
+	return if ok then digest else nil
+end
+
+-- Stores the fingerprint the last acknowledged sync left, so the next session can tell nobody changed the place.
+local function refreshLastDigest()
+	digestPending = false
+	local info = welcomeInfo
+	local binding = loadBinding()
+	if not info or not binding or binding.projectId ~= info.projectId then
+		return
+	end
+	binding.lastDigest = digestOfRoots(binding.roots)
+	saveBinding(binding)
+end
+
+-- At most one fingerprint every 5 s while syncing.
+local function scheduleLastDigest()
+	if not publishedPlace or not remembered then
+		return
+	end
+	digestGen += 1
+	local myGen = digestGen
+	digestPending = true
+	task.delay(5, function()
+		if myGen == digestGen and digestPending then
+			refreshLastDigest()
+		end
+	end)
 end
 
 local syncDisabled = disabledReason() ~= nil
@@ -246,6 +323,8 @@ local function render()
 		errorItems = buildErrorItems(),
 		history = history,
 		activity = activity,
+		awaiting = if syncDisabled then nil else awaiting,
+		remembered = remembered,
 	})
 end
 
@@ -270,6 +349,7 @@ end
 local function forceReconnect()
 	connectGen += 1
 	sessionReady = false
+	awaiting = nil
 	retryDelay = INITIAL_RETRY_SECONDS
 	lastConnectError = nil
 	table.clear(applyQueue)
@@ -284,6 +364,9 @@ local function forceReconnect()
 		pcall(c.Close, c)
 	end
 end
+
+-- Defined with the connection below: sends `start` (or, for an older server, reconnects for a fresh sync).
+local startSync: (reason: string) -> ()
 
 ui = UI.create(pluginObject, {
 	onPortChanged = function(newPort: number)
@@ -323,6 +406,9 @@ ui = UI.create(pluginObject, {
 		if not paused then
 			paused = true
 			pendingRevisions = 0
+			if digestPending then
+				refreshLastDigest()
+			end
 			record("info", "Sync paused for this session")
 		else
 			local hadPending = pendingRevisions > 0
@@ -340,8 +426,13 @@ ui = UI.create(pluginObject, {
 	end,
 	onSetSyncDisabled = function(disabled: boolean)
 		if publishedPlace then
-			-- Session-only: an attribute would be saved into the published place.
-			publishedConfirmed = not disabled
+			-- Session-only: an attribute would be saved into the published place. Turning sync off also drops
+			-- this session's consent, so turning it back on asks again unless the place is remembered.
+			sessionOff = disabled
+			if disabled then
+				confirmedProjectId = nil
+				legacyConfirmed = false
+			end
 			if not disabled and workspace:GetAttribute("UmbilicalDisableSync") ~= nil then
 				workspace:SetAttribute("UmbilicalDisableSync", nil)
 			end
@@ -349,6 +440,30 @@ ui = UI.create(pluginObject, {
 		else
 			workspace:SetAttribute("UmbilicalDisableSync", if disabled then true else nil)
 		end
+	end,
+	onSyncOnce = function()
+		startSync("Sync once")
+	end,
+	onSyncAlways = function()
+		local info = welcomeInfo
+		if not info or not info.projectId then
+			startSync("Sync once")
+			return
+		end
+		saveBinding({
+			projectId = info.projectId,
+			project = project,
+			savedAt = os.time(),
+			roots = info.roots,
+			openDigest = sessionOpenDigest,
+			lastDigest = nil,
+		})
+		record("ok", `This device now syncs {project} into this place without asking`)
+		startSync("Always for this place")
+	end,
+	onForgetPlace = function()
+		saveBinding(nil)
+		record("info", "Forgot this place: the next session asks before syncing")
 	end,
 	onSelectInstance = function(path: string)
 		local target = resolveInstancePath(path)
@@ -400,6 +515,30 @@ local function send(message: { [string]: any }): (boolean, string?)
 		return false, errText
 	end
 	return true, nil
+end
+
+startSync = function(reason: string)
+	local info = welcomeInfo
+	awaiting = nil
+	if info and info.projectId then
+		confirmedProjectId = info.projectId
+		if socket and send({ type = "start" }) then
+			sessionReady = true
+			record("info", `{reason}: syncing {project}`)
+		else
+			-- The socket closed meanwhile: the next connection starts by itself (this project is confirmed).
+			setState("connecting", `ws://127.0.0.1:{currentPort()}`)
+			forceReconnect()
+		end
+	else
+		-- A server older than the plugin sent its sync before consent, and the plugin dropped it: reconnect for a
+		-- fresh one.
+		legacyConfirmed = true
+		record("info", `{reason}: reconnecting for a full sync`)
+		setState("connecting", `ws://127.0.0.1:{currentPort()}`)
+		forceReconnect()
+	end
+	render()
 end
 
 local function appendPath(out: { string }, seen: { [string]: boolean }, path: string)
@@ -506,6 +645,7 @@ local function applied(newRevision: number, errors: { string }, kind: string, la
 		log(err)
 	end
 	send({ type = "ack", revision = newRevision, errors = errors })
+	scheduleLastDigest()
 	local took = if latencyMs < 0.5 then "<1 ms" else `{math.floor(latencyMs + 0.5)} ms`
 	if #errors > 0 then
 		record(
@@ -549,6 +689,7 @@ local function drainApplyQueue()
 					then result
 					else { `sync failed: {tostring(result)}` }
 				local rev = tonumber(msg.revision) or revision
+				syncedThisSession = true
 				lastSyncTime = os.date("%H:%M:%S") :: string
 				recordHistory(rev, "Sync", Apply.count(), 0, 0, latencyMs, #errors, paths)
 				state = "connected"
@@ -628,7 +769,6 @@ local function onMessage(raw: string, msgGen: number)
 		return
 	end
 	if message.type == "welcome" then
-		sessionReady = true
 		retryDelay = INITIAL_RETRY_SECONDS
 		lastConnectError = nil
 		project = message.project or "?"
@@ -638,7 +778,72 @@ local function onMessage(raw: string, msgGen: number)
 			then table.clone(message.rebuildNeeded)
 			else {}
 		log(`connected to {message.server or "umbilical"} serving {project}`)
-		record("ok", `Connected to {project}`)
+		local projectId: string? = if type(message.projectId) == "string" then message.projectId else nil
+		local roots: { string } = {}
+		if type(message.roots) == "table" then
+			for _, name in message.roots do
+				if type(name) == "string" then
+					table.insert(roots, name)
+				end
+			end
+		end
+		welcomeInfo = { projectId = projectId, roots = roots }
+
+		local function begin(text: string)
+			-- A server without projectId sends the sync by itself; a current one waits for `start`.
+			if projectId then
+				send({ type = "start" })
+			end
+			sessionReady = true
+			awaiting = nil
+			record("ok", text)
+		end
+
+		if not publishedPlace then
+			begin(`Connected to {project}`)
+			return
+		end
+		if not projectId then
+			if legacyConfirmed then
+				begin(`Connected to {project}`)
+			else
+				awaiting = {
+					project = project,
+					reason = "This server is older than the plugin, so this place cannot be remembered.",
+					canRemember = false,
+				}
+				record("info", `Connected to {project}; waiting for Sync once`)
+			end
+			return
+		end
+		if not syncedThisSession then
+			sessionOpenDigest = digestOfRoots(roots)
+		end
+		if confirmedProjectId == projectId then
+			begin(`Connected to {project}`)
+			return
+		end
+		local binding = loadBinding()
+		local digestNow: string? = nil
+		if binding then
+			digestNow = if not syncedThisSession
+					and table.concat(binding.roots, ",") == table.concat(roots, ",")
+				then sessionOpenDigest
+				else digestOfRoots(binding.roots)
+		end
+		local trusted, why = Trust.decide(binding, projectId, digestNow)
+		if trusted and binding then
+			binding.roots = roots
+			if not syncedThisSession then
+				binding.openDigest = sessionOpenDigest
+			end
+			saveBinding(binding)
+			confirmedProjectId = projectId
+			begin(`Remembered place: syncing {project}`)
+		else
+			awaiting = { project = project, reason = why, canRemember = true }
+			record("info", why or `Connected to {project}; waiting for Sync once or Always`)
+		end
 	elseif message.type == "refused" then
 		sessionReady = false
 		setState("refused", message.reason)
@@ -650,6 +855,10 @@ local function onMessage(raw: string, msgGen: number)
 			render()
 		end
 	elseif message.type == "sync" or message.type == "patch" then
+		if not sessionReady then
+			-- Only a server older than the plugin sends a sync before `start`: never applied without consent.
+			return
+		end
 		if paused then
 			pendingRevisions += 1
 			record("info", `Paused: deferred {message.type} r{tostring(message.revision or "?")}`)
@@ -743,7 +952,7 @@ local function connectOnce()
 				client = "umbilical-plugin " .. VERSION,
 				placeId = game.PlaceId,
 				placeName = game.Name,
-				capabilities = { "logs", "rpc" },
+				capabilities = { "logs", "rpc", "confirm" },
 			})
 		end),
 		client.MessageReceived:Connect(function(raw: string)
@@ -787,6 +996,7 @@ local function connectOnce()
 		socket = nil
 	end
 	sessionReady = false
+	awaiting = nil
 	pcall(client.Close, client)
 	if myGen == connectGen and not syncDisabled and (state == "connected" or state == "busy") then
 		log("disconnected; reconnecting")
@@ -812,6 +1022,9 @@ table.insert(
 table.insert(
 	topConnections,
 	pluginObject.Unloading:Connect(function()
+		if digestPending then
+			pcall(refreshLastDigest)
+		end
 		active = false
 		Logs.stop()
 		ui.destroy()

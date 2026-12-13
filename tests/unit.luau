@@ -24,6 +24,7 @@ local native = require("../src/lib/native")
 local snapshot = require("../src/lib/snapshot")
 local studioRunner = require("../src/lib/studio_runner")
 local testLib = require("../src/test")
+local Trust = require("../plugin/Trust")
 local sourcemap = require("../src/lib/sourcemap")
 local trayLib = require("../src/lib/tray")
 local treeLib = require("../src/lib/tree")
@@ -1710,6 +1711,83 @@ do
 		trayLib.encode({ state = "error", project = "P", error = "\xFF\xFE\xFD\xFC\xFB" })
 	)
 	equal("tray replaces a message that is not UTF-8", bad.error, "the message is not valid UTF-8")
+end
+
+-- Remembered sync (plugin/Trust.luau): when a published place may sync without a click
+do
+	local binding = {
+		projectId = "aaaa",
+		project = "Game",
+		savedAt = 1,
+		roots = { "ReplicatedStorage" },
+		openDigest = "00000001",
+		lastDigest = "00000002",
+	}
+	local start, why = Trust.decide(nil, "aaaa", "00000001")
+	check("trust: nothing remembered asks, with no reason", not start and why == nil)
+	start = Trust.decide(binding, "aaaa", "00000001")
+	check("trust: same project, place as it opened last time starts", start)
+	start = Trust.decide(binding, "aaaa", "00000002")
+	check("trust: same project, place as the last sync left it starts", start)
+	start, why = Trust.decide(binding, "bbbb", "00000001")
+	check(
+		"trust: another checkout asks",
+		not start and why ~= nil and string.find(why, "checkout", 1, true) ~= nil
+	)
+	start, why = Trust.decide(binding, nil, "00000001")
+	check("trust: an old server without projectId asks", not start and why ~= nil)
+	start, why = Trust.decide(binding, "aaaa", "00000003")
+	check(
+		"trust: a changed place asks",
+		not start and why ~= nil and string.find(why, "changed", 1, true) ~= nil
+	)
+	start, why =
+		Trust.decide({ projectId = "aaaa", project = "Game", savedAt = 1, roots = {} }, "aaaa", "00000001")
+	check("trust: no digests asks", not start and why ~= nil and string.find(why, "record", 1, true) ~= nil)
+
+	local stored = Trust.with(nil, "1:2", binding)
+	local back = Trust.binding(stored, "1:2")
+	check(
+		"trust: a binding round-trips",
+		back ~= nil and back.projectId == "aaaa" and back.lastDigest == "00000002"
+	)
+	check("trust: other places have no binding", Trust.binding(stored, "1:3") == nil)
+	check(
+		"trust: a malformed binding is ignored",
+		Trust.binding({ ["1:2"] = { projectId = 5 } }, "1:2") == nil
+	)
+	check(
+		"trust: forgetting removes the binding",
+		Trust.binding(Trust.with(stored, "1:2", nil), "1:2") == nil
+	)
+
+	check("trust: hash is stable", Trust.hash("print('hi')") == Trust.hash("print('hi')"))
+	check("trust: hash sees a one-byte change", Trust.hash("print('hi')") ~= Trust.hash("print('hj')"))
+	check("trust: hash sees the tail bytes", Trust.hash("abcdE") ~= Trust.hash("abcdF"))
+	check("trust: hash stays a 32-bit value", Trust.hash(string.rep("\255", 4097)) < 4294967296)
+
+	local function place(order: { string }, source: string): any
+		local service = roblox.Instance.new("Folder")
+		service.Name = "ReplicatedStorage"
+		for _, name in order do
+			local module = roblox.Instance.new("ModuleScript")
+			module.Name = name
+			module.Source = if name == "Score" then source else "return {}"
+			module.Parent = service
+		end
+		return service
+	end
+	local a = Trust.digest({ place({ "Score", "Util" }, "return 1") })
+	check("trust: digest ignores child order", a == Trust.digest({ place({ "Util", "Score" }, "return 1") }))
+	check(
+		"trust: digest sees an edited script",
+		a ~= Trust.digest({ place({ "Score", "Util" }, "return 2") })
+	)
+	check(
+		"trust: digest sees a renamed instance",
+		a ~= Trust.digest({ place({ "Score", "Tools" }, "return 1") })
+	)
+	check("trust: digest is 8 hex characters", string.match(a, "^%x%x%x%x%x%x%x%x$") ~= nil)
 end
 
 -- A failing test result names the checks that failed, not only that it failed

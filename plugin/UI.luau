@@ -55,6 +55,10 @@ export type ViewModel = {
 	errorItems: { ErrorItem },
 	history: { HistoryEntry },
 	activity: { { time: string, level: string, text: string } },
+	-- A published place waiting for Sync once / Always (docs/pairing.md).
+	awaiting: { project: string, reason: string?, canRemember: boolean }?,
+	-- This place syncs without asking on this device.
+	remembered: boolean,
 }
 
 export type Callbacks = {
@@ -64,6 +68,9 @@ export type Callbacks = {
 	onReconnect: () -> (),
 	onTogglePause: () -> (),
 	onSetSyncDisabled: (disabled: boolean) -> (),
+	onSyncOnce: () -> (),
+	onSyncAlways: () -> (),
+	onForgetPlace: () -> (),
 	onSelectInstance: (path: string) -> (),
 	onClearActivity: () -> (),
 }
@@ -1042,9 +1049,12 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 	local calloutIcon = icon("circle-i", banner, "CalloutIcon", nil, 1)
 	local bannerText = make("TextLabel", "Message", banner, nil, { LayoutOrder = 2, Text = "" }) :: TextLabel
 	local calloutAction = textButton(banner, "CalloutAction", "", "u-btn u-small u-primary", 3)
+	local calloutSecondary = textButton(banner, "CalloutSecondary", "", "u-btn u-small", 4)
 	local function fitCallout()
-		-- The icon (16) and the action, each followed by the 8 px gap.
-		local reserved = 24 + if calloutAction.Visible then calloutAction.AbsoluteSize.X + 8 else 0
+		-- The icon (16) and each action, each followed by the 8 px gap.
+		local reserved = 24
+			+ (if calloutAction.Visible then calloutAction.AbsoluteSize.X + 8 else 0)
+			+ (if calloutSecondary.Visible then calloutSecondary.AbsoluteSize.X + 8 else 0)
 		bannerText.Size = UDim2.new(1, -reserved, 0, 0)
 	end
 	fitCallout()
@@ -1155,7 +1165,9 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 	local versionBadge =
 		make("TextLabel", "Version", footerMain, nil, { LayoutOrder = 1, Text = "" }) :: TextLabel
 	make("Frame", "FooterSpacer", footerMain, nil, { LayoutOrder = 2 })
-	local disableBtn = textButton(footerMain, "DisableBtn", "Disable sync", "u-link", 3)
+	local forgetBtn = textButton(footerMain, "ForgetBtn", "Forget place", "u-link", 3)
+	forgetBtn:SetAttribute("Tip", "Ask again before syncing this published place")
+	local disableBtn = textButton(footerMain, "DisableBtn", "Disable sync", "u-link", 4)
 	local disableConfirmRow =
 		make("Frame", "DisableConfirmRow", footer, nil, { LayoutOrder = 2, Visible = false }) :: Frame
 	make(
@@ -1178,6 +1190,7 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 	local expandedHistory: { [string]: boolean } = {}
 	local lastVm: ViewModel? = nil
 	local calloutHandler: (() -> ())? = nil
+	local calloutSecondaryHandler: (() -> ())? = nil
 
 	type ActivityRow = { frame: Frame, time: TextLabel, glyph: TextLabel, message: TextLabel }
 	type HistoryRow = {
@@ -1427,16 +1440,35 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 	end
 
 	-- Status -----------------------------------------------------------------------------------------------------------
-	type Callout = { tone: Tone, glyph: string, text: string, action: string?, run: (() -> ())? }
+	type Callout = {
+		tone: Tone,
+		glyph: string,
+		text: string,
+		action: string?,
+		run: (() -> ())?,
+		secondary: string?,
+		runSecondary: (() -> ())?,
+	}
 
 	local function callout(vm: ViewModel): Callout?
-		if vm.state == "disabled" then
-			local published = vm.placeId ~= 0 and string.sub(vm.detail, 1, 9) == "Published"
+		local awaiting = vm.awaiting
+		if awaiting then
+			local why = if awaiting.reason then awaiting.reason .. " " else ""
+			return {
+				tone = "warn",
+				glyph = "triangle-exclamation",
+				text = `{why}Sync {awaiting.project} into this published place (PlaceId {vm.placeId})? Your files win over edits made in Studio.`,
+				action = "Sync once",
+				run = callbacks.onSyncOnce,
+				secondary = if awaiting.canRemember then "Always for this place" else nil,
+				runSecondary = if awaiting.canRemember then callbacks.onSyncAlways else nil,
+			}
+		elseif vm.state == "disabled" then
 			return {
 				tone = "off",
 				glyph = "chain-link-slash",
-				text = if published
-					then `Published place (PlaceId {vm.placeId}). Enable sync to write your files into it for this session: files win over edits made in Studio.`
+				text = if vm.placeId ~= 0
+					then "Sync is off for this session."
 					else "Sync is off for this place.",
 				action = "Enable sync",
 				run = function()
@@ -1504,7 +1536,9 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 			if (live or vm.state == "paused") and vm.project ~= "" then vm.project else "Umbilical"
 		)
 		local status: string
-		if hasErrors and live then
+		if vm.awaiting then
+			status = "Waiting for you"
+		elseif hasErrors and live then
 			status = if vm.revision > 0 then `Sync error · r{vm.revision}` else "Sync error"
 		elseif vm.state == "connected" then
 			status = if vm.revision > 0 then `In sync · r{vm.revision}` else "In sync"
@@ -1533,6 +1567,7 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 		setVisible(banner, note ~= nil)
 		setVisible(bannerLine, note ~= nil)
 		calloutHandler = if note then note.run else nil
+		calloutSecondaryHandler = if note then note.runSecondary else nil
 		if note then
 			setText(bannerText, note.text)
 			setIcon(calloutIcon, note.glyph)
@@ -1540,6 +1575,8 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 			setVisible(calloutAction, note.action ~= nil)
 			setText(calloutAction, note.action or "")
 		end
+		setVisible(calloutSecondary, note ~= nil and note.secondary ~= nil)
+		setText(calloutSecondary, if note then note.secondary or "" else "")
 
 		-- Details
 		if not portFocused then
@@ -1577,6 +1614,7 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 			confirmingDisable = false
 		end
 		setVisible(disableBtn, vm.state ~= "disabled")
+		setVisible(forgetBtn, vm.remembered)
 		setVisible(footerMain, not confirmingDisable)
 		setVisible(disableConfirmRow, confirmingDisable)
 
@@ -1675,6 +1713,14 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 			calloutHandler()
 		end
 	end)
+	onClick(calloutSecondary, function()
+		if calloutSecondaryHandler then
+			calloutSecondaryHandler()
+		end
+	end)
+	onClick(forgetBtn, function()
+		callbacks.onForgetPlace()
+	end)
 	onClick(clearBtn, function()
 		callbacks.onClearActivity()
 	end)
@@ -1717,6 +1763,8 @@ function UI.create(pluginObject: Plugin, callbacks: Callbacks): Handle
 	track(widget:GetAttributeChangedSignal("TestTheme"):Connect(applyTheme))
 	track(calloutAction:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitCallout))
 	track(calloutAction:GetPropertyChangedSignal("Visible"):Connect(fitCallout))
+	track(calloutSecondary:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitCallout))
+	track(calloutSecondary:GetPropertyChangedSignal("Visible"):Connect(fitCallout))
 
 	track(button.Click:Connect(function()
 		widget.Enabled = not widget.Enabled
