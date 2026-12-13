@@ -221,11 +221,28 @@ Add `"--port", "34873"` to `args`, or set `UMBILICAL_PORT`, if your server uses 
 | Tool | What it does |
 |---|---|
 | `umbilical_status` | Revision, connected Studios, `inSync`, apply errors, `rebuildNeeded`, warnings; `waitForSync: true` waits for the last save. |
+| `umbilical_locate` | Maps an instance to its source files or a file to its instances on disk. Works without Studio or `serve`. |
 | `umbilical_tree` | Walks the live `DataModel` (`path`, `depth`, `maxNodes`, `includeProperties`, attributes, tags, script `Source`). |
 | `umbilical_logs` | Studio Output, filtered (`since` cursor, `level`, `contains`, `limit`, `clear`). |
 | `umbilical_eval` | Runs Luau in Edit mode; returns what it printed and its serialized return values. |
 | `umbilical_playtest` | Calls `StudioTestService:ExecutePlayModeAsync(args)` in the open Studio; returns `EndTest(result)` and the playtest's logs. |
 | `umbilical_test` | Edit-mode scripts and playtests in turn, `open`, `hidden` or `auto`. |
+
+### Find the source of a Studio error
+
+Given a stack frame in `ServerScriptService.Server`, ask `umbilical_locate` for
+`{"instance":"ServerScriptService.Server"}`. To check what a change affects, pass
+`{"file":"src/server/init.server.luau"}` instead. Try both directions from this checkout:
+
+```bash
+umbilical locate tests/fixtures/full --instance ServerScriptService.Server --json
+umbilical locate tests/fixtures/full --file src/server/init.server.luau
+```
+
+Use the exact dotted path below the project root and file paths relative to the project folder.
+Each query reads the current project from disk. The result includes all matches, even when names
+collide. An instance declared inline can have no direct files. Runtime clones and unsaved Studio
+changes only appear in the live tree.
 
 ## Rojo compatibility
 
@@ -272,7 +289,7 @@ umbilical serve default.project.json
 | Studio Output in the terminal | `umbilical logs [-f]` | — |
 | Luau in Edit mode from the terminal | `umbilical eval` (no `LoadStringEnabled`) | — |
 | Studio tests from the terminal | `umbilical test --open` / `--hidden` | — |
-| MCP server for AI agents | `umbilical mcp` (6 tools) | — |
+| MCP server for AI agents | `umbilical mcp` (7 tools) | — |
 | Setup check | `umbilical doctor` | — |
 | Platforms | The same six as Rojo (Windows, macOS, Linux; x64 and Arm), all but Windows x64 [experimental](#platform-support) (from 0.6.0) | Windows, macOS, Linux |
 | Two-way sync (Studio to files) | Planned ([roadmap](docs/roadmap.md), phase 9) | `rojo syncback` from a place file |

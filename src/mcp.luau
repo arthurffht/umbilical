@@ -9,6 +9,7 @@ local process = require("@lune/process")
 local serde = require("@lune/serde")
 local stdio = require("@lune/stdio")
 
+local locate = require("./lib/locate")
 local pathLib = require("./lib/path")
 local projectLib = require("./lib/project")
 local testLib = require("./test")
@@ -25,6 +26,15 @@ export type Options = {
 }
 
 local TOOLS: { { [string]: any } } = {
+	{
+		name = "umbilical_locate",
+		description = "Find all matching instances and source files on disk without Studio or serve. Supply exactly one of instance (e.g. ReplicatedStorage.Shared.Config, omit the root) or file (project-relative path).",
+		inputSchema = {
+			type = "object",
+			properties = { instance = { type = "string" }, file = { type = "string" } },
+			additionalProperties = false,
+		},
+	},
 	{
 		name = "umbilical_status",
 		description = "Get live sync status from `umbilical serve`: project, revision, instance count, connected Studio clients, inSync state, apply errors, warnings, rebuildNeeded properties, and log buffer stats. Set waitForSync=true to wait until Studio acknowledges the latest files on disk.",
@@ -176,16 +186,20 @@ local function send(message: { [string]: any })
 	stdio.write(serde.encode("json", message) .. "\n")
 end
 
-local function toolOk(payload: any): { [string]: any }
+local function toolText(text: string): { [string]: any }
 	return {
 		content = {
 			{
 				type = "text",
-				text = serde.encode("json", payload, true),
+				text = text,
 			},
 		},
 		isError = false,
 	}
+end
+
+local function toolOk(payload: any): { [string]: any }
+	return toolText(serde.encode("json", payload, true))
 end
 
 local function toolError(message: string, extra: { [string]: any }?): { [string]: any }
@@ -262,7 +276,10 @@ local function callTool(
 	local port = tonumber(args.port) or basePort
 	local baseUrl = `http://127.0.0.1:{port}`
 
-	if name == "umbilical_status" then
+	if name == "umbilical_locate" then
+		local ok, result = pcall(locate.query, options.projectPath, args.instance, args.file)
+		return if ok then toolText(locate.encode(result)) else toolError(tostring(result))
+	elseif name == "umbilical_status" then
 		if args.waitForSync == true then
 			local ok, statusCode, data = httpPost(baseUrl .. "/sync/wait", {
 				timeout = tonumber(args.timeoutSeconds) or 15,

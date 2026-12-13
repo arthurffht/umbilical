@@ -35,6 +35,23 @@ end
 fs.writeDir(WORK)
 fs.copy("tests/fixtures/full", ROOT)
 
+-- Exercise the CLI before serve starts. Decoding JSON alone loses the distinction between [] and {}.
+local function offline(args: { string }): string
+	local command = { "locate", PROJECT, "--json", table.unpack(args) }
+	local result = if EXE
+		then process.exec(EXE, command)
+		else process.exec("lune", { "run", "src/main.luau", table.unpack(command) })
+	assert(result.ok, result.stderr)
+	return result.stdout
+end
+local missing = offline({ "--file", "src/shared/Hidden.ignored.luau" })
+check(
+	"offline lookup returns an empty array for misses",
+	string.find(missing, '"matches":[]', 1, true) ~= nil
+)
+local inline = offline({ "--instance", "Workspace.Rotated" })
+check("inline instances have an empty file array", string.find(inline, '"filePaths":[]', 1, true) ~= nil)
+
 local serverArgs = { "serve", PROJECT, "--port", tostring(PORT) }
 -- No status icon while testing.
 local NO_TRAY = { env = { UMBILICAL_NO_TRAY = "1" } }
@@ -276,14 +293,45 @@ if listRes and listRes.result and listRes.result.tools then
 	end
 end
 check(
-	"tools/list exposes all 6 Umbilical tools",
+	"tools/list exposes all 7 Umbilical tools",
 	toolNames.umbilical_status
+		and toolNames.umbilical_locate
 		and toolNames.umbilical_tree
 		and toolNames.umbilical_logs
 		and toolNames.umbilical_eval
 		and toolNames.umbilical_playtest
 		and toolNames.umbilical_test
 )
+
+local function lookup(id: number, arguments: { [string]: any })
+	return toolPayload(rpc({
+		jsonrpc = "2.0",
+		id = id,
+		method = "tools/call",
+		params = { name = "umbilical_locate", arguments = arguments },
+	}))
+end
+
+local lookupError, found = lookup(101, { instance = "ServerScriptService.Server" })
+check(
+	"locate resolves an init script",
+	not lookupError
+		and found
+		and found.count == 1
+		and table.find(found.matches[1].filePaths, "src/server/init.server.luau") ~= nil
+)
+local fileError, mapped = lookup(102, { file = "src/shared/Config.lua" })
+check(
+	"locate maps a file to its instance",
+	not fileError
+		and mapped
+		and mapped.count == 1
+		and mapped.matches[1].instance == "ReplicatedStorage.Shared.Config"
+)
+local ignoredError, ignored = lookup(103, { file = "src/shared/Hidden.ignored.luau" })
+check("locate respects ignore rules", not ignoredError and ignored and ignored.count == 0)
+local invalid = lookup(104, { instance = "Workspace", file = "src/data.txt" })
+check("locate rejects conflicting selectors", invalid)
 
 -- 3. umbilical_status (running, waitForSync, and unreachable port)
 local stErr, stData = toolPayload(rpc({

@@ -9,6 +9,7 @@ local stdio = require("@lune/stdio")
 
 local cliLib = require("./cli")
 local dom = require("./lib/dom")
+local locate = require("./lib/locate")
 local mcpLib = require("./mcp")
 local pathLib = require("./lib/path")
 local platform = require("./lib/platform")
@@ -33,6 +34,7 @@ Commands:
       --plugin <NAME>          Write a model (.rbxm, .rbxmx) to Studio's local Plugins folder
       --watch                  Rebuild after every relevant file change (Ctrl+C to stop)
       --no-tray, --notify      With --watch: the status icon, as for serve
+  locate [PROJECT]             Find sources offline (--instance A.B or --file PATH, optional --json)
   sourcemap [PROJECT]          Write the sourcemap luau-lsp reads (stdout, or -o <FILE>)
       --include-non-scripts    Keep instances that are neither scripts nor contain scripts
       --absolute               Absolute file paths
@@ -92,6 +94,8 @@ type Args = {
 }
 
 local VALUE_OPTIONS = {
+	instance = true,
+	file = true,
 	output = true,
 	plugin = true,
 	port = true,
@@ -735,6 +739,22 @@ local function doctorCommand(raw: { string })
 end
 
 local COMMANDS: { [string]: (args: { string }) -> () } = {
+	locate = function(raw)
+		local args = parseArgs(raw, { instance = true, file = true, json = true })
+		local result = locate.query(args.positional[1], args.options.instance, args.options.file)
+		if args.options.json then
+			print(locate.encode(result))
+		elseif result.count == 0 then
+			print("No matches")
+		else
+			for _, match in result.matches do
+				local sources = if #match.filePaths > 0
+					then table.concat(match.filePaths, ", ")
+					else "(no direct file)"
+				print(`{match.instance} ({match.className})  {sources}`)
+			end
+		end
+	end,
 	plugin = pluginCommand,
 	build = build,
 	sourcemap = sourcemap,
