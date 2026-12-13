@@ -21,6 +21,7 @@ local platform = require("../src/lib/platform")
 local projectIdentity = require("../src/lib/identity")
 local release = require("../scripts/lib/release")
 local native = require("../src/lib/native")
+local outputLib = require("../src/lib/output")
 local snapshot = require("../src/lib/snapshot")
 local studioRunner = require("../src/lib/studio_runner")
 local testLib = require("../src/test")
@@ -199,6 +200,45 @@ equal("attributes numeric types", attributes.encode(resolvedAttrs), expectedAttr
 local ROOT = pathLib.absolute("build/unit")
 if fs.isDir(ROOT) then
 	fs.removeDir(ROOT)
+end
+
+-- output files are written whole: a reader never sees half of one (tests/watch.luau read a half-written place)
+do
+	local file = ROOT .. "/output/nested/Out.rbxl"
+	outputLib.write(file, "first")
+	equal("output creates parent folders and writes", fs.readFile(file), "first")
+	outputLib.write(file, "second")
+	equal("output replaces the file", fs.readFile(file), "second")
+	check("output leaves no temporary file", not fs.isFile(outputLib.tempPath(file)))
+	local ignored = outputLib.paths(ROOT .. "/Output/Dev.rbxl")
+	check(
+		"output ignore set has the file and its temporary file, lower case",
+		ignored[string.lower(ROOT .. "/output/dev.rbxl")] == true
+			and ignored[string.lower(ROOT .. "/output/dev.rbxl.tmp")] == true
+	)
+
+	local a, b = string.rep("a", 2_000_000), string.rep("b", 2_000_000)
+	outputLib.write(file, a)
+	local done, reads, partial = false, 0, 0
+	local reader = task.spawn(function()
+		while not done do
+			local ok, text = pcall(fs.readFile, file)
+			reads += 1
+			if not ok or (text ~= a and text ~= b) then
+				partial += 1
+			end
+		end
+	end)
+	for i = 1, 60 do
+		outputLib.write(file, if i % 2 == 0 then a else b)
+	end
+	done = true
+	task.cancel(reader)
+	check(
+		`output is never read half-written ({reads} reads)`,
+		reads > 0 and partial == 0,
+		`{partial} bad reads`
+	)
 end
 
 do

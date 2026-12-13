@@ -11,6 +11,7 @@ local cliLib = require("./cli")
 local dom = require("./lib/dom")
 local locate = require("./lib/locate")
 local mcpLib = require("./mcp")
+local outputLib = require("./lib/output")
 local pathLib = require("./lib/path")
 local platform = require("./lib/platform")
 local projectLib = require("./lib/project")
@@ -167,13 +168,6 @@ local function parseArgs(raw: { string }, allowed: { [string]: boolean }): Args
 	return args
 end
 
-local function ensureParent(filePath: string)
-	local parent = pathLib.parent(filePath)
-	if parent ~= "." and not fs.isDir(parent) then
-		fs.writeDir(parent)
-	end
-end
-
 local function milliseconds(start: number): string
 	return string.format("%.0f ms", (os.clock() - start) * 1000)
 end
@@ -269,9 +263,7 @@ local function watchProject(
 		end
 	end
 
-	local ignorePaths: { [string]: boolean }? = if ignorePath
-		then { [string.lower(ignorePath)] = true }
-		else nil
+	local ignorePaths: { [string]: boolean }? = if ignorePath then outputLib.paths(ignorePath) else nil
 
 	local watching = watcher.createSession({
 		roots = roots,
@@ -356,8 +348,7 @@ local function build(raw: { string })
 		local start = os.clock()
 		local root, project = snapshotLib.fromProject(projectPath)
 		local contents = dom.serialize(root, kind)
-		ensureParent(outputPath)
-		fs.writeFile(outputPath, contents)
+		outputLib.write(outputPath, contents)
 		print(
 			`built {pathLib.display(outputPath)}: {snapshotLib.count(root)} instances, {#contents} bytes, {milliseconds(
 				start
@@ -409,12 +400,10 @@ local function sourcemap(raw: { string })
 		}, files)
 		if outputPath then
 			if not watch then
-				ensureParent(outputPath)
-				fs.writeFile(outputPath, encoded)
+				outputLib.write(outputPath, encoded)
 				print(`Created sourcemap at {output}`)
 			elseif encoded ~= lastWritten then
-				ensureParent(outputPath)
-				fs.writeFile(outputPath, encoded)
+				outputLib.write(outputPath, encoded)
 				local firstWrite = lastWritten == nil
 				lastWritten = encoded
 				if firstWrite then
@@ -607,7 +596,7 @@ local function pluginCommand(raw: { string })
 		fs.writeDir(folder)
 	end
 	local target = pathLib.join(folder, "Umbilical.rbxm")
-	fs.writeFile(target, model)
+	outputLib.write(target, model)
 
 	local icons: { dark: string, light: string } = require("./generated/icon") :: any
 	local iconInstalled = 0

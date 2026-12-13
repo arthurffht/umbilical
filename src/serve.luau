@@ -12,6 +12,7 @@ local task = require("@lune/task")
 
 local identity = require("./lib/identity")
 local incremental = require("./lib/incremental")
+local outputLib = require("./lib/output")
 local pathLib = require("./lib/path")
 local projectLib = require("./lib/project")
 local snapshotLib = require("./lib/snapshot")
@@ -136,11 +137,7 @@ function serve.run(projectPath: string, options: Options)
 			smCache
 		)
 		if encoded ~= lastSourcemap then
-			local parent = pathLib.parent(sourcemapPath)
-			if parent ~= "." and not fs.isDir(parent) then
-				fs.writeDir(parent)
-			end
-			fs.writeFile(sourcemapPath, encoded)
+			outputLib.write(sourcemapPath, encoded)
 			lastSourcemap = encoded
 		end
 	end
@@ -572,9 +569,7 @@ function serve.run(projectPath: string, options: Options)
 	-- Changes: collect relevant events, then incrementally resnapshot touched subtrees once things are quiet.
 	local QUIET = 0.03
 	local MAX_DELAY = 0.3
-	local ignorePaths: { [string]: boolean }? = if sourcemapPath
-		then { [string.lower(sourcemapPath)] = true }
-		else nil
+	local ignorePaths: { [string]: boolean }? = if sourcemapPath then outputLib.paths(sourcemapPath) else nil
 	local dirtySince: number? = nil
 	local lastEvent = 0
 	local busy = false
