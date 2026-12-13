@@ -40,7 +40,7 @@ first check is slower while that happens.
 - [tests/](tests): unit tests, Rojo parity, fixtures, end-to-end and Studio tests.
 - [scripts/](scripts): checks, packaging, icons and screenshot tooling.
 - [docs/](docs): phase logs, the wire protocol, the roadmap and the adoption plan.
-- `examples/`: small sample projects, planned in [docs/adoption.md](docs/adoption.md) but not in the repository yet.
+- [examples/](examples): small sample projects; [first-fix](examples/first-fix/README.md) is the one the README uses.
 
 ## Before a pull request
 

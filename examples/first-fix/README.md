@@ -29,15 +29,16 @@ umbilical test --open
 1. `locate` shows which file holds the `Score` module, without Studio.
 2. `serve` syncs the project into the open Baseplate. Click **Enable Sync** in the Umbilical panel if it asks.
    It keeps running, so run the next command in a second terminal, in the same folder.
-3. `test --open` runs the test in that Studio. It fails: the warnings in Studio's Output window (also
-   `umbilical logs --level warning`) say which expectations broke, such as `streakBonus(3)`.
+3. `test --open` runs the test in that Studio. It fails and lists each expectation that broke, such as
+   `streakBonus(3): expected 1, got 0`. The same lines appear as warnings in Studio's Output window and in
+   `umbilical logs --level warning`.
 4. Open `src/shared/Score.luau`, fix the line and save. `serve` sends the change to Studio.
 5. Run `umbilical test --open` again. It passes.
 
 ## Without a window
 
 `umbilical test --hidden` runs the same test in a fresh hidden Studio, built from the files: no `serve` and no open
-place needed (Windows and macOS). Add `--json` to see the failure messages in the report.
+place needed (Windows and macOS). Add `--json` for a machine-readable report.
 
 ## Stopping
 
