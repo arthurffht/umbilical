@@ -587,6 +587,14 @@ local welcome = waitFor(client, "welcome", 5)
 check("welcome", welcome ~= nil and welcome.protocol == 1 and welcome.mount == "game")
 local initialProjectId = if welcome then welcome.projectId else nil
 check("welcome has a 32-hex projectId", isProjectId(initialProjectId))
+local roots = if welcome and type(welcome.roots) == "table" then table.concat(welcome.roots, ",") else nil
+check(
+	"welcome lists the project's top-level services, sorted",
+	roots ~= nil
+		and string.find(roots, "ReplicatedStorage", 1, true) ~= nil
+		and string.find(roots, "Workspace", 1, true) ~= nil,
+	roots
+)
 local initialStatus = status()
 check(
 	"/status has the welcome projectId",

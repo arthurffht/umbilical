@@ -76,6 +76,24 @@ local function mountTarget(root: Snapshot): string
 	return if root.className == "DataModel" then "game" else "ServerStorage"
 end
 
+-- The top-level instances the project writes to (services, or ServerStorage for a model project), sorted: the plugin
+-- fingerprints them before a sync to tell whether a published place changed since the last session (docs/pairing.md).
+local function rootNames(root: Snapshot): { string }
+	if root.className ~= "DataModel" then
+		return { "ServerStorage" }
+	end
+	local names: { string } = {}
+	local seen: { [string]: boolean } = {}
+	for _, child in root.children do
+		if not seen[child.name] then
+			seen[child.name] = true
+			table.insert(names, child.name)
+		end
+	end
+	table.sort(names)
+	return names
+end
+
 function serve.run(projectPath: string, options: Options)
 	local log: (string) -> () = options.log or function(line: string)
 		print(line)
@@ -452,6 +470,7 @@ function serve.run(projectPath: string, options: Options)
 				projectId = projectId,
 				clientId = client.id,
 				mount = mountTarget(served.root),
+				roots = rootNames(served.root),
 			})
 			local confirm = client.capabilities.confirm
 			if confirm then

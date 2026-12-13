@@ -86,6 +86,10 @@ Answer to a server `request`.
 
 `mount` in `welcome` is `"game"` when the project root is a `DataModel`, or `"ServerStorage"` when serving a model project (any other root class). Protocol version stays `1`.
 
+`roots` in `welcome` lists, sorted, the top-level instances the project writes to: the services under its
+`DataModel`, or `["ServerStorage"]` for a model project. A plugin that asked for `confirm` fingerprints them
+before sending `start` ([remembered sync](pairing.md)).
+
 `projectId` is a random identifier represented by 32 lowercase hex characters. It is saved by absolute project file
 path in the user's `projects.json` registry, so it survives a server restart and a copy of the checkout gets its own ID.
 The registry lives beside the native helper cache on each OS. `UMBILICAL_DATA_DIR` overrides its location to
