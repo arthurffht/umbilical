@@ -8,7 +8,7 @@ Each section starts with a one-line summary; the release workflow builds the Git
 `docs/release-notes.md`). The entries for 0.1.0 to 0.3.0 were written after those releases, from the Git history
 and the phase logs in `docs/`.
 
-## [0.7.0] - Unreleased
+## [0.7.0] - 2026-12-13
 
 Published places can sync without a click each session, failing tests say which check broke, and a sample game
 teaches the workflow.
@@ -17,7 +17,7 @@ teaches the workflow.
 - **Remembered sync for published places.** The panel asks **Sync once** or **Always for this place**. A remembered
   place syncs by itself while the same project checkout serves it and nobody else changed the place since the
   last session; otherwise it asks again with the reason. **Forget place** removes it. Stored on this device only
-  ([design](docs/pairing.md)).
+  ([design](https://github.com/arthurffht/umbilical/blob/main/docs/pairing.md)).
 - `serve`: a stable `projectId` per checkout in `welcome`, `GET /status` and `umbilical_status`; the `confirm`
   capability makes the server wait for `start` before the first sync; `welcome.roots` lists the services the project
   writes to.

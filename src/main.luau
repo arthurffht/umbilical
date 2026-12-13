@@ -22,7 +22,7 @@ local trayLib = require("./lib/tray")
 local vfsLib = require("./lib/vfs")
 local watcher = require("./lib/watcher")
 
-local VERSION = "0.6.0"
+local VERSION = "0.7.0"
 
 local USAGE = [[
 Umbilical: build, sync, test and MCP bridge between files, AI agents and Roblox Studio.

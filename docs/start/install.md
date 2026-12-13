@@ -52,7 +52,7 @@ Verify the build provenance with the [GitHub CLI](https://cli.github.com).
 Replace the example filename with the archive you downloaded.
 
 ```bash
-gh attestation verify umbilical-0.6.0-windows-x86_64.zip --repo arthurffht/umbilical
+gh attestation verify umbilical-0.7.0-windows-x86_64.zip --repo arthurffht/umbilical
 ```
 
 ## Update
@@ -85,9 +85,9 @@ Run `umbilical doctor` from your project folder. For example, on Windows with
 Studio connected, the report can look like this.
 
 ```text
-umbilical doctor (v0.6.0)
+umbilical doctor (v0.7.0)
   ok   Roblox Studio: 1 install(s) found (version-7f4fdf0456f844a4)
-  ok   Studio plugin: up to date (0.6.0)
+  ok   Studio plugin: up to date (0.7.0)
   ok   Plugin icons: Dark and Light icons installed
   ok   Hidden test flags: StudioDelayRenderThrottleOnFocusLoss configured
   ok   Native helper: windows-x86_64 (%LOCALAPPDATA%\Umbilical\umbilical-native-<hash>.exe)
