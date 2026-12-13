@@ -38,6 +38,8 @@ Lune runtime (see README.md). It replaces Rojo for [Subframe](https://github.com
   (`scripts/screenshots.luau`, `scripts/readme-art.luau`).
 
 ## Working with the user
+- Use the contributor's configured Git identity. Keep credit for human co-authors. Do not add AI tools as
+  authors or co-authors. Describe material AI assistance and human verification in the PR when relevant.
 - Talk to the user in Brazilian Portuguese. Code, comments, docs and commit messages are in English.
 - Act directly. Ask first only before something hard to undo or visible to others: publishing a release, making the
   repository public, deleting things you did not create, changing the Subframe repository beyond the step 5 switch.

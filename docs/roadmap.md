@@ -1,5 +1,7 @@
 # Roadmap to 1.0: better than Rojo on every count
 
+See the [adoption plan](adoption.md) for the proposed delivery order after 0.6, UX decisions and pilot gates.
+
 Status: proposed 2026-12-08, replacing the plan of 2026-12-02 (phases 4 to 9). Phases 1 to 5 are done (v0.4.0);
 v0.5.0 (2026-12-08) syncs published places after Enable Sync. This plan covers phases 6 to 11, up to 1.0.
 
