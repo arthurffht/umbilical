@@ -1,0 +1,4 @@
+test (hidden Studio):
+ok   [script] specs (*.spec) (0.00 s)
+STUDIO exit=0 seconds=22 peakMB=2157 hidden=3 focusReturned=0
+TEST OK (22.66 s)

@@ -3,7 +3,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/hero-dark.png" />
   <source media="(prefers-color-scheme: light)" srcset="assets/readme/hero-light.png" />
-  <img alt="Umbilical: your files, live in Roblox Studio. The Umbilical panel in Studio beside a terminal running umbilical serve." src="assets/readme/hero-dark.png" width="100%" />
+  <img alt="Umbilical serves the FirstFix sample. A test fails, saving the fix to Score.luau syncs the edit to Roblox Studio, and rerunning the test passes." src="assets/readme/hero-dark.png" width="100%" />
 </picture>
 
 **Sync files, find Roblox errors and rerun playtests from your editor.**
