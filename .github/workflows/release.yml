@@ -41,6 +41,7 @@ jobs:
         with:
           path: ~/.rokit/tool-storage
           key: rokit-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rokit.toml') }}
+      - uses: ./.github/actions/windows-unzip
       - uses: CompeyDev/setup-rokit@1d9390883f7ebce19d48f5b8d006e11d387c92ab # v0.2.1
         with:
           version: v1.2.0
@@ -84,6 +85,7 @@ jobs:
         with:
           path: ~/.rokit/tool-storage
           key: rokit-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rokit.toml') }}
+      - uses: ./.github/actions/windows-unzip
       - uses: CompeyDev/setup-rokit@1d9390883f7ebce19d48f5b8d006e11d387c92ab # v0.2.1
         with:
           version: v1.2.0
@@ -144,6 +146,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/windows-unzip
       - uses: CompeyDev/setup-rokit@1d9390883f7ebce19d48f5b8d006e11d387c92ab # v0.2.1
         with:
           version: v1.2.0

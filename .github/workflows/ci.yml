@@ -40,6 +40,7 @@ jobs:
         with:
           path: ~/.rokit/tool-storage
           key: rokit-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rokit.toml') }}
+      - uses: ./.github/actions/windows-unzip
       - uses: CompeyDev/setup-rokit@1d9390883f7ebce19d48f5b8d006e11d387c92ab # v0.2.1
         with:
           version: v1.2.0

@@ -1,0 +1,40 @@
+name: unzip on Windows
+description: >
+  GitHub's Windows images stopped shipping unzip in December 2026, and setup-rokit's install.sh needs it. Windows'
+  own tar (bsdtar) reads zip files, so a small script stands in for `unzip [-o] [-q] ZIP [MEMBER...] [-d DIR]`.
+  Does nothing on other systems.
+runs:
+  using: composite
+  steps:
+    - if: runner.os == 'Windows'
+      shell: bash
+      run: |
+        if command -v unzip >/dev/null 2>&1; then
+          exit 0
+        fi
+        shim="$RUNNER_TEMP/unzip-shim"
+        mkdir -p "$shim"
+        cat > "$shim/unzip" <<'EOF'
+        #!/usr/bin/env bash
+        set -euo pipefail
+        zip=""
+        dir="."
+        members=()
+        while [ $# -gt 0 ]; do
+        	case "$1" in
+        	-d)
+        		dir="$2"
+        		shift 2
+        		;;
+        	-*) shift ;;
+        	*)
+        		if [ -z "$zip" ]; then zip="$1"; else members+=("$1"); fi
+        		shift
+        		;;
+        	esac
+        done
+        mkdir -p "$dir"
+        "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$zip" -C "$dir" "${members[@]}"
+        EOF
+        chmod +x "$shim/unzip"
+        echo "$shim" >> "$GITHUB_PATH"
