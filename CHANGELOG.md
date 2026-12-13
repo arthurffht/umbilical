@@ -8,6 +8,28 @@ Each section starts with a one-line summary; the release workflow builds the Git
 `docs/release-notes.md`). The entries for 0.1.0 to 0.3.0 were written after those releases, from the Git history
 and the phase logs in `docs/`.
 
+## [0.7.0] - Unreleased
+
+Published places can sync without a click each session, failing tests say which check broke, and a sample game
+teaches the workflow.
+
+### Added
+- **Remembered sync for published places.** The panel asks **Sync once** or **Always for this place**. A remembered
+  place syncs by itself while the same project checkout serves it and nobody else changed the place since the
+  last session; otherwise it asks again with the reason. **Forget place** removes it. Stored on this device only
+  ([design](docs/pairing.md)).
+- `serve`: a stable `projectId` per checkout in `welcome`, `GET /status` and `umbilical_status`; the `confirm`
+  capability makes the server wait for `start` before the first sync; `welcome.roots` lists the services the project
+  writes to.
+- `umbilical locate`: maps an instance to its files and a file to its instances, offline (CLI and MCP).
+- `examples/first-fix`: Lantern Run, a small game with a failing spec to fix.
+- CONTRIBUTING.md, SECURITY.md, a shorter README, guides and references under `docs/`, and a Brazilian Portuguese
+  quickstart.
+
+### Changed
+- A failing spec lists the checks that failed (up to 10) instead of `returned ok = false`.
+- The plugin sends `confirm`; with a server older than 0.7 a published place asks every session, as before.
+
 ## [0.6.0] - 2026-12-08
 
 Every platform Rojo ships (Linux, Windows on Arm and Intel Macs are experimental), a suite of Rojo's open bugs, a

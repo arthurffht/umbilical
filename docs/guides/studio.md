@@ -4,7 +4,7 @@
 
 Keep `umbilical serve` running in one terminal from your project folder. The
 Studio plugin connects automatically without a permission prompt in a local
-place. In a published place it waits until you click **Enable sync**.
+place. In a published place it asks first: **Sync once** or **Always for this place**.
 
 ```bash
 umbilical serve
@@ -62,7 +62,7 @@ end-to-end results.
   `Paused · 2 pending` or `Sync error`. Use the controls beside it to pause,
   resume or reconnect.
 - The callout below the header offers the action for the current state.
-  Use **Enable sync** in a published place, **Resume** while paused,
+  Use **Sync once** or **Always for this place** in a published place, **Resume** while paused,
   **Retry** when no server answers and **Details** for errors.
 - Below 250 px wide, tabs become icons and timestamps disappear. Below
   300 px tall, the panel shows status and details only. At 520 px wide
@@ -77,9 +77,20 @@ end-to-end results.
 
 ## Published places and connection settings
 
-Sync pauses during a running playtest. The plugin starts with **Sync off**
-in a published place. **Enable sync** lets Umbilical apply files to that
-place for the current session. Files take precedence over edits in Studio.
+Sync pauses during a running playtest. In a published place the plugin
+connects but applies nothing until you answer. Files take precedence over
+edits in Studio.
+
+- **Sync once** syncs for this session, from this project checkout only.
+- **Always for this place** also remembers the place on this device. Later
+  sessions sync with no click while the same checkout serves it and nobody
+  else changed the place: another checkout on the port, a teammate's
+  publish or an edit made in Studio after the last sync makes the plugin ask
+  again. **Forget place**, at the bottom of the panel, removes the memory.
+
+The memory lives in the plugin's settings on this device, never in the
+place. A server older than 0.7 cannot be remembered and asks every session.
+See [the design](../pairing.md) for the exact rules.
 
 To restrict which places can connect, list allowed place IDs in
 `servePlaceIds` or forbidden IDs in `blockedPlaceIds` in the project file.
