@@ -29,6 +29,8 @@ local EXE = if exeIndex then process.args[exeIndex + 1] else nil
 local WORK = pathLib.absolute("build/serve-test")
 local ROOT = WORK .. "/full"
 local PROJECT = ROOT .. "/default.project.json"
+local DATA_DIR = WORK .. "/data"
+local PROJECTS_FILE = DATA_DIR .. "/Umbilical/projects.json"
 
 -- Pick a free port seeded from time and checkout path so parallel runs in separate worktrees never collide.
 local function pickFreePort(): number
@@ -55,7 +57,16 @@ end
 
 local PORT = pickFreePort()
 -- No status icon while testing; the tray section below drives it in its test mode.
-local NO_TRAY = { env = { UMBILICAL_NO_TRAY = "1" } }
+local NO_TRAY = { UMBILICAL_NO_TRAY = "1" }
+
+local function startServer(args: { string }, env: { [string]: string }): process.ChildProcess
+	local childEnv = table.clone(env)
+	childEnv.UMBILICAL_DATA_DIR = DATA_DIR
+	local options = { env = childEnv }
+	return if EXE
+		then process.create(EXE, args, options)
+		else process.create("lune", { "run", "src/main.luau", table.unpack(args) }, options)
+end
 
 local failures = 0
 local function check(name: string, ok: boolean, detail: string?)
@@ -73,9 +84,7 @@ fs.writeDir(WORK)
 fs.copy("tests/fixtures/full", ROOT)
 
 local serverArgs = { "serve", PROJECT, "--port", tostring(PORT) }
-local server = if EXE
-	then process.create(EXE, serverArgs, NO_TRAY)
-	else process.create("lune", { "run", "src/main.luau", table.unpack(serverArgs) }, NO_TRAY)
+local server = startServer(serverArgs, NO_TRAY)
 local serverLog: { string } = {}
 local function drainStream(stream: typeof(server.stdout), prefix: string)
 	task.spawn(function()
@@ -94,9 +103,9 @@ drainStream(server.stdout, "")
 drainStream(server.stderr, "[stderr] ")
 
 -- POST /stop, then wait for the port to close. Killing `server` alone would only stop a Rokit shim.
-local function stopServer(): boolean
+local function stopServer(child: process.ChildProcess, targetPort: number): boolean
 	local request: net.FetchParams = {
-		url = `http://127.0.0.1:{PORT}/stop`,
+		url = `http://127.0.0.1:{targetPort}/stop`,
 		method = "POST",
 		headers = { ["content-type"] = "application/json" } :: net.HttpHeaderMap,
 		body = "{}",
@@ -104,19 +113,19 @@ local function stopServer(): boolean
 	pcall(net.request, request)
 	local started = os.clock()
 	while os.clock() - started < 3 do
-		local ok = pcall(net.request, `http://127.0.0.1:{PORT}/status`)
+		local ok = pcall(net.request, `http://127.0.0.1:{targetPort}/status`)
 		if not ok then
-			server:kill()
+			child:kill()
 			return true
 		end
 		task.wait(0.05)
 	end
-	server:kill()
+	child:kill()
 	return false
 end
 
 local function finish(code: number): never
-	stopServer()
+	stopServer(server, PORT)
 	print("--- server log")
 	for _, line in serverLog do
 		print("  " .. line)
@@ -124,19 +133,19 @@ local function finish(code: number): never
 	return process.exit(code)
 end
 
-local function status(): any?
-	local ok, response = pcall(net.request, `http://127.0.0.1:{PORT}/status`)
+local function status(targetPort: number?): any?
+	local ok, response = pcall(net.request, `http://127.0.0.1:{targetPort or PORT}/status`)
 	if ok and response.ok then
 		return serde.decode("json", response.body)
 	end
 	return nil
 end
 
-local function waitForStatus(predicate: (any) -> boolean, timeout: number): any?
+local function waitForStatus(predicate: (any) -> boolean, timeout: number, targetPort: number?): any?
 	local started = os.clock()
 	local last: any? = nil
 	while true do
-		last = status()
+		last = status(targetPort)
 		if last and predicate(last) then
 			return last
 		end
@@ -297,7 +306,7 @@ local function apply(client: Client, message: any)
 	end
 end
 
-local function connect(targetPort: number?): Client
+local function connect(targetPort: number?, confirm: boolean?): Client
 	local socket = net.socket(`ws://127.0.0.1:{targetPort or PORT}`)
 	local client: Client = { socket = socket, queue = {}, byId = {}, root = nil, mount = nil, revision = 0 }
 	socket:send(serde.encode("json", {
@@ -306,7 +315,7 @@ local function connect(targetPort: number?): Client
 		client = "tests/serve.luau",
 		placeId = 0,
 		placeName = "test",
-		capabilities = { "logs", "rpc" },
+		capabilities = if confirm then { "logs", "rpc", "confirm" } else { "logs", "rpc" },
 	}))
 	task.spawn(function()
 		while true do
@@ -315,8 +324,8 @@ local function connect(targetPort: number?): Client
 				break
 			end
 			local message = serde.decode("json", raw)
-			apply(client, message)
 			table.insert(client.queue, { message = message, at = os.clock() })
+			apply(client, message)
 		end
 	end)
 	return client
@@ -465,11 +474,128 @@ local function expectedSourcemap(projectFile: string): string
 	return sourcemapLib.encode(disk, proj.folder, { includeNonScripts = true, absolute = false }, files)
 end
 
+local function isProjectId(id: any): boolean
+	return type(id) == "string" and #id == 32 and id:match("^[0-9a-f]+$") ~= nil
+end
+
+do
+	local canceled = connect(nil, true)
+	local canceledWelcome = waitFor(canceled, "welcome", 5)
+	pcall(canceled.socket.close, canceled.socket)
+	local waiting = connect(nil, true)
+	local waitingWelcome = waitFor(waiting, "welcome", 5)
+	check(
+		"confirm: welcome includes the project ID",
+		waitingWelcome ~= nil and isProjectId(waitingWelcome.projectId)
+	)
+	task.wait(1)
+	check("confirm: welcome is the only message before start", #waiting.queue == 0 and #canceled.queue == 0)
+	if failures > 0 or not waitingWelcome or not canceledWelcome then
+		pcall(waiting.socket.close, waiting.socket)
+		finish(1)
+	end
+
+	local before = status()
+	check(
+		"confirm: waiting and canceled clients are absent from status",
+		before ~= nil and #before.clients == 0
+	)
+	local ack = serde.encode("json", { type = "ack", revision = 999999, errors = { "before start" } })
+	waiting.socket:send(ack)
+	waiting.socket:send(ack)
+	waiting.socket:send(serde.encode("json", {
+		type = "logs",
+		entries = { { time = os.time(), level = "output", message = "before start" } },
+	}))
+	local rpcResult = net.request({
+		url = `http://127.0.0.1:{PORT}/tree`,
+		method = "POST",
+		headers = { ["content-type"] = "application/json" } :: net.HttpHeaderMap,
+		body = serde.encode("json", { clientId = waitingWelcome.clientId, timeout = 1 }),
+	})
+	check(
+		"confirm: RPC cannot target a waiting client",
+		rpcResult.statusCode == 502
+			and serde.decode("json", rpcResult.body).error:find("is not connected", 1, true) ~= nil
+	)
+
+	local scriptFile = ROOT .. "/src/shared/ConfirmProbe.luau"
+	fs.writeFile(scriptFile, "return 'before-start'\n")
+	local newRevision = waitForStatus(function(st)
+		return before ~= nil and st.revision > before.revision
+	end, 5)
+	check(
+		"confirm: server processes an edit while a client waits",
+		before ~= nil and newRevision ~= nil and newRevision.revision > before.revision
+	)
+	check("confirm: no patch is sent while waiting", waitFor(waiting, "patch", 1) == nil)
+
+	local projectText = fs.readFile(PROJECT)
+	fs.writeFile(PROJECT, "{ broken")
+	local broken = waitForStatus(function(st)
+		return st.lastError ~= nil
+	end, 5)
+	check(
+		"confirm: server records the project error while waiting",
+		broken ~= nil and broken.lastError ~= nil
+	)
+	check("confirm: no broadcast is sent before start", #waiting.queue == 0)
+	fs.writeFile(PROJECT, projectText)
+	local recovered = waitForStatus(function(st)
+		return st.lastError == nil
+	end, 5)
+
+	waiting.socket:send('{"type":"start"}')
+	local firstSync = waitFor(waiting, "sync", 5)
+	local mirrored, difference = inSync(waiting)
+	check(
+		"confirm: start sends a full sync with the changes made while waiting",
+		firstSync ~= nil and recovered ~= nil and firstSync.revision == recovered.revision and mirrored,
+		difference
+	)
+	local synced = waitForStatus(function(st)
+		return #st.clients == 1 and st.clients[1].inSync
+	end, 5)
+	check(
+		"confirm: pre-start acknowledgments and logs were ignored",
+		synced ~= nil
+			and #synced.clients == 1
+			and synced.clients[1].id == waitingWelcome.clientId
+			and synced.clients[1].inSync
+			and synced.clients[1].ackedRevision == synced.revision
+			and synced.logsCount == 0
+	)
+	local ignored, disconnected = 0, 0
+	for _, line in serverLog do
+		if line:find(`client {waitingWelcome.clientId}: ignored message before start`, 1, true) then
+			ignored += 1
+		elseif line:find(`client {canceledWelcome.clientId} disconnected before start`, 1, true) then
+			disconnected += 1
+		end
+	end
+	check("confirm: early messages and cancellation are each logged once", ignored == 1 and disconnected == 1)
+
+	fs.removeFile(scriptFile)
+	local patch = waitFor(waiting, "patch", 5)
+	local patched, patchDiff = inSync(waiting)
+	check("confirm: later edits arrive as patches", patch ~= nil and patched, patchDiff)
+	pcall(waiting.socket.close, waiting.socket)
+end
+
 local client = connect()
 local welcome = waitFor(client, "welcome", 5)
 check("welcome", welcome ~= nil and welcome.protocol == 1 and welcome.mount == "game")
+local initialProjectId = if welcome then welcome.projectId else nil
+check("welcome has a 32-hex projectId", isProjectId(initialProjectId))
+local initialStatus = status()
+check(
+	"/status has the welcome projectId",
+	initialStatus ~= nil and initialStatus.projectId == initialProjectId
+)
 local sync = waitFor(client, "sync", 5)
 check("full sync on connect", sync ~= nil)
+client.socket:send('{"type":"start"}')
+check("start is ignored without confirm", waitFor(client, "sync", 0.2) == nil)
 local okSync, syncDiff = inSync(client)
 check(
 	`mirror equals the files after the sync ({snapshotLib.count((snapshotLib.fromProject(PROJECT)))} instances)`,
@@ -1653,6 +1779,58 @@ do
 	)
 end
 
+do
+	local function serveProjectId(projectFile: string): any
+		local port = pickFreePort()
+		local child =
+			startServer({ "serve", projectFile, "--port", tostring(port), "--no-sourcemap" }, NO_TRAY)
+		local st = waitForStatus(function(current)
+			return type(current.projectFile) == "string"
+				and platform.pathsEqual(current.projectFile, projectFile)
+		end, 20, port)
+		if
+			not st
+			or type(st.projectFile) ~= "string"
+			or not platform.pathsEqual(st.projectFile, projectFile)
+		then
+			stopServer(child, port)
+			return nil
+		end
+		local other = connect(port)
+		local otherWelcome = waitFor(other, "welcome", 5)
+		waitFor(other, "sync", 5)
+		pcall(other.socket.close, other.socket)
+		local stopped = stopServer(child, port)
+		return if stopped
+				and otherWelcome
+				and otherWelcome.projectId == st.projectId
+			then st.projectId
+			else nil
+	end
+
+	local restarted = serveProjectId(PROJECT)
+	check(
+		"projectId survives a restart on the same checkout",
+		isProjectId(restarted) and restarted == initialProjectId
+	)
+	local copyRoot = WORK .. "/second-checkout"
+	fs.copy("tests/fixtures/full", copyRoot)
+	local copied = serveProjectId(copyRoot .. "/default.project.json")
+	check("a copy of the fixture has a different projectId", isProjectId(copied) and copied ~= restarted)
+	fs.writeFile(PROJECTS_FILE, "{ broken")
+	local recovered = serveProjectId(PROJECT)
+	local valid, registry = pcall(serde.decode, "json" :: "json", fs.readFile(PROJECTS_FILE))
+	local key = if platform.isWindows() then PROJECT:lower() else PROJECT
+	check(
+		"serve starts and replaces a corrupt projects.json",
+		isProjectId(recovered)
+			and recovered ~= restarted
+			and valid
+			and type(registry) == "table"
+			and registry[key] == recovered
+	)
+end
+
 -- The status icon (docs/phase5.md, item 8), with the helper in its test mode (tests/lib/tray_log.luau).
 do
 	local TRAY_PORT = PORT + 3
@@ -1682,9 +1860,7 @@ do
 	): (process.ChildProcess, { string }, () -> string)
 		local args = { "serve", TRAY_PROJECT, "--port", tostring(TRAY_PORT), "--no-sourcemap" }
 		table.move(extra, 1, #extra, #args + 1, args)
-		local child = if EXE
-			then process.create(EXE, args, { env = env })
-			else process.create("lune", { "run", "src/main.luau", table.unpack(args) }, { env = env })
+		local child = startServer(args, env)
 		local lines: { string } = {}
 		for _, stream in { child.stdout, child.stderr } do
 			task.spawn(function()
@@ -1942,9 +2118,7 @@ do
 	fs.copy("tests/fixtures/full", MODEL_ROOT)
 
 	local modelArgs = { "serve", MODEL_PROJECT, "--port", tostring(MODEL_PORT), "--sourcemap", CUSTOM_SM }
-	local modelServer = if EXE
-		then process.create(EXE, modelArgs, NO_TRAY)
-		else process.create("lune", { "run", "src/main.luau", table.unpack(modelArgs) }, NO_TRAY)
+	local modelServer = startServer(modelArgs, NO_TRAY)
 
 	local function stopModel()
 		local req: net.FetchParams = {
@@ -2033,9 +2207,7 @@ do
 	fs.copy("tests/fixtures/full", NOSMAP_ROOT)
 	local noArgs =
 		{ "serve", NOSMAP_ROOT .. "/model.project.json", "--port", tostring(NOSMAP_PORT), "--no-sourcemap" }
-	local noServer = if EXE
-		then process.create(EXE, noArgs, NO_TRAY)
-		else process.create("lune", { "run", "src/main.luau", table.unpack(noArgs) }, NO_TRAY)
+	local noServer = startServer(noArgs, NO_TRAY)
 	local nStart = os.clock()
 	local nReady = false
 	while os.clock() - nStart < 20 do

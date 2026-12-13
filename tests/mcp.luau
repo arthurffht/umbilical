@@ -54,7 +54,7 @@ check("inline instances have an empty file array", string.find(inline, '"filePat
 
 local serverArgs = { "serve", PROJECT, "--port", tostring(PORT) }
 -- No status icon while testing.
-local NO_TRAY = { env = { UMBILICAL_NO_TRAY = "1" } }
+local NO_TRAY = { env = { UMBILICAL_NO_TRAY = "1", UMBILICAL_DATA_DIR = WORK .. "/data" } }
 local server = if EXE
 	then process.create(EXE, serverArgs, NO_TRAY)
 	else process.create("lune", { "run", "src/main.luau", table.unpack(serverArgs) }, NO_TRAY)
@@ -343,6 +343,26 @@ local stErr, stData = toolPayload(rpc({
 check(
 	"umbilical_status waitForSync succeeds",
 	not stErr and stData and stData.ok == true and #stData.status.clients == 1
+)
+
+local liveErr, liveData = toolPayload(rpc({
+	jsonrpc = "2.0",
+	id = 105,
+	method = "tools/call",
+	params = { name = "umbilical_status", arguments = {} },
+}))
+local liveId = if liveData then liveData.projectId else nil
+check(
+	"umbilical_status forwards the projectId in both modes",
+	not liveErr
+		and liveData ~= nil
+		and liveData.running == true
+		and type(liveId) == "string"
+		and #liveId == 32
+		and liveId:match("^[0-9a-f]+$") ~= nil
+		and stData ~= nil
+		and stData.status ~= nil
+		and stData.status.projectId == liveId
 )
 
 local offErr, offData = toolPayload(rpc({

@@ -6,6 +6,7 @@ local net = require("@lune/net")
 local process = require("@lune/process")
 local roblox = require("@lune/roblox")
 local serde = require("@lune/serde")
+local task = require("@lune/task")
 
 local attributes = require("../src/lib/attributes")
 local cli = require("../src/cli")
@@ -17,6 +18,7 @@ local jsonc = require("../src/lib/jsonc")
 local luaLiteral = require("../src/lib/middleware/lua_literal")
 local pathLib = require("../src/lib/path")
 local platform = require("../src/lib/platform")
+local projectIdentity = require("../src/lib/identity")
 local release = require("../scripts/lib/release")
 local native = require("../src/lib/native")
 local snapshot = require("../src/lib/snapshot")
@@ -196,6 +198,78 @@ equal("attributes numeric types", attributes.encode(resolvedAttrs), expectedAttr
 local ROOT = pathLib.absolute("build/unit")
 if fs.isDir(ROOT) then
 	fs.removeDir(ROOT)
+end
+
+do
+	local previous = process.env.UMBILICAL_DATA_DIR
+	process.env.UMBILICAL_DATA_DIR = ROOT .. "/identity-data"
+	local folder = ROOT .. "/identity-data/Umbilical"
+	local file = folder .. "/projects.json"
+	local projectPath = ROOT .. "/identity-project/default.project.json"
+	local keyRoot = if platform.isWindows() then ROOT:lower() else ROOT
+	local key = keyRoot .. "/identity-project/default.project.json"
+	local id = projectIdentity.projectId(projectPath)
+	check("project identity is 32 lowercase hex characters", #id == 32 and id:match("^[0-9a-f]+$") ~= nil)
+	equal(
+		"project identity is stored under an absolute path",
+		serde.decode("json", fs.readFile(file))[key],
+		id
+	)
+	equal(
+		"project identity normalizes relative paths, slashes and dot segments",
+		projectIdentity.projectId("build\\unit/./unused/../identity-project/default.project.json"),
+		id
+	)
+	if platform.isWindows() then
+		equal(
+			"project identity ignores Windows path casing",
+			projectIdentity.projectId(projectPath:upper()),
+			id
+		)
+	else
+		check("project identity preserves path casing", projectIdentity.projectId(projectPath:upper()) ~= id)
+	end
+
+	fs.writeFile(file, "{ broken")
+	local recovered = projectIdentity.projectId(projectPath)
+	check("project identity replaces a corrupt registry", recovered ~= id)
+	equal("project identity persists after recovery", serde.decode("json", fs.readFile(file))[key], recovered)
+
+	local concurrent: { string } = {}
+	for index, name in { "first", "second", "first" } do
+		task.spawn(function()
+			concurrent[index] = projectIdentity.projectId(`{ROOT}/{name}.project.json`)
+		end)
+	end
+	local deadline = os.clock() + 5
+	while not (concurrent[1] and concurrent[2] and concurrent[3]) and os.clock() < deadline do
+		task.wait(0.01)
+	end
+	check(
+		"concurrent starts agree on a checkout's identity",
+		concurrent[1] ~= nil and concurrent[1] == concurrent[3]
+	)
+	check(
+		"concurrent starts give different checkouts distinct identities",
+		concurrent[2] ~= nil and concurrent[1] ~= concurrent[2]
+	)
+	local stored = serde.decode("json", fs.readFile(file))
+	equal(
+		"concurrent writes preserve the first identity",
+		stored[keyRoot .. "/first.project.json"],
+		concurrent[1]
+	)
+	equal(
+		"concurrent writes preserve the second identity",
+		stored[keyRoot .. "/second.project.json"],
+		concurrent[2]
+	)
+	equal(
+		"atomic project identity writes leave only projects.json",
+		table.concat(fs.readDir(folder), ","),
+		"projects.json"
+	)
+	process.env.UMBILICAL_DATA_DIR = previous
 end
 
 local function project(name: string, files: { [string]: string }): string

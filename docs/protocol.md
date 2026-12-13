@@ -13,7 +13,8 @@ port typed in its widget, or, first of all, the port a place pins with the Works
 
 ## Connection
 1. The client connects and sends `hello`.
-2. The server answers `welcome` then `sync` (the whole tree), or `refused` and closes.
+2. The server answers `welcome` or sends `refused` and closes. If `hello.capabilities` includes `"confirm"`,
+   the server waits for `start` before sending `sync` (the whole tree). Otherwise it sends `sync` right after `welcome`.
 3. From then on the server sends `patch` after every change on disk, `sync` when the root itself changed, and
    `error` when the project cannot be read (the tree stays as it was; the next good change is an ordinary patch,
    or an empty `patch` with a new `revision` when a broken edit is reverted with no tree changes so clients clear
@@ -21,7 +22,9 @@ port typed in its widget, or, first of all, the port a place pins with the Works
 4. The client answers every `sync` and `patch` with `ack`, streams Studio output via `logs`, and answers server
    `request` RPCs (`tree`, `eval`, `playtest`) with `response`.
 
-A client that loses the connection reconnects and gets a fresh `sync`.
+A client that loses the connection reconnects and gets a fresh `sync`. While waiting for `start`, the server ignores
+other client messages, sends no `sync`, `patch`, `request` or `error`, and omits the client from `/status`. The client
+can close the connection instead of sending `start`.
 
 ### Security
 - HTTP endpoints reject any request carrying an `Origin` header (`403`), any `Host` other than `127.0.0.1:<port>`,
@@ -37,9 +40,15 @@ A client that loses the connection reconnects and gets a fresh `sync`.
 ## Client to server
 
 ```json
-{ "type": "hello", "protocol": 1, "client": "umbilical-plugin 0.5.0", "placeId": 0, "placeName": "Place1" }
+{ "type": "hello", "protocol": 1, "client": "umbilical-plugin 0.5.0", "placeId": 0, "placeName": "Place1", "capabilities": ["confirm"] }
 ```
 `placeId` is checked against the project's `servePlaceIds` and `blockedPlaceIds` when they are set.
+The optional `"confirm"` capability requests a pause between `welcome` and `sync`.
+
+```json
+{ "type": "start" }
+```
+Starts sync after a `welcome` when the client requested `"confirm"`. The server ignores `start` from other clients.
 
 ```json
 { "type": "ack", "revision": 7, "errors": ["game.Workspace.Part: cannot set Size: ..."] }
@@ -69,13 +78,18 @@ Answer to a server `request`.
 ## Server to client
 
 ```json
-{ "type": "welcome", "protocol": 1, "server": "umbilical 0.5.0", "project": "Subframe", "clientId": 1, "mount": "game" }
+{ "type": "welcome", "protocol": 1, "server": "umbilical 0.5.0", "project": "Subframe", "projectId": "9f2cbe3c0530795354034b05af589810", "clientId": 1, "mount": "game" }
 { "type": "refused", "reason": "place 123 is not in servePlaceIds of Subframe" }
 { "type": "error", "message": "default.project.json: invalid JSON: ..." }
 { "type": "request", "id": "req-1", "action": "tree" | "eval" | "playtest", "params": { ... } }
 ```
 
 `mount` in `welcome` is `"game"` when the project root is a `DataModel`, or `"ServerStorage"` when serving a model project (any other root class). Protocol version stays `1`.
+
+`projectId` is a random identifier represented by 32 lowercase hex characters. It is saved by absolute project file
+path in the user's `projects.json` registry, so it survives a server restart and a copy of the checkout gets its own ID.
+The registry lives beside the native helper cache on each OS. `UMBILICAL_DATA_DIR` overrides its location to
+`$UMBILICAL_DATA_DIR/Umbilical/projects.json`.
 
 ### sync
 ```json
@@ -150,7 +164,7 @@ encoded as the sentinel strings `"inf"`, `"-inf"`, and `"nan"` (because JSON has
 All endpoints listen on `http://127.0.0.1:<port>` (and require no `Origin` header, a loopback `Host`, and
 `Content-Type: application/json` on `POST`):
 
-- `GET /status` (or `GET /`): JSON with project, revision, instance count, watched folders, last project error,
+- `GET /status` (or `GET /`): JSON with project, `projectId`, revision, instance count, watched folders, last project error,
   warnings (e.g. a `Source` >= 200,000 characters), `rebuildNeeded`, `logsCount`, `lastLogSeq`, and each client with
   its acknowledged revision, apply errors and `inSync`.
 - `POST /sync/wait`: body `{ "timeout": 15, "clientId": null }`. Waits until no snapshot is pending and a connected

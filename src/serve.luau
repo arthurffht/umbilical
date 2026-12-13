@@ -10,6 +10,7 @@ local process = require("@lune/process")
 local serde = require("@lune/serde")
 local task = require("@lune/task")
 
+local identity = require("./lib/identity")
 local incremental = require("./lib/incremental")
 local pathLib = require("./lib/path")
 local projectLib = require("./lib/project")
@@ -83,6 +84,7 @@ function serve.run(projectPath: string, options: Options)
 	local incState, files = incremental.init(projectPath)
 	local root = incState.root
 	local project = incState.project
+	local projectId = identity.projectId(project.filePath)
 	local served = tree.new(root)
 	local revision = 1
 	local lastError: string? = nil
@@ -368,6 +370,7 @@ function serve.run(projectPath: string, options: Options)
 			server = `umbilical {options.version}`,
 			protocol = serve.PROTOCOL,
 			project = project.name,
+			projectId = projectId,
 			projectFile = project.filePath,
 			mount = mountTarget(served.root),
 			port = port,
@@ -440,22 +443,46 @@ function serve.run(projectPath: string, options: Options)
 			return
 		end
 
-		table.insert(clients, client)
-		log(`client {client.id} connected ({client.client or "?"}, place {client.placeId or "?"})`)
 		local okLoop: boolean, loopErr: any = pcall(function(): any
 			local welcome = serde.encode("json", {
 				type = "welcome",
 				protocol = serve.PROTOCOL,
 				server = `umbilical {options.version}`,
 				project = project.name,
+				projectId = projectId,
 				clientId = client.id,
 				mount = mountTarget(served.root),
 			})
+			local confirm = client.capabilities.confirm
+			if confirm then
+				if not send(client, welcome) then
+					return nil
+				end
+				local warned = false
+				while true do
+					local raw = socket:next()
+					if raw == nil then
+						log(`client {client.id} disconnected before start`)
+						return nil
+					end
+					local decoded, message = pcall(serde.decode, "json" :: "json", raw)
+					if decoded and type(message) == "table" and message.type == "start" then
+						break
+					end
+					if not warned then
+						warned = true
+						log(`client {client.id}: ignored message before start`)
+					end
+				end
+			end
+
+			log(`client {client.id} connected ({client.client or "?"}, place {client.placeId or "?"})`)
 			-- Encoded and marked ready before any yield, so no patch can fall between the sync and the next one.
 			client.lastFullSyncRevision = revision
 			local sync = syncMessage()
 			client.ready = true
-			if not send(client, welcome) or not send(client, sync) then
+			table.insert(clients, client)
+			if (not confirm and not send(client, welcome)) or not send(client, sync) then
 				return nil
 			end
 			updateTray()
