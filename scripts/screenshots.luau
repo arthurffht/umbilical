@@ -3,7 +3,7 @@
 --
 --   lune run scripts/screenshots.luau
 --
--- Builds and installs the plugin, serves a small demo project, opens it in a Studio whose windows are parked off
+-- Builds and installs the plugin, serves a copy of FirstFix, opens it in a Studio whose windows are parked off
 -- screen (scripts/capture-window.ps1: your own Studio windows are never touched), plays scenes on the panel through
 -- tests/studio/screens.luau (theme, tabs, errors, pause) and captures the panel's floating window at several sizes.
 -- The scene script restores your Studio theme before it quits.
@@ -33,7 +33,7 @@ end
 local SERVER_PORT = 35600 + (os.time() % 300)
 local HARNESS_PORT = SERVER_PORT + 1
 local WORK = pathLib.absolute("build/screens")
-local ROOT = WORK .. "/skyline"
+local ROOT = WORK .. "/first-fix"
 local OUT = pathLib.absolute("assets/screens")
 
 local function step(text: string)
@@ -46,7 +46,7 @@ local function powershell(args: { string }): process.ExecResult
 	return process.exec("powershell", full)
 end
 
--- 1. A small demo project ----------------------------------------------------------------------------------------
+-- 1. A copy of the sample ----------------------------------------------------------------------------------------
 
 if fs.isDir(WORK) then
 	fs.removeDir(WORK)
@@ -62,61 +62,28 @@ local function write(file: string, contents: string)
 	fs.writeFile(full, contents)
 end
 
-write(
-	"default.project.json",
-	serde.encode("json", {
-		name = "Skyline",
-		tree = {
-			["$className"] = "DataModel",
-			ReplicatedStorage = { Shared = { ["$path"] = "src/shared" } },
-			ServerScriptService = { Server = { ["$path"] = "src/server" } },
-			StarterPlayer = { StarterPlayerScripts = { Client = { ["$path"] = "src/client" } } },
-		},
-	}, true)
-)
-local MODULES = {
-	"src/shared/Config.luau",
-	"src/shared/Signal.luau",
-	"src/shared/Promise.luau",
-	"src/shared/Util/Math.luau",
-	"src/shared/Util/Table.luau",
-	"src/shared/Util/Strings.luau",
-	"src/shared/Net/Remotes.luau",
-	"src/shared/Net/Middleware.luau",
-	"src/shared/Track/Checkpoints.luau",
-	"src/shared/Track/Layout.luau",
-	"src/server/Services/RaceService.luau",
-	"src/server/Services/DataService.luau",
-	"src/server/Services/LeaderboardService.luau",
-	"src/server/Services/MatchmakingService.luau",
-	"src/client/Controllers/CameraController.luau",
-	"src/client/Controllers/InputController.luau",
-	"src/client/Controllers/HudController.luau",
-	"src/client/UI/Speedometer.luau",
-	"src/client/UI/Minimap.luau",
-	"src/client/UI/Results.luau",
-}
-for _, file in MODULES do
-	write(file, `-- {pathLib.fileName(file)}\nreturn \{\}\n`)
+local SAMPLE = "examples/first-fix"
+local SCORE = "src/shared/Score.luau"
+local project = serde.decode("json", fs.readFile(SAMPLE .. "/default.project.json"))
+project.servePort = SERVER_PORT
+write("default.project.json", serde.encode("json", project, true))
+for _, file in { SCORE, "src/shared/Score.spec.luau", "src/server/init.server.luau" } do
+	write(file, fs.readFile(SAMPLE .. "/" .. file))
 end
-write("src/server/Main.server.luau", "print('Skyline server')\n")
-write("src/client/Main.client.luau", "print('Skyline client')\n")
 
 -- 2. Server, place, harness --------------------------------------------------------------------------------------
 
-process.exec("lune", { "run", "scripts/plugin.luau" })
+local built = process.exec("lune", { "run", "scripts/plugin.luau" })
+assert(built.ok, built.stdout .. built.stderr)
 local installed = process.exec("lune", { "run", "src/main.luau", "plugin", "install" })
-step(if installed.ok then "plugin installed" else "plugin install failed: " .. installed.stderr)
+assert(installed.ok, installed.stdout .. installed.stderr)
+step("plugin installed")
 
 local server = process.create("lune", {
 	"run",
-	"src/main.luau",
+	pathLib.absolute("src/main.luau"),
 	"serve",
-	ROOT .. "/default.project.json",
-	"--port",
-	tostring(SERVER_PORT),
-	"--no-sourcemap",
-}, { env = { UMBILICAL_NO_TRAY = "1" } })
+}, { cwd = ROOT, env = { UMBILICAL_NO_TRAY = "1" } })
 -- Its output, for the terminal in the README's banner (scripts/readme-art.luau).
 local serveLog: { string } = {}
 task.spawn(function()
@@ -164,7 +131,7 @@ local game = roblox.deserializePlace(dom.serialize(placeRoot, "rbxl"))
 local workspaceService = (game :: any):GetService("Workspace")
 workspaceService:SetAttribute("UmbilicalPort", SERVER_PORT)
 workspaceService:SetAttribute("UmbilicalOpenWidget", true)
-local PLACE = WORK .. "/Skyline.rbxl"
+local PLACE = WORK .. "/FirstFix.rbxl"
 fs.writeFile(PLACE, roblox.serializePlace(game))
 
 type Scene = { id: number, actions: { any }, settle: number? }
@@ -306,7 +273,10 @@ local function capture(name: string, width: number, height: number)
 	table.insert(window, if EXCLUDE == "" then "0" else EXCLUDE)
 	local resize = table.clone(window)
 	table.move({ "-Width", tostring(width), "-Height", tostring(height) }, 1, 4, #resize + 1, resize)
-	powershell(resize)
+	local resized = powershell(resize)
+	if not resized.ok then
+		finish(1, `resize for {name} failed: {resized.stderr}`)
+	end
 	local size = scene({ { kind = "size" } }, 0.5).results[1]
 	local shot = table.clone(window)
 	local crop = {
@@ -321,32 +291,33 @@ local function capture(name: string, width: number, height: number)
 	}
 	table.move(crop, 1, #crop, #shot + 1, shot)
 	local result = powershell(shot)
-	step(
-		if result.ok then string.gsub(result.stdout, "%s+$", "") else `capture {name} failed: {result.stderr}`
-	)
+	if not result.ok then
+		finish(1, `capture {name} failed: {result.stderr}`)
+	end
+	local message = string.gsub(result.stdout, "%s+$", "")
+	step(message)
 end
 
 -- 4. Scenes ------------------------------------------------------------------------------------------------------
 
--- Connected through the port field (not pinned), with a clean activity list and some history.
+-- Show the sample's actual one-line fix in Studio's Activity tab.
 scene({ { kind = "port", port = SERVER_PORT } }, 1)
 local connectWait = os.clock()
 while not acked(1) and os.clock() - connectWait < 60 do
 	task.wait(0.2)
 end
 settle()
+if not acked(1) then
+	finish(1, "Studio did not sync the initial FirstFix project")
+end
 scene({ { kind = "click", target = "Clear" } })
-write("src/shared/Config.luau", "return { laps = 3, boost = 1.25 }\n")
+local fixed, edits = string.gsub(fs.readFile(ROOT .. "/" .. SCORE), "%(streak %- 1%) // 3", "streak // 3")
+assert(edits == 1, "FirstFix must have one streak bonus edit")
+write(SCORE, fixed)
 settle()
-write("src/shared/Track/Boosts.luau", "return {}\n")
-write("src/shared/Track/Hazards.luau", "return {}\n")
-settle()
-write("src/server/Services/RaceService.luau", "-- RaceService\nreturn { maxRacers = 8 }\n")
-settle()
-fs.removeFile(ROOT .. "/src/client/UI/Results.luau")
-settle()
-write("src/client/Controllers/HudController.luau", "-- HudController\nreturn { compact = true }\n")
-settle()
+if not acked(2) then
+	finish(1, "Studio did not acknowledge the Score.luau edit")
+end
 
 local inSync =
 	process.exec("lune", { "run", "src/main.luau", "status", "--wait", "--port", tostring(SERVER_PORT) })
@@ -357,25 +328,27 @@ capture("panel-dark", 340, 470)
 scene({ { kind = "theme", name = "Light" } }, 1.2)
 capture("panel-light", 340, 470)
 scene({ { kind = "click", target = "TabHistory" }, { kind = "expandHistory" } }, 0.8)
+capture("fix-light", 340, 342)
 capture("wide-light", 820, 300)
 scene({ { kind = "theme", name = "Dark" } }, 1.2)
+capture("fix-dark", 340, 342)
 capture("wide-dark", 820, 300)
 
 -- An apply error: Studio refuses a script Source of 200,000 characters.
-write("src/shared/Track/Generated.luau", string.rep("--x\n", 50000))
+write("src/shared/Generated.luau", string.rep("--x\n", 50000))
 settle()
 scene({ { kind = "click", target = "TabErrors" } }, 0.8)
 capture("narrow-dark", 250, 500)
 scene({ { kind = "theme", name = "Light" } }, 1.2)
 capture("narrow-light", 250, 500)
-fs.removeFile(ROOT .. "/src/shared/Track/Generated.luau")
+fs.removeFile(ROOT .. "/src/shared/Generated.luau")
 settle()
 
 -- Paused, with changes waiting.
 scene({ { kind = "click", target = "TabActivity" }, { kind = "click", target = "PauseBtn" } }, 0.6)
-write("src/shared/Config.luau", "return { laps = 5, boost = 1.3 }\n")
+write(SCORE, fixed .. "\n-- Scoring rules for Lantern Run.\n")
 task.wait(1)
-write("src/client/UI/Minimap.luau", "-- Minimap\nreturn { zoom = 2 }\n")
+write("src/shared/Coins.luau", "return { gold = 5, silver = 2 }\n")
 task.wait(1.2)
 scene({}, 0.4)
 capture("paused-light", 340, 260)

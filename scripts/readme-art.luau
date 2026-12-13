@@ -4,6 +4,7 @@
 --   assets/readme/flow-{dark,light}.svg   how files, the server, Studio, the terminal and AI agents connect
 --   assets/readme/hero-{dark,light}.png   the banner: the panel beside a terminal
 --   assets/readme/plugin-{dark,light}.png the panel at four sizes
+--   assets/readme/social-preview.png    the dark GitHub social preview
 --
 -- The PNGs are HTML pages rendered by a headless Chrome or Edge, around the panel captures in assets/screens (taken
 -- by scripts/screenshots.luau).
@@ -20,65 +21,69 @@ if not fs.isDir(OUT) then
 	fs.writeDir(OUT)
 end
 
-type Palette = {
+type Theme = {
 	name: string,
-	bg1: string,
-	bg2: string,
+	canvas: string,
 	card: string,
-	stroke: string,
 	text: string,
 	muted: string,
-	faint: string,
 	accent: string,
-	accentSoft: string,
+	action: string,
 	ok: string,
-	info: string,
-	ai: string,
-	aiSoft: string,
 	warn: string,
-	pill: string,
+	fail: string,
 	shadow: number,
 }
 
-local DARK: Palette = {
-	name = "dark",
-	bg1 = "#111722",
-	bg2 = "#0b0f16",
-	card = "#151c27",
-	stroke = "#283244",
-	text = "#e8ebf1",
-	muted = "#9099aa",
-	faint = "#5f6979",
-	accent = "#f97316",
-	accentSoft = "#f9731624",
-	ok = "#34d399",
-	info = "#60a5fa",
-	ai = "#a78bfa",
-	aiSoft = "#a78bfa24",
-	warn = "#fbbf24",
-	pill = "#1b2330",
-	shadow = 0.35,
-}
+type Palette = Theme & { faint: string, stroke: string, pill: string, ai: string, actionSoft: string }
 
-local LIGHT: Palette = {
+local function mix(base: string, tint: string, amount: number): string
+	local channels = {}
+	for channel = 2, 6, 2 do
+		local from = assert(tonumber(string.sub(base, channel, channel + 1), 16))
+		local to = assert(tonumber(string.sub(tint, channel, channel + 1), 16))
+		table.insert(channels, string.format("%02x", math.round(from + (to - from) * amount)))
+	end
+	return "#" .. table.concat(channels)
+end
+
+local function derivePalette(theme: Theme): Palette
+	local p = table.clone(theme) :: Palette
+	p.faint = mix(p.muted, p.canvas, 0.12)
+	p.stroke = mix(p.card, p.text, 0.16)
+	p.pill = mix(p.card, p.text, 0.06)
+	p.ai = p.muted
+	p.actionSoft = mix(p.card, p.action, 0.12)
+	return p
+end
+
+local DARK = derivePalette({
+	name = "dark",
+	canvas = "#10151D",
+	card = "#19212D",
+	text = "#F4F7FB",
+	muted = "#B5C1D1",
+	accent = "#FF9048",
+	action = "#215BCC",
+	ok = "#53D9AE",
+	warn = "#FFCB70",
+	fail = "#FF929F",
+	shadow = 0.35,
+})
+
+local LIGHT = derivePalette({
 	name = "light",
-	bg1 = "#ffffff",
-	bg2 = "#f3f5f9",
-	card = "#ffffff",
-	stroke = "#dce2eb",
-	text = "#111827",
-	muted = "#5b6474",
-	faint = "#98a1b0",
-	accent = "#ea580c",
-	accentSoft = "#ea580c1a",
-	ok = "#059669",
-	info = "#2563eb",
-	ai = "#7c3aed",
-	aiSoft = "#7c3aed1a",
-	warn = "#c26e0a",
-	pill = "#f2f5f9",
+	canvas = "#F5F7FA",
+	card = "#FFFFFF",
+	text = "#152233",
+	muted = "#46576D",
+	accent = "#AF4700",
+	action = "#174DB8",
+	ok = "#086449",
+	warn = "#805200",
+	fail = "#AB2039",
 	shadow = 0.08,
-}
+})
 
 local SANS = "'Segoe UI', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif"
 local MONO = "ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, Menlo, monospace"
@@ -125,10 +130,7 @@ local function flow(p: Palette): string
 		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 470" width="1000" height="470" font-family="{SANS}">`
 	)
 	add("<defs>")
-	add(
-		`<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{p.bg1}"/><stop offset="1" stop-color="{p.bg2}"/></linearGradient>`
-	)
-	for name, color in { muted = p.muted, accent = p.accent, ai = p.ai } do
+	for name, color in { muted = p.muted, action = p.action, ai = p.ai } do
 		add(
 			`<marker id="{name}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1,1 L9,5 L1,9 z" fill="{color}"/></marker>`
 		)
@@ -137,7 +139,7 @@ local function flow(p: Palette): string
 		`<filter id="shadow" x="-10%" y="-10%" width="120%" height="140%"><feDropShadow dx="0" dy="6" stdDeviation="9" flood-color="#000" flood-opacity="{p.shadow}"/></filter>`
 	)
 	add("</defs>")
-	add(`<rect x="0.5" y="0.5" width="999" height="469" rx="18" fill="url(#bg)" stroke="{p.stroke}"/>`)
+	add(`<rect x="0.5" y="0.5" width="999" height="469" rx="18" fill="{p.canvas}" stroke="{p.stroke}"/>`)
 
 	-- Your project
 	card(36, 48, 268, 210)
@@ -145,10 +147,9 @@ local function flow(p: Palette): string
 	label(56, 102, "any editor, any git branch", 12, p.muted)
 	local files = {
 		{ "default.project.json", p.warn },
-		{ "src/shared/Config.luau", p.info },
-		{ "src/server/Race.server.luau", p.ok },
-		{ "src/client/Hud.client.luau", p.ai },
-		{ "assets/Kart.rbxm", p.faint },
+		{ "src/shared/Score.luau", p.ok },
+		{ "src/shared/Score.spec.luau", p.ai },
+		{ "src/server/init.server.luau", p.faint },
 	}
 	for i, file in files do
 		local y = 134 + (i - 1) * 24
@@ -157,43 +158,33 @@ local function flow(p: Palette): string
 	end
 
 	-- umbilical serve
-	card(366, 48, 268, 210, p.accent, 1.5)
+	card(366, 48, 268, 210, p.action, 1.5)
 	mono(386, 82, "umbilical serve", 15, p.text, `font-weight="700"`)
-	label(386, 102, "one process, no CPU when idle", 12, p.muted)
+	label(386, 102, "local sync server", 12, p.muted)
 	local features = { "native file watcher", "snapshot + tree diff", "sourcemap.json for luau-lsp" }
 	for i, feature in features do
 		local y = 136 + (i - 1) * 25
-		add(`<circle cx="391" cy="{y - 4}" r="3.5" fill="{p.accent}"/>`)
+		add(`<circle cx="391" cy="{y - 4}" r="3.5" fill="{p.muted}"/>`)
 		label(404, y, feature, 13, p.text)
 	end
-	chip(386, 216, 134, "127.0.0.1:34873", p.accentSoft, p.accent)
+	chip(386, 216, 134, "127.0.0.1:34873", p.action, "#FFFFFF")
 
 	-- Roblox Studio
 	card(696, 48, 268, 210)
 	label(716, 82, "Roblox Studio", 16, p.text, `font-weight="600"`)
 	label(716, 102, "the Umbilical plugin", 12, p.muted)
-	add(`<rect x="716" y="116" width="228" height="124" rx="9" fill="{p.pill}" stroke="{p.stroke}"/>`)
-	add(`<circle cx="733" cy="137" r="4.5" fill="{p.ok}"/>`)
-	add(`<circle cx="733" cy="137" r="8" fill="{p.ok}" opacity="0.22"/>`)
-	label(748, 135, "Skyline", 13, p.text, `font-weight="600"`)
-	label(748, 151, "In sync · r42", 11, p.muted)
-	add(`<line x1="716" y1="162" x2="944" y2="162" stroke="{p.stroke}"/>`)
-	local rows = {
-		{ "Server", "127.0.0.1:34873" },
-		{ "Tree", "1,204 instances" },
-		{ "Last sync", "16:02:11 · 4 ms" },
-	}
-	for i, row in rows do
-		local y = 183 + (i - 1) * 20
-		label(730, y, row[1], 11, p.muted)
-		mono(800, y, row[2], 11, p.text)
+	local studio = { "applies file changes", "streams Studio Output", "runs tests in the open place" }
+	for i, feature in studio do
+		local y = 136 + (i - 1) * 25
+		add(`<circle cx="721" cy="{y - 4}" r="3.5" fill="{p.ok}"/>`)
+		label(734, y, feature, 13, p.text)
 	end
 
 	-- Top arrows
 	arrow("M 306 150 L 362 150", p.muted, "muted")
 	label(334, 140, "save", 11, p.muted, `text-anchor="middle"`)
-	arrow("M 636 128 L 692 128", p.accent, "accent")
-	label(664, 119, "patch", 11, p.accent, `text-anchor="middle"`)
+	arrow("M 636 128 L 692 128", p.action, "action")
+	label(664, 119, "patch", 11, p.muted, `text-anchor="middle"`)
 	arrow("M 692 172 L 638 172", p.muted, "muted")
 	label(664, 190, "ack · logs", 11, p.muted, `text-anchor="middle"`)
 
@@ -201,7 +192,7 @@ local function flow(p: Palette): string
 	card(36, 300, 268, 134)
 	label(56, 333, "AI agents", 16, p.text, `font-weight="600"`)
 	label(56, 353, "Claude Code · Codex · Cursor · VS Code", 12, p.muted)
-	chip(56, 368, 124, "umbilical mcp", p.aiSoft, p.ai)
+	chip(56, 368, 124, "umbilical mcp", p.actionSoft, p.ai)
 	label(56, 418, "wait for sync · read the tree and logs · run tests", 11, p.muted)
 
 	-- Terminal
@@ -263,29 +254,6 @@ local function findBrowser(): string?
 	return nil
 end
 
--- The banner's terminal: what `umbilical serve` and `umbilical status --wait` printed while
--- scripts/screenshots.luau took the panel's pictures.
-local function terminal(): { { string } }
-	local serveLog = fs.readFile("assets/screens/serve.log")
-	local port = string.match(serveLog, "ws://127%.0%.0%.1:(%d+)") or "34873"
-	local lines: { { string } } = { { "prompt", `~/skyline $ umbilical serve --port {port}` } }
-	local connected, revisions = false, 0
-	for line in string.gmatch(serveLog, "[^\r\n]+") do
-		if string.find(line, "^serving ") then
-			table.insert(lines, { "out", line })
-		elseif not connected and string.find(line, "^client %d+ connected") then
-			connected = true
-			table.insert(lines, { "ok", line })
-		elseif connected and revisions < 3 and string.find(line, "^revision %d+:") then
-			revisions += 1
-			table.insert(lines, { "out", line })
-		end
-	end
-	table.insert(lines, { "prompt", "~/skyline $ umbilical status --wait" })
-	table.insert(lines, { "ok", (string.gsub(fs.readFile("assets/screens/status.txt"), "%s+$", "")) })
-	return lines
-end
-
 -- Fills {{name}} slots in an HTML template (a long string: Luau's interpolated strings cannot span lines).
 local function fill(template: string, values: { [string]: string }): string
 	return (
@@ -297,81 +265,153 @@ local function fill(template: string, values: { [string]: string }): string
 	)
 end
 
+local PROMISE = "Sync files, find Roblox errors and rerun playtests from your editor."
+
+local function cable(p: Palette): string
+	local svg = fs.readFile("assets/icon-dark.svg")
+	svg = string.gsub(svg, "#E8EAF0", p.text)
+	return (string.gsub(svg, "#F97316", p.accent))
+end
+
 local HERO = [==[<!DOCTYPE html>
 <html><head><meta charset="utf-8"><style>
 * { box-sizing: border-box; margin: 0; }
 html, body { width: 1280px; height: 640px; overflow: hidden; }
 body {
-	font-family: 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
-	background: radial-gradient(circle at 12% 18%, {{glow1}}, transparent 42%),
-		radial-gradient(circle at 88% 85%, {{glow2}}, transparent 48%), {{bg}};
+	font-family: 'Segoe UI', system-ui, sans-serif;
+	background: {{canvas}};
 	color: {{text}};
-	position: relative;
+	padding: 34px 56px 38px;
 }
-.copy { position: absolute; left: 72px; top: 56px; width: 760px; }
-.brand { display: flex; align-items: center; gap: 18px; }
-.brand svg { width: 72px; height: 72px; }
-h1 { font-size: 64px; font-weight: 700; letter-spacing: -1.5px; }
-.tag { margin-top: 26px; font-size: 28px; line-height: 1.3; font-weight: 600; }
-.sub { margin-top: 12px; font-size: 19px; line-height: 1.45; color: {{muted}}; }
-.chips { margin-top: 30px; display: flex; flex-wrap: wrap; gap: 10px; }
-.chip { font-size: 14px; font-weight: 600; padding: 7px 13px; border-radius: 999px;
-	background: {{chip}}; border: 1px solid {{stroke}}; color: {{text}}; }
-.chip b { color: {{accent}}; }
-.term { position: absolute; left: 72px; top: 352px; width: 750px; border-radius: 12px; overflow: hidden;
-	background: #0d1117; border: 1px solid {{termStroke}}; box-shadow: 0 24px 60px rgba(0,0,0,{{termShadow}}); }
-.bar { height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 14px; background: #161b24; }
-.dot { width: 11px; height: 11px; border-radius: 50%; }
-.code { padding: 14px 18px 18px; font: 12.5px/1.75 'Cascadia Code', Consolas, monospace; white-space: nowrap;
-	overflow: hidden; text-overflow: ellipsis; }
-.code div { overflow: hidden; text-overflow: ellipsis; }
-.panel { position: absolute; left: 878px; top: 98px; border-radius: 10px; overflow: hidden;
-	box-shadow: 0 30px 70px rgba(0,0,0,{{panelShadow}}), 0 0 0 1px {{panelRing}}; }
-.panel img { display: block; width: 340px; }
+.brand { display: flex; align-items: center; gap: 16px; }
+.brand svg { width: 68px; height: 68px; }
+h1 { font-size: 66px; line-height: 1.06; letter-spacing: -2.7px; }
+.promise { margin-top: 12px; font-size: 33px; line-height: 1.25; font-weight: 600; }
+.demo { display: grid; grid-template-columns: 1fr 376px; align-items: start; gap: 24px; margin-top: 30px; }
+h2 { font-size: 20px; line-height: 1.3; font-weight: 600; margin: 0 0 10px; }
+h2 code { color: {{muted}}; font: 18px {{mono}}; }
+.term, .panel {
+	border-radius: 12px;
+	border: 1px solid {{stroke}};
+	overflow: hidden;
+	box-shadow: 0 10px 24px rgba(0,0,0,{{shadow}});
+}
+.term { background: {{card}}; }
+.command, .result { font: 24px/1.32 {{mono}}; }
+.command { font-weight: 700; }
+.command span { color: {{muted}}; margin-right: 14px; font-weight: 400; }
+.server { padding: 18px 24px; border-bottom: 1px solid {{stroke}}; }
+.test { padding: 15px 24px; }
+.result { margin: 2px 0 0 28px; }
+.failed { color: {{fail}}; }
+.passed { color: {{ok}}; }
+.edit {
+	display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+	padding: 12px 24px;
+	background: {{actionSoft}}; border-top: 1px solid {{stroke}}; border-bottom: 1px solid {{stroke}};
+	font-size: 20px; font-weight: 600;
+}
+.edit code { font: 19px {{mono}}; }
+.edit .fix { color: {{muted}}; }
+.panel img { display: block; width: 100%; height: auto; }
 </style></head><body>
-<div class="copy">
 	<div class="brand">{{icon}}<h1>Umbilical</h1></div>
-	<div class="tag">Your files, live in Roblox Studio.</div>
-	<div class="sub">Sync, Studio Output, tests and AI agents over one local cable. Reads Rojo projects as they are.</div>
-	<div class="chips">
-		<span class="chip"><b>57 ms</b> save → Studio</span>
-		<span class="chip">same bytes as <b>Rojo 7.7.1</b></span>
-		<span class="chip"><b>MCP</b> for AI agents</span>
+	<p class="promise">{{promise}}</p>
+	<div class="demo">
+		<section>
+			<h2>Terminal · <code>examples/first-fix</code></h2>
+			<div class="term">
+				<div class="server command"><span>$</span>umbilical serve</div>
+				<div class="test">
+					<div class="command"><span>$</span>umbilical test --hidden</div>
+					<div class="result failed">{{failed}}</div>
+				</div>
+				<div class="edit">
+					<span>Save <code>src/shared/Score.luau</code></span>
+					<code class="fix">return streak // 3</code>
+				</div>
+				<div class="test">
+					<div class="command"><span>$</span>umbilical test --hidden</div>
+					<div class="result passed">{{passed}}</div>
+				</div>
+			</div>
+		</section>
+		<section>
+			<h2>Roblox Studio · After saving</h2>
+			<div class="panel"><img src="{{panel}}"></div>
+		</section>
 	</div>
-</div>
-<div class="term"><div class="bar"><span class="dot" style="background:#ff5f57"></span><span class="dot" style="background:#febc2e"></span><span class="dot" style="background:#28c840"></span></div>
-<div class="code">{{lines}}</div></div>
-<div class="panel"><img src="{{panel}}"></div>
 </body></html>
 ]==]
 
 local function hero(p: Palette, panel: string): string
-	local dark = p.name == "dark"
-	local lines: { string } = {}
-	for _, line in terminal() do
-		local color = if line[1] == "prompt"
-			then "#e8ebf1"
-			elseif line[1] == "ok" then "#34d399"
-			elseif line[1] == "warn" then "#fbbf24"
-			else "#9aa3b2"
-		table.insert(lines, `<div style="color:{color}">{escape(line[2])}</div>`)
-	end
+	-- Output excerpts from running the shipped sample in hidden Studio before and after fixing Score.luau.
+	local before = fs.readFile("assets/screens/first-fix-failed.log")
+	local after = fs.readFile("assets/screens/first-fix-passed.log")
+	local failed =
+		assert(string.match(before, "\n[ \t]+(streakBonus[^\r\n]+)"), "missing failed FirstFix result")
+	local passed = assert(string.match(after, "\n(TEST OK [^\r\n]+)"), "missing passing FirstFix result")
 	return fill(HERO, {
-		glow1 = if dark then "rgba(249,115,22,0.22)" else "rgba(234,88,12,0.13)",
-		glow2 = if dark then "rgba(96,165,250,0.16)" else "rgba(37,99,235,0.09)",
-		bg = if dark then "#0b0f16" else "#fbfbfd",
+		canvas = p.canvas,
+		card = p.card,
 		text = p.text,
 		muted = p.muted,
-		chip = if dark then "rgba(255,255,255,0.06)" else "rgba(15,23,42,0.05)",
 		stroke = p.stroke,
-		accent = p.accent,
-		termStroke = if dark then "#2a3343" else "#1f2633",
-		termShadow = if dark then "0.55" else "0.22",
-		panelShadow = if dark then "0.6" else "0.28",
-		panelRing = if dark then "rgba(255,255,255,0.08)" else "rgba(15,23,42,0.10)",
-		icon = fs.readFile(if dark then "assets/icon-dark.svg" else "assets/icon-light.svg"),
-		lines = table.concat(lines, ""),
+		shadow = tostring(p.shadow),
+		actionSoft = p.actionSoft,
+		ok = p.ok,
+		fail = p.fail,
+		icon = cable(p),
+		mono = MONO,
+		promise = PROMISE,
+		failed = escape(failed),
+		passed = escape(passed),
 		panel = panel,
+	})
+end
+
+local SOCIAL = [==[<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+* { box-sizing: border-box; margin: 0; }
+html, body { width: 1280px; height: 640px; overflow: hidden; }
+body {
+	font-family: 'Segoe UI', system-ui, sans-serif;
+	background: {{canvas}};
+	color: {{text}};
+	padding: 0 84px;
+	display: flex; flex-direction: column; justify-content: center;
+}
+.brand { display: flex; align-items: center; gap: 21px; }
+.brand svg { width: 100px; height: 100px; }
+h1 { font-size: 96px; line-height: 1.04; letter-spacing: -4px; }
+.promise { margin-top: 45px; width: 1080px; font-size: 62px; line-height: 1.14; letter-spacing: -1.6px; font-weight: 600; }
+.proofs {
+	display: flex; gap: 12px;
+	border-top: 1px solid {{stroke}}; padding: 30px 0 0; margin-top: 42px;
+}
+.proofs li {
+	list-style: none; border: 1px solid {{stroke}}; border-radius: 10px; background: {{card}};
+	font-size: 23px; font-weight: 600; padding: 12px 18px; line-height: 1.25;
+}
+</style></head><body>
+	<div class="brand">{{icon}}<h1>Umbilical</h1></div>
+	<p class="promise">{{promise}}</p>
+	<ul class="proofs">
+		<li>Same bytes as Rojo 7.7.1</li>
+		<li>Tests in real Roblox Studio</li>
+		<li>MCP for AI agents</li>
+	</ul>
+</body></html>
+]==]
+
+local function social(p: Palette): string
+	return fill(SOCIAL, {
+		canvas = p.canvas,
+		card = p.card,
+		text = p.text,
+		stroke = p.stroke,
+		icon = cable(p),
+		promise = PROMISE,
 	})
 end
 
@@ -381,31 +421,23 @@ local PLUGIN = [==[<!DOCTYPE html>
 html, body { width: 980px; height: 900px; overflow: hidden; }
 body {
 	font-family: 'Segoe UI', system-ui, sans-serif;
-	background: radial-gradient(circle at 15% 10%, {{glow1}}, transparent 45%),
-		radial-gradient(circle at 85% 95%, {{glow2}}, transparent 50%), {{bg}};
+	background: {{canvas}};
 	color: {{text}};
-	padding: 22px 20px;
+	padding: 24px 15px;
 }
 .row { display: flex; gap: 16px; align-items: flex-start; justify-content: center; }
-.row + .row { margin-top: 26px; }
-.col { display: flex; flex-direction: column; gap: 22px; }
+.row + .row { margin-top: 32px; }
 figure { display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .shot { border-radius: 8px; overflow: hidden; display: block;
-	box-shadow: 0 18px 44px rgba(0,0,0,{{shadow}}), 0 0 0 1px {{ring}}; }
+	box-shadow: 0 10px 24px rgba(0,0,0,{{shadow}}), 0 0 0 1px {{stroke}}; }
 .shot img { display: block; }
-figcaption { font-size: 13px; color: {{muted}}; }
+figcaption { font-size: 19px; color: {{muted}}; }
 figcaption b { color: {{text}}; font-weight: 600; }
-.note { width: 336px; font-size: 13px; line-height: 1.55; color: {{muted}}; padding: 4px 6px; }
-.note b { color: {{accent}}; font-weight: 600; }
 </style></head><body>
 <div class="row">
 	<figure><span class="shot"><img src="{{narrow}}"></span><figcaption><b>Sidebar</b> · an apply error</figcaption></figure>
 	<figure><span class="shot"><img src="{{panel}}"></span><figcaption><b>Floating</b> · live activity</figcaption></figure>
-	<div class="col">
-		<figure><span class="shot"><img src="{{paused}}"></span><figcaption><b>Strip</b> · paused, edits waiting</figcaption></figure>
-		<div class="note">One panel, three layouts: <b>StyleQuery</b> rules pick them from the panel's size, and the
-			colours follow Studio's Dark or Light theme.</div>
-	</div>
+	<figure><span class="shot"><img src="{{paused}}"></span><figcaption><b>Strip</b> · paused, edits waiting</figcaption></figure>
 </div>
 <div class="row">
 	<figure><span class="shot"><img src="{{wide}}"></span><figcaption><b>Docked under the viewport</b> · history of each revision</figcaption></figure>
@@ -414,16 +446,12 @@ figcaption b { color: {{text}}; font-weight: 600; }
 ]==]
 
 local function gallery(p: Palette, shots: { [string]: string }): string
-	local dark = p.name == "dark"
 	return fill(PLUGIN, {
-		glow1 = if dark then "rgba(249,115,22,0.14)" else "rgba(234,88,12,0.08)",
-		glow2 = if dark then "rgba(96,165,250,0.12)" else "rgba(37,99,235,0.07)",
-		bg = if dark then "#0b0f16" else "#f6f7fa",
+		canvas = p.canvas,
 		text = p.text,
 		muted = p.muted,
-		accent = p.accent,
-		shadow = if dark then "0.55" else "0.16",
-		ring = if dark then "rgba(255,255,255,0.08)" else "rgba(15,23,42,0.10)",
+		shadow = tostring(p.shadow),
+		stroke = p.stroke,
 		narrow = shots.narrow,
 		panel = shots.panel,
 		paused = shots.paused,
@@ -441,8 +469,8 @@ if not fs.isDir(work) then
 	fs.writeDir(work)
 end
 
--- Renders an HTML page to a PNG at twice its CSS size.
-local function render(name: string, html: string, width: number, height: number)
+-- Keep the README images at twice their CSS size and the social preview at GitHub's exact size.
+local function render(name: string, html: string, width: number, height: number, scale: number)
 	if not browser then
 		print(`no Chrome or Edge found: {name}.png skipped`)
 		return
@@ -458,13 +486,15 @@ local function render(name: string, html: string, width: number, height: number)
 		"--disable-gpu",
 		"--hide-scrollbars",
 		"--allow-file-access-from-files",
-		"--force-device-scale-factor=2",
+		`--force-device-scale-factor={scale}`,
 		`--window-size={width},{height}`,
 		`--screenshot={out}`,
 		fileUrl(page),
 	})
 	print(if fs.isFile(out) then `wrote {OUT}/{name}.png` else `{name}.png failed: {result.stderr}`)
 end
+
+render("social-preview", social(DARK), 1280, 640, 1)
 
 for _, palette in { DARK, LIGHT } do
 	local theme = palette.name
@@ -484,6 +514,11 @@ for _, palette in { DARK, LIGHT } do
 		)
 		continue
 	end
-	render(`hero-{theme}`, hero(palette, shots.panel), 1280, 640)
-	render(`plugin-{theme}`, gallery(palette, shots), 980, 900)
+	render(`plugin-{theme}`, gallery(palette, shots), 980, 900, 2)
+	local fix = `assets/screens/fix-{theme}.png`
+	if fs.isFile(fix) then
+		render(`hero-{theme}`, hero(palette, fileUrl(fix)), 1280, 640, 2)
+	else
+		print(`missing {fix} (lune run scripts/screenshots.luau): {theme} hero skipped`)
+	end
 end

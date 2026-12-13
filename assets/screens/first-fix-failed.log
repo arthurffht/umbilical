@@ -1,0 +1,9 @@
+test (hidden Studio):
+FAIL [script] specs (*.spec) (0.00 s): 5 test(s) failed
+      streakBonus(3): expected 1, got 0
+      streakBonus(6): expected 2, got 1
+      streakBonus(9): expected 3, got 2
+      total({}): expected 0, got -1
+      total({ 1, 2, 1 }): expected 5, got 4
+STUDIO exit=timeout seconds=300 peakMB=0 hidden=0 focusReturned=0
+TEST FAILED (300.31 s)
