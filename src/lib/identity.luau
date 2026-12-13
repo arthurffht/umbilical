@@ -12,6 +12,10 @@ local platform = require("./platform")
 
 local identity = {}
 
+-- The lock is held for a few milliseconds. One older than this was left by a process killed while holding it:
+-- without this, every later start would wait for the lock and fall back to a new, unstored id.
+identity.staleLockSeconds = 10
+
 local function newId(): string
 	-- Lune 0.11's GetDebugId exposes the rbx_types referent, a random 128-bit value from
 	-- Rust's OS-seeded thread RNG. This avoids a subprocess and Luau's math.random seed.
@@ -55,7 +59,18 @@ local function saveProject(file: string, key: string, id: string): string
 		repeat
 			locked = pcall(fs.move, staging, lock, false)
 			if not locked then
-				task.wait(0.02)
+				local okMeta, meta: any = pcall(fs.metadata, lock)
+				if
+					okMeta
+					and meta.exists
+					and meta.modifiedAt
+					and os.time() - meta.modifiedAt.unixTimestamp >= identity.staleLockSeconds
+				then
+					print(`warning: removing a stale lock {lock}`)
+					pcall(fs.removeDir, lock)
+				else
+					task.wait(0.02)
+				end
 			end
 		until locked or os.clock() >= deadline
 		if not locked then

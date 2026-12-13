@@ -269,6 +269,20 @@ do
 		table.concat(fs.readDir(folder), ","),
 		"projects.json"
 	)
+
+	-- A lock left by a killed process must not stop identities from being stored for good.
+	fs.writeDir(folder .. "/projects.json.lock")
+	fs.writeFile(folder .. "/projects.json.lock/owner", "killed")
+	local savedStale = projectIdentity.staleLockSeconds
+	projectIdentity.staleLockSeconds = 0
+	local afterStale = projectIdentity.projectId(`{ROOT}/stale.project.json`)
+	projectIdentity.staleLockSeconds = savedStale
+	equal(
+		"a stale lock is removed and the identity stored",
+		serde.decode("json", fs.readFile(file))[keyRoot .. "/stale.project.json"],
+		afterStale
+	)
+	equal("a stale lock leaves only projects.json", table.concat(fs.readDir(folder), ","), "projects.json")
 	process.env.UMBILICAL_DATA_DIR = previous
 end
 
