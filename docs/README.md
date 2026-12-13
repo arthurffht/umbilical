@@ -1,5 +1,8 @@
 # Umbilical documentation
 
+In motorsport, the umbilical is the cable plugged into a car in the garage: firmware goes in, telemetry comes out,
+and checks run before the car leaves the pit lane. Umbilical is that cable for Roblox Studio.
+
 ## Start here
 
 - [Try the sample](../examples/first-fix/README.md) or [início rápido em português](start/quickstart.pt-BR.md)

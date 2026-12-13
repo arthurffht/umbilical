@@ -26,12 +26,13 @@ na [lista de plataformas](install.md#platform-support).
 
 ## Teste o projeto de exemplo
 
-No terminal, a partir da raiz deste repositório, entre na pasta do exemplo.
+No terminal, baixe o repositório e entre na pasta do exemplo.
 `locate` mostra o arquivo do módulo `Score`, e `serve` começa a sincronizar
 os arquivos com o Studio.
 
 ```bash
-cd examples/first-fix
+git clone https://github.com/arthurffht/umbilical
+cd umbilical/examples/first-fix
 umbilical locate . --instance ReplicatedStorage.Shared.Score
 umbilical serve
 ```

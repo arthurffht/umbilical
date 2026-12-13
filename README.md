@@ -32,11 +32,12 @@ extract it and put the executable on your `PATH`.
 umbilical plugin install
 ```
 
-Restart Roblox Studio and open a new local place. From this checkout, find the source
-file for the sample's `Score` module and start syncing.
+Restart Roblox Studio and open a new local place. Get the sample, find the source
+file for its `Score` module and start syncing.
 
 ```bash
-cd examples/first-fix
+git clone https://github.com/arthurffht/umbilical
+cd umbilical/examples/first-fix
 umbilical locate . --instance ReplicatedStorage.Shared.Score
 umbilical serve
 ```
