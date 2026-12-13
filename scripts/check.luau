@@ -108,7 +108,7 @@ local function step(name: string, program: string, args: { string }, timeoutSeco
 	end
 	local result = status
 	if result == nil or openStreams > 0 then
-		-- Through a Rokit shim this stops only the shim (AGENTS.md): the process exits at the end of the check.
+		-- Through a Rokit shim this stops only the shim (docs/engineering/facts.md): the process exits at the end of the check.
 		child:kill()
 		report(name, false, started, `{output}\n(stopped after {limit} s)`)
 		return

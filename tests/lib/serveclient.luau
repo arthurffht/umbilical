@@ -1,5 +1,5 @@
 --!strict
--- A Lune client for `umbilical serve` that mirrors the served tree from sync and patch messages (docs/protocol.md),
+-- A Lune client for `umbilical serve` that mirrors the served tree from sync and patch messages (docs/reference/protocol.md),
 -- and compares it with a fresh snapshot of the project. Used by tests/rojobugs.luau and tests/soak.luau.
 
 local net = require("@lune/net")

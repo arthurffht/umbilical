@@ -118,7 +118,7 @@ requests (per-file conflict choice, one invalid name not blocking a folder) are 
 - Gate: CI green on all six targets (check without Studio, parity, serve, watch tests); `rokit install` on each;
   the Rojo bug suite green; a one-hour churn run with zero crashes on Windows, macOS and Linux. There is no
   hardware besides a Windows x64 PC (2026-12-08): the other five targets are tested only on CI and stay
-  experimental until someone runs them with Studio (Vinegar, WSL). Log: `docs/phase6.md`.
+  experimental until someone runs them with Studio (Vinegar, WSL). Log: [phase 6](phase6.md).
 
 ### Phase 7. Roblox cloud: publish, test, assets (M to L; P) -> v0.7
 - **Credentials:** `umbilical login` stores an Open Cloud API key in the OS keychain (Windows Credential Manager,

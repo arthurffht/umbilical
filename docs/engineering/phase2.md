@@ -1,6 +1,6 @@
 # Phase 2: parity, so Subframe drops Rojo
 
-Plan and order in [AGENTS.md](../AGENTS.md); phase 1 results in [spike.md](spike.md).
+Plan and order in [the engineering history](history.md); phase 1 results in [spike.md](spike.md).
 
 ## Step 1: `umbilical build` and `umbilical sourcemap` (2026-12-01, done)
 
@@ -104,7 +104,7 @@ chunk (`tests/lib/chunks.luau`).
 
 ## Step 2: `umbilical serve` (2026-12-01, done)
 
-`umbilical serve [PROJECT] [--port N]` (default port 34873, or `servePort`). Protocol: [protocol.md](protocol.md).
+`umbilical serve [PROJECT] [--port N]` (default port 34873, or `servePort`). Protocol: [protocol.md](../reference/protocol.md).
 
 - On every batch of relevant file events (30 ms of quiet, at most 300 ms), the whole project is snapshotted again
   (Subframe: 38 ms median over 20 runs) and diffed against the served tree (`src/lib/tree.luau`): children matched

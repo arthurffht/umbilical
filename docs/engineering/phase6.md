@@ -1,6 +1,6 @@
 # Phase 6: every platform, no crashes (-> v0.6)
 
-Roadmap phase 6 (`docs/roadmap.md`). This file is the working plan and the log of results.
+Roadmap phase 6 ([roadmap](roadmap.md)). This file is the working plan and the log of results.
 
 ## Decisions (2026-12-08)
 - **No hardware: CI is the only test bed.** The maintainer has a Windows x64 PC with Studio and nothing else. Every
@@ -162,7 +162,7 @@ with current pictures.
 - **Found while capturing it:** wrapped labels in horizontal lists stayed one line high, rows in the scrolling
   lists overflowed by the padding and the scroll bar, the Short layout's threshold (230 px) let the feed overlap
   the footer at 234 px, and "0 ms" read oddly (now "<1 ms"). Each was measured in a hidden Studio
-  (`build/exp-run.luau`) before the fix; see AGENTS.md for the rules learned.
+  (`build/exp-run.luau`) before the fix; see [Facts learned](facts.md) for the rules learned.
 - **Pictures:** `scripts/screenshots.luau` (Windows) builds a demo project, serves it, starts a visible Studio parked
   off screen (`scripts/capture-window.ps1 -Park`; Studios already running are never touched) and plays scenes
   through `tests/studio/screens.luau`: port switch, five edits, theme, tabs, an apply error (a 200,000-character

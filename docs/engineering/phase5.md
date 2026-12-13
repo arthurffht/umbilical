@@ -13,7 +13,7 @@ and the Studio plugin. This file is the working plan and the log of results.
     arm64, ad hoc signed.
   - Same command-line contract on both, embedded in `umbilical` (written to the cache folder on first use, named
     by hash), so the release stays one file per platform.
-- Lune/Luau stays the core (docs/spike.md): native code only where an OS API is needed.
+- Lune/Luau stays the core ([phase 1 spike](spike.md)): native code only where an OS API is needed.
 - Studio tests take a machine-wide lock (`tests/lib/studio_lock.luau`): checkouts share Studio's plugin folder.
 
 ## Native helper contract (`umbilical-native <command>`)
@@ -119,7 +119,7 @@ with no explanation and generated notes listing commits. From v0.4.0 every relea
 | 2 | Platform layer and macOS: paths, Studio, plugin folder, settings, cache; CI and release matrix (windows-latest, macos-15) | E | done (Studio on Mac unverified) |
 | 3 | Speed (phase 6): `tests/bench.luau`, profiling, incremental snapshot in serve | E | done (build within Lune start-up of Rojo on small projects; Adonis build still slower) |
 | 4 | Plugin: port bug, bug audit, interface and design, new features, Studio tests | E | done: port fix, 7 review bugs, UI polish, pause/resume, history, errors tab, disable sync; open-in-editor left for later |
-| 5 | Bug hunt over the whole code base (read only), then fixes (`docs/phase5-review.md`) | Claude Sonnet review, E fixes | done: 25 findings, all fixed with tests (batches A, plugin, B) |
+| 5 | Bug hunt over the whole code base (read only), then fixes ([phase 5 review](phase5-review.md)) | Claude Sonnet review, E fixes | done: 25 findings, all fixed with tests (batches A, plugin, B) |
 | 7 | Icons: app icon, `.ico` and `.icns`, resources in `umbilical.exe` and the helper, macOS helper bundle | E (Claude Sonnet once Gemini's quota ends) | done, artwork approved |
 | 8 | Status icon: notification area (Windows) and menu bar (macOS) while serve or a watch runs | E (Claude Sonnet) | done (menu and notifications not tried by a person) |
 | 9 | Release layout: clear asset names, release notes from `CHANGELOG.md`, platform table (macOS experimental), checksums and provenance | E (Claude Sonnet) | done (dry run green; first tag build is v0.4.0) |

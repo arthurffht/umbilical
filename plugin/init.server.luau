@@ -1,8 +1,8 @@
 --!strict
 -- Umbilical Studio plugin: keeps the open place in sync with `umbilical serve`, streams Output logs, and handles
--- agent RPCs (`tree`, `eval`, `playtest`) in Edit mode (docs/protocol.md). Connects by itself and reconnects
+-- agent RPCs (`tree`, `eval`, `playtest`) in Edit mode (docs/reference/protocol.md). Connects by itself and reconnects
 -- forever, applies every change without asking, syncs a local place by itself and a published
--- (cloud) place after Sync once, or by itself once remembered on this device (docs/pairing.md), and shows its
+-- (cloud) place after Sync once, or by itself once remembered on this device (docs/engineering/pairing.md), and shows its
 -- telemetry in a compact DockWidget (toolbar: Umbilical).
 
 local HttpService = game:GetService("HttpService")
@@ -48,7 +48,7 @@ local paused = false
 local pendingRevisions = 0
 -- A published (cloud) place could hold work that a sync would overwrite. The plugin connects asking the server to
 -- wait (`confirm`), and sends `start` only after Sync once, or by itself when this device remembers the place for
--- the same project checkout and the place has not changed since (docs/pairing.md). The project's
+-- the same project checkout and the place has not changed since (docs/engineering/pairing.md). The project's
 -- servePlaceIds/blockedPlaceIds still apply on the server.
 -- Hidden Studio opens a local file. This test stand-in only makes a local place more cautious and keeps its
 -- bindings separate from real published places because hidden Studio shares the user's plugin settings.

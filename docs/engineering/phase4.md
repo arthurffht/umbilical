@@ -1,6 +1,6 @@
 # Phase 4: every Rojo project (-> v0.3)
 
-Goal and gate: `docs/roadmap.md`, phase 4. This file is the working plan and the log of results.
+Goal and gate: [Roadmap](roadmap.md), phase 4. This file is the working plan and the log of results.
 
 ## Gates
 1. **Rojo's own build tests.** `lune run tests/parity.luau` builds every project of Rojo 7.7.1's

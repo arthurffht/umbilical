@@ -1,6 +1,6 @@
 --!strict
 -- `umbilical serve`: keeps Studio in sync with the files. Snapshot the project, watch its files, and on every
--- batch of changes snapshot it again and send clients the difference (docs/protocol.md). Rebuilding the whole
+-- batch of changes snapshot it again and send clients the difference (docs/reference/protocol.md). Rebuilding the whole
 -- snapshot is cheap (Subframe: about 40 ms) and makes branch switches, deleted folders and edits to project or
 -- meta files ordinary diffs.
 
@@ -77,7 +77,7 @@ local function mountTarget(root: Snapshot): string
 end
 
 -- The top-level instances the project writes to (services, or ServerStorage for a model project), sorted: the plugin
--- fingerprints them before a sync to tell whether a published place changed since the last session (docs/pairing.md).
+-- fingerprints them before a sync to tell whether a published place changed since the last session (docs/engineering/pairing.md).
 local function rootNames(root: Snapshot): { string }
 	if root.className ~= "DataModel" then
 		return { "ServerStorage" }

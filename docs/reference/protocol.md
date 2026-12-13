@@ -88,7 +88,7 @@ Answer to a server `request`.
 
 `roots` in `welcome` lists, sorted, the top-level instances the project writes to: the services under its
 `DataModel`, or `["ServerStorage"]` for a model project. A plugin that asked for `confirm` fingerprints them
-before sending `start` ([remembered sync](pairing.md)).
+before sending `start` ([remembered sync](../engineering/pairing.md)).
 
 `projectId` is a random identifier represented by 32 lowercase hex characters. It is saved by absolute project file
 path in the user's `projects.json` registry, so it survives a server restart and a copy of the checkout gets its own ID.

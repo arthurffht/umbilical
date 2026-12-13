@@ -17,7 +17,7 @@ teaches the workflow.
 - **Remembered sync for published places.** The panel asks **Sync once** or **Always for this place**. A remembered
   place syncs by itself while the same project checkout serves it and nobody else changed the place since the
   last session; otherwise it asks again with the reason. **Forget place** removes it. Stored on this device only
-  ([design](https://github.com/arthurffht/umbilical/blob/main/docs/pairing.md)).
+  ([design](https://github.com/arthurffht/umbilical/blob/main/docs/engineering/pairing.md)).
 - `serve`: a stable `projectId` per checkout in `welcome`, `GET /status` and `umbilical_status`; the `confirm`
   capability makes the server wait for `start` before the first sync; `welcome.roots` lists the services the project
   writes to.
@@ -136,10 +136,10 @@ plugin, and a clearer release layout.
   `application/json`. Before this, any web page open in a browser could run Luau in the connected Studio through
   `/eval`, or stop the server.
 - Known limitation: Lune 0.11.1 does not expose the headers of a WebSocket upgrade, so the same check cannot be
-  applied to the plugin's WebSocket (see `docs/protocol.md`).
+  applied to the plugin's WebSocket (see `docs/reference/protocol.md`).
 
 ### Fixed
-A review of the whole code base produced 25 findings, all fixed (`docs/phase5-review.md`):
+A review of the whole code base produced 25 findings, all fixed (`docs/engineering/phase5-review.md`):
 - `serve`: non-finite numbers reached Studio as 0; one non-UTF-8 string stopped the server; `/sync/wait`,
   `status --wait` and `test --open` succeeded with a broken project or after apply errors; a fix inside a new folder
   and an external `$path` added while serving were not watched; an optional external `$path` with a missing parent

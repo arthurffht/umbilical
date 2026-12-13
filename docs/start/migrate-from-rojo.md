@@ -62,8 +62,8 @@ The [Rojo bug suite](../../tests/rojobugs.luau) reproduces 23 bugs still open in
 Rojo 7.7.1 against `build` and `serve`, including byte order marks in JSON, a
 10,000-part model added while serving, linked folders and case-only renames on
 Linux. Umbilical passes 22 cases. Rojo issue #1336 in `serve` depends on
-two-way sync in [phase 9](../roadmap.md). See the
-[case list](../phase6.md#rojo-bug-suite-testsrojobugsluau).
+two-way sync in [phase 9](../engineering/roadmap.md). See the
+[case list](../engineering/phase6.md#rojo-bug-suite-testsrojobugsluau).
 
 ### Compared with Rojo
 
@@ -79,7 +79,7 @@ two-way sync in [phase 9](../roadmap.md). See the
 | MCP server for AI agents | `umbilical mcp` (7 tools) | — |
 | Setup check | `umbilical doctor` | — |
 | Platforms | The same six as Rojo since 0.6.0, all but Windows x64 [experimental](install.md#platform-support) | Windows, macOS and Linux, on x64 and Arm |
-| Two-way sync (Studio to files) | Planned for [phase 9](../roadmap.md) | `rojo syncback` from a place file |
+| Two-way sync (Studio to files) | Planned for [phase 9](../engineering/roadmap.md) | `rojo syncback` from a place file |
 | Build and sourcemap speed | `sourcemap` faster on all 10 benchmark projects. `build` faster on large projects, within Lune's ~51 ms startup on small ones. See [benchmarks](#benchmarks). | Reference |
 
 `umbilical serve` listens on `127.0.0.1:34873` by default, a different port

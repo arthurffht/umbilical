@@ -1,6 +1,6 @@
 --!strict
 -- The served tree: a snapshot whose instances carry stable ids, and the diff between two snapshots as a patch
--- (docs/protocol.md). Children are matched by name and class, in order; anything else is a removal plus an
+-- (docs/reference/protocol.md). Children are matched by name and class, in order; anything else is a removal plus an
 -- addition (Studio cannot change an instance's class), so a branch switch or a deleted folder is an ordinary
 -- diff.
 

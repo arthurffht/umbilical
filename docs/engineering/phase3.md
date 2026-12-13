@@ -1,6 +1,6 @@
 # Phase 3: Studio testing, MCP tools, log streaming, plugin UI and icon
 
-Built on top of phase 2 ([phase2.md](phase2.md)); wire and HTTP protocol in [protocol.md](protocol.md).
+Built on top of phase 2 ([phase2.md](phase2.md)); wire and HTTP protocol in [protocol.md](../reference/protocol.md).
 
 ## What changed
 

@@ -166,7 +166,7 @@ For `serve` itself, use `--port` or set `servePort` in the project file.
 ## HTTP API
 
 `serve` also exposes an API at `http://127.0.0.1:<port>`. See the
-[protocol specification](../protocol.md#http-api-for-agents-and-cli) for
+[protocol specification](protocol.md#http-api-for-agents-and-cli) for
 request and response formats.
 
 - `GET /status` (also `GET /`)

@@ -1,5 +1,5 @@
 --!strict
--- Property values on the wire (docs/protocol.md): a JSON object with one key naming the type, e.g.
+-- Property values on the wire (docs/reference/protocol.md): a JSON object with one key naming the type, e.g.
 -- { "Vector3": [1, 2, 3] }. `encode` turns a resolved value (Lune datatypes, see values.luau) into that form;
 -- `decode` turns it back into Lune values, as the Studio plugin does with Roblox's own datatypes.
 

@@ -9,7 +9,7 @@ this file.
 - **Bug reports.** Use the [bug report form](.github/ISSUE_TEMPLATE/bug_report.yml). It asks for the output of
   `umbilical version`, the component, and steps to reproduce. A small project or a failing file attached to the issue
   saves a round of questions.
-- **Documentation.** [README.md](README.md), the files in [docs/](docs) and the CLI help are part of the product.
+- **Documentation.** [README.md](README.md), the files in [docs/](docs/README.md) and the CLI help are part of the product.
   If a command confused you, the page that should have explained it needs fixing.
 - **Fixtures and tests.** [tests/fixtures/](tests/fixtures) holds Rojo projects the parity gate builds. A minimal
   project that shows a Rojo behaviour we get wrong is one of the most useful contributions there is.
@@ -39,7 +39,7 @@ first check is slower while that happens.
 - [native/](native): the native helper (Zig on Windows and Linux, Swift on macOS).
 - [tests/](tests): unit tests, Rojo parity, fixtures, end-to-end and Studio tests.
 - [scripts/](scripts): checks, packaging, icons and screenshot tooling.
-- [docs/](docs): phase logs, the wire protocol, the roadmap and the adoption plan.
+- [docs/](docs/README.md): guides, reference, evidence and engineering history.
 - [examples/](examples): small sample projects; [first-fix](examples/first-fix/README.md) is the one the README uses.
 
 ## Before a pull request

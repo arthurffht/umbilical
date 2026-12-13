@@ -1,5 +1,5 @@
 --!strict
--- Applies the server's tree to the open place (docs/protocol.md). A `sync` hydrates: each node is matched to an
+-- Applies the server's tree to the open place (docs/reference/protocol.md). A `sync` hydrates: each node is matched to an
 -- existing child with the same name and class (created when missing) and unknown children are destroyed unless the
 -- node has ignoreUnknownInstances. A `patch` removes, adds and updates by id. Every failure is collected and sent
 -- back in the ack; nothing stops at the first error.

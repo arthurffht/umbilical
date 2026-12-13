@@ -109,7 +109,7 @@ On CI, `build`, `sourcemap`, `serve`, `mcp` and `doctor` run without Studio.
 | Linux x64 and arm64 | **Experimental** | Built and tested on GitHub's Ubuntu runners (x64 and Arm). Studio itself never tried. See [Linux](#linux). |
 
 Every target also ran an hour of random file churn against `serve` with no crash
-([soak test](../phase6.md#soak-testssoakluau-githubworkflowssoakyml)). The maintainer
+([soak test](../engineering/phase6.md#soak-testssoakluau-githubworkflowssoakyml)). The maintainer
 has only a Windows x64 machine, so CI alone covers the other platforms. If you
 try Umbilical on one of them, [open an issue](https://github.com/arthurffht/umbilical/issues/new)
 with what worked and what did not.

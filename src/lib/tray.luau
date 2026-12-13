@@ -1,5 +1,5 @@
 --!strict
--- The status icon (docs/phase5.md, item 8): runs `umbilical-native tray <name>` while `serve` or a `--watch` command
+-- The status icon (docs/engineering/phase5.md, item 8): runs `umbilical-native tray <name>` while `serve` or a `--watch` command
 -- runs, sends it a line on every state change and acts on the menu choices it prints back. Everything here is best
 -- effort: a missing, failing, crashing or hanging helper never affects the command.
 --

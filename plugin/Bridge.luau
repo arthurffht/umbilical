@@ -1,5 +1,5 @@
 --!strict
--- Handles server-to-plugin RPC actions (`tree`, `eval`, `playtest`) in Edit mode (docs/protocol.md).
+-- Handles server-to-plugin RPC actions (`tree`, `eval`, `playtest`) in Edit mode (docs/reference/protocol.md).
 
 local CollectionService = game:GetService("CollectionService")
 local StudioTestService = game:GetService("StudioTestService")

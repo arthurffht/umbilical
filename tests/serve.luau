@@ -1839,7 +1839,7 @@ do
 	)
 end
 
--- The status icon (docs/phase5.md, item 8), with the helper in its test mode (tests/lib/tray_log.luau).
+-- The status icon (docs/engineering/phase5.md, item 8), with the helper in its test mode (tests/lib/tray_log.luau).
 do
 	local TRAY_PORT = PORT + 3
 	local TRAY_ROOT = WORK .. "/tray-proj"

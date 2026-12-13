@@ -1,5 +1,5 @@
 --!strict
--- Remembered sync for published places (docs/pairing.md): what is stored on this device for a place, the decision to
+-- Remembered sync for published places (docs/engineering/pairing.md): what is stored on this device for a place, the decision to
 -- start a sync without asking, and the fingerprint of a place's content. No Studio API here, so the Lune unit tests
 -- can run it; `digest` takes anything with GetDescendants, GetFullName, ClassName, IsA and Source.
 

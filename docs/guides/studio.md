@@ -90,7 +90,7 @@ edits in Studio.
 
 The memory lives in the plugin's settings on this device, never in the
 place. A server older than 0.7 cannot be remembered and asks every session.
-See [the design](../pairing.md) for the exact rules.
+See [the design](../engineering/pairing.md) for the exact rules.
 
 To restrict which places can connect, list allowed place IDs in
 `servePlaceIds` or forbidden IDs in `blockedPlaceIds` in the project file.

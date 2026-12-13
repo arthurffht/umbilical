@@ -1,4 +1,4 @@
-//! `umbilical-native tray <name> [--test]`: the status icon in the notification area (docs/phase5.md, item 8).
+//! `umbilical-native tray <name> [--test]`: the status icon in the notification area (docs/engineering/phase5.md, item 8).
 //!
 //! Reads one JSON object per line on stdin (the state of `serve` or of a `--watch` command), prints one line per menu
 //! choice on stdout, and exits, removing its icon, when stdin closes. `--test` shows no UI: it echoes every applied

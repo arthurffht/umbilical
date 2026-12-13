@@ -12,12 +12,18 @@ and checks run before the car leaves the pit lane. Umbilical is that cable for R
 ## Guides and reference
 
 - [Sync with Roblox Studio](guides/studio.md) · [Run Studio tests](guides/testing.md) · [Connect an agent](guides/agents.md)
-- [CLI commands](reference/cli.md) · [MCP tools](reference/mcp.md) · [Sync protocol and HTTP API](protocol.md)
+- [CLI commands](reference/cli.md) · [MCP tools](reference/mcp.md) · [Sync protocol and HTTP API](reference/protocol.md)
 - [Build Umbilical from source](guides/development.md) · [Contributing](../CONTRIBUTING.md) · [Security](../SECURITY.md)
+
+## Evidence
+
+- [Compatibility and verification](evidence/README.md) · [Benchmarks](bench.md)
 
 ## Engineering history
 
-- [Roadmap to 1.0](roadmap.md) · [Adoption plan](adoption.md) · [Remembered sync (design)](pairing.md) · [Benchmarks](bench.md)
-- [Phase 1 spike](spike.md) · [Build spike](spike-build.md) · [Phase 2](phase2.md) · [Phase 3](phase3.md) · [Phase 4](phase4.md)
-- [Phase 5](phase5.md) · [Phase 5 review](phase5-review.md) · [Phase 6](phase6.md)
+- [Phase history](engineering/history.md) · [Facts learned](engineering/facts.md)
+- [Roadmap to 1.0](engineering/roadmap.md) · [Adoption plan](engineering/adoption.md) · [Remembered sync design](engineering/pairing.md)
+- [Phase 1 spike](engineering/spike.md) · [Build spike](engineering/spike-build.md) · [Phase 2](engineering/phase2.md)
+- [Phase 3](engineering/phase3.md) · [Phase 4](engineering/phase4.md) · [Phase 5](engineering/phase5.md)
+- [Phase 5 review](engineering/phase5-review.md) · [Phase 6](engineering/phase6.md)
 - [Release notes](release-notes.md) · [Changelog](../CHANGELOG.md)

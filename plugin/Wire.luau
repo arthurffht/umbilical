@@ -1,5 +1,5 @@
 --!strict
--- Property values from the wire (docs/protocol.md) to Roblox values: the Studio side of src/lib/wire.luau.
+-- Property values from the wire (docs/reference/protocol.md) to Roblox values: the Studio side of src/lib/wire.luau.
 
 local Wire = {}
 

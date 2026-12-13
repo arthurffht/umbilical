@@ -55,7 +55,7 @@ export type ViewModel = {
 	errorItems: { ErrorItem },
 	history: { HistoryEntry },
 	activity: { { time: string, level: string, text: string } },
-	-- A published place waiting for Sync once / Always (docs/pairing.md).
+	-- A published place waiting for Sync once / Always (docs/engineering/pairing.md).
 	awaiting: { project: string, reason: string?, canRemember: boolean }?,
 	-- This place syncs without asking on this device.
 	remembered: boolean,
