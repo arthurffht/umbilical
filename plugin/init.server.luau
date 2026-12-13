@@ -50,8 +50,14 @@ local pendingRevisions = 0
 -- wait (`confirm`), and sends `start` only after Sync once, or by itself when this device remembers the place for
 -- the same project checkout and the place has not changed since (docs/pairing.md). The project's
 -- servePlaceIds/blockedPlaceIds still apply on the server.
-local publishedPlace = game.PlaceId ~= 0
-local BINDING_KEY = Trust.key(game.GameId, game.PlaceId)
+-- Hidden Studio opens a local file. This test stand-in only makes a local place more cautious and keeps its
+-- bindings separate from real published places because hidden Studio shares the user's plugin settings.
+local testPlaceId = workspace:GetAttribute("UmbilicalTestPlaceId")
+local isTestPlace = game.PlaceId == 0 and type(testPlaceId) == "number" and testPlaceId > 0
+local placeId = if isTestPlace then testPlaceId :: number else game.PlaceId
+local publishedPlace = placeId ~= 0
+local BINDING_KEY = Trust.key(if isTestPlace then 0 else game.GameId, placeId)
+local BINDING_SETTING = if isTestPlace then "TrustedPlacesTest" else Trust.SETTING
 -- Consent for this session, bound to the server that got it: the projectId confirmed (current servers), or
 -- `legacyConfirmed` for a server that sends no projectId (older than this plugin, so it cannot wait for `start`).
 local confirmedProjectId: string? = nil
@@ -79,15 +85,15 @@ end
 
 local function loadBinding(): Trust.Binding?
 	local ok, stored = pcall(function()
-		return pluginObject:GetSetting(Trust.SETTING)
+		return pluginObject:GetSetting(BINDING_SETTING)
 	end)
 	return if ok then Trust.binding(stored, BINDING_KEY) else nil
 end
 
 local function saveBinding(binding: Trust.Binding?)
 	pcall(function()
-		local stored = pluginObject:GetSetting(Trust.SETTING)
-		pluginObject:SetSetting(Trust.SETTING, Trust.with(stored, BINDING_KEY, binding))
+		local stored = pluginObject:GetSetting(BINDING_SETTING)
+		pluginObject:SetSetting(BINDING_SETTING, Trust.with(stored, BINDING_KEY, binding))
 	end)
 	remembered = binding ~= nil
 end
@@ -315,7 +321,7 @@ local function render()
 		lastSyncLatencyMs = lastSyncLatencyMs,
 		port = currentPort(),
 		portPinned = pinnedPort() ~= nil,
-		placeId = game.PlaceId,
+		placeId = placeId,
 		paused = paused,
 		pendingRevisions = pendingRevisions,
 		serverError = serverError,

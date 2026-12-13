@@ -233,6 +233,94 @@ local function clickButton(_widget: DockWidgetPluginGui, btn: GuiButton)
 	task.wait(0.08)
 end
 
+local function reportPublishedPlace(step: any)
+	local widget = findPluginWidget()
+	local started = os.clock()
+	while not widget and os.clock() - started < 15 do
+		task.wait(0.05)
+		widget = findPluginWidget()
+	end
+	if not widget then
+		post(HARNESS .. "/report", { step = step.step, error = "no Umbilical widget" })
+		return
+	end
+	widget.Enabled = true
+	local banner = widget:FindFirstChild("Diagnostics", true) :: Frame
+	local message = banner:FindFirstChild("Message") :: TextLabel
+	local once = banner:FindFirstChild("CalloutAction") :: TextButton
+	local always = banner:FindFirstChild("CalloutSecondary") :: TextButton
+	local forget = widget:FindFirstChild("ForgetBtn", true) :: TextButton
+	local reconnect = widget:FindFirstChild("Reconnect", true) :: GuiButton
+	local markerRoot = game:GetService("ReplicatedStorage")
+	local clicks = 0
+	if step.mode == "remember" and banner.Visible and always.Visible then
+		clickButton(widget, always)
+		clicks += 1
+	elseif step.mode == "forget" then
+		clickButton(widget, forget)
+		clickButton(widget, reconnect)
+		clicks += 2
+	end
+
+	local status: any = nil
+	local clientCount = -1
+	local ackedRevision = 0
+	local prompted = false
+	local waitingForConsentSince: number? = nil
+	local waited = os.clock()
+	repeat
+		status = get(SERVER .. "/status")
+		clientCount = if status then #status.clients else -1
+		ackedRevision = 0
+		for _, client in (if status then status.clients else {}) do
+			if client.inSync then
+				ackedRevision = client.ackedRevision
+			end
+		end
+		local consent = banner.Visible and once.Visible and once.Text == "Sync once"
+		prompted = prompted or consent
+		if step.mode == "resume" then
+			if ackedRevision > 0 or consent then
+				break
+			end
+		elseif step.mode == "remember" then
+			if ackedRevision > 0 then
+				break
+			end
+		elseif status then
+			if clientCount > 0 then
+				break
+			end
+			-- Give an unsolicited start time to reach /status even if the callout rendered first.
+			waitingForConsentSince = if consent then waitingForConsentSince or os.clock() else nil
+			if waitingForConsentSince and os.clock() - waitingForConsentSince >= 0.25 then
+				break
+			end
+		end
+		task.wait(0.05)
+	until os.clock() - waited >= 15
+
+	local result = {
+		step = step.step,
+		calloutVisible = banner.Visible,
+		message = if banner.Visible then message.Text else "",
+		once = if banner.Visible and once.Visible then once.Text else "",
+		always = if banner.Visible and always.Visible then always.Text else "",
+		forgetVisible = forget.Visible,
+		markerPresent = markerRoot:FindFirstChild("PublishedPairingMarker") ~= nil,
+		clientCount = clientCount,
+		ackedRevision = ackedRevision,
+		prompted = prompted,
+		clicks = clicks,
+	}
+	if step.mode == "forget" then
+		-- Let Studio finish closing the test widget before RunScript asks it to quit.
+		widget.Enabled = false
+		task.wait(0.25)
+	end
+	post(HARNESS .. "/report", result)
+end
+
 emit("started")
 local started = os.clock()
 local lastStep = -1
@@ -247,7 +335,9 @@ while os.clock() - started < 600 do
 	end
 	if step.ready and step.step ~= lastStep then
 		lastStep = step.step
-		if step.action == "checkPinnedPort" then
+		if step.action == "publishedPlace" then
+			reportPublishedPlace(step)
+		elseif step.action == "checkPinnedPort" then
 			local widget = findPluginWidget()
 			if widget then
 				widget.Enabled = true

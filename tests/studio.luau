@@ -1536,6 +1536,15 @@ end
 	end
 end
 
+local function finishStudio(sessionHarness: Harness, outFn: () -> string?): string?
+	sessionHarness.setCurrent({ done = true })
+	local closing = os.clock()
+	while outFn() == nil and os.clock() - closing < 60 do
+		task.wait(0.1)
+	end
+	return outFn()
+end
+
 local function closeStudioSession(
 	sessionName: string,
 	sessionHarness: Harness,
@@ -1543,12 +1552,7 @@ local function closeStudioSession(
 	serverProc: process.ChildProcess,
 	port: number
 )
-	sessionHarness.setCurrent({ done = true })
-	local closing = os.clock()
-	while outFn() == nil and os.clock() - closing < 60 do
-		task.wait(0.1)
-	end
-	local out = outFn()
+	local out = finishStudio(sessionHarness, outFn)
 	check(`{sessionName} closed`, out ~= nil, "still running after 60 s")
 	print(`{sessionName}: ` .. (string.match(out or "", "STUDIO [^\r\n]*") or tostring(out)))
 
@@ -1656,6 +1660,148 @@ if FIXTURE then
 		modelStarted
 	)
 	closeStudioSession("Model Studio", modelHarness, getModelStudioOut, modelServer, MODEL_PORT)
+end
+
+local function testPublishedPlace()
+	local port = SERVER_PORT + 4
+	local harnessPort = port + 1
+	if serverStatusAt(port) then
+		check("published-place test port available", false, `port {port} busy`)
+		return
+	end
+	local work = WORK .. "/published-session"
+	local original = work .. "/original"
+	local copied = work .. "/copy"
+	local place = work .. "/PublishedTest.rbxl"
+	local projectName = "/default.project.json"
+	local placeProject = work .. "/place.project.json"
+	local placeId = os.time()
+	fs.writeDir(original)
+	fs.writeFile(
+		placeProject,
+		serde.encode("json", {
+			name = "Published pairing fixture",
+			tree = {
+				["$className"] = "DataModel",
+				Workspace = { ["$attributes"] = { UmbilicalPort = port, UmbilicalTestPlaceId = placeId } },
+			},
+		})
+	)
+	fs.writeFile(place, dom.serialize(snapshotLib.fromProject(placeProject), "rbxl"))
+	fs.writeFile(
+		original .. projectName,
+		serde.encode("json", {
+			name = "Published pairing fixture",
+			tree = {
+				["$className"] = "DataModel",
+				ReplicatedStorage = { PublishedPairingMarker = { ["$path"] = "PublishedPairingMarker.luau" } },
+			},
+		})
+	)
+	fs.writeFile(original .. "/PublishedPairingMarker.luau", "return true\n")
+	fs.copy(original, copied)
+
+	local pairingHarness = startHarness(harnessPort)
+	local function serve(folder: string): process.ChildProcess
+		return startServerOn(
+			port,
+			{ "serve", folder .. projectName, "--port", tostring(port), "--no-sourcemap" },
+			serverLog
+		)
+	end
+	local function launch(name: string): () -> string?
+		local dir = work .. "/" .. name
+		fs.writeDir(dir)
+		pairingHarness.setCurrent({ ready = false })
+		return launchStudio(dir, place, harnessPort, port)
+	end
+	local function readStep(id: number, mode: string, outFn: () -> string?, timeout: number): any
+		pairingHarness.setCurrent({ ready = true, step = id, action = "publishedPlace", mode = mode })
+		local start = os.clock()
+		while pairingHarness.getReport(id) == nil and outFn() == nil and os.clock() - start < timeout do
+			task.wait(0.05)
+		end
+		return pairingHarness.getReport(id) or { error = outFn() or "no report from Studio" }
+	end
+	local function close(name: string, outFn: () -> string?)
+		local out = finishStudio(pairingHarness, outFn)
+		check(`{name} closed cleanly`, out ~= nil and string.find(out, "exit=0", 1, true) ~= nil, out)
+	end
+	local function confirmPrompt(name: string, report: any, messagePrefix: string): boolean
+		local ok = report.calloutVisible == true
+			and report.once == "Sync once"
+			and report.always == "Always for this place"
+			and string.sub(report.message, 1, #messagePrefix) == messagePrefix
+			and string.find(report.message, `PlaceId {placeId}`, 1, true) ~= nil
+			and report.clientCount == 0
+			and report.markerPresent == false
+		check(`{name} asks before starting (zero clients, marker absent)`, ok, serde.encode("json", report))
+		return ok
+	end
+
+	local firstServer = serve(original)
+	local firstId = (serverStatusAt(port) or {}).projectId
+	local first = launch("consent")
+	local initial = readStep(1, "prompt", first, 240)
+	if confirmPrompt("Published place", initial, "Sync ") then
+		local accepted = readStep(2, "remember", first, 25)
+		check(
+			`Always for this place: {accepted.clicks or 0} click, ack {accepted.ackedRevision or 0}, Forget visible={tostring(
+				accepted.forgetVisible
+			)}`,
+			accepted.clicks == 1
+				and (accepted.ackedRevision or 0) > 0
+				and accepted.markerPresent
+				and accepted.forgetVisible,
+			serde.encode("json", accepted)
+		)
+	end
+	close("First published Studio", first)
+
+	local reopenedAt = os.clock()
+	local reopened = launch("reopen")
+	local resumed = readStep(3, "resume", reopened, 240)
+	check(
+		string.format(
+			"Reopened published place after %.2f s: %d clicks, ack %d",
+			os.clock() - reopenedAt,
+			resumed.clicks or 0,
+			resumed.ackedRevision or 0
+		),
+		resumed.clicks == 0
+			and (resumed.ackedRevision or 0) > 0
+			and resumed.markerPresent
+			and not resumed.calloutVisible
+			and not resumed.prompted,
+		serde.encode("json", resumed)
+	)
+	close("Reopened published Studio", reopened)
+	stopServerOn(firstServer, port)
+
+	local copyServer = serve(copied)
+	local copyId = (serverStatusAt(port) or {}).projectId
+	check(
+		"copied checkout has another projectId on the same port",
+		type(firstId) == "string" and type(copyId) == "string" and firstId ~= copyId
+	)
+	local switched = launch("copy-checkout")
+	local different = readStep(4, "prompt", switched, 240)
+	confirmPrompt("Another project or checkout", different, "Another project or checkout")
+	-- Forget from the copied checkout, then reconnect to verify the binding was removed from the test settings.
+	local forgotten = readStep(5, "forget", switched, 25)
+	confirmPrompt("After Forget place and reconnect", forgotten, "Sync ")
+	check(
+		"Forget place removes the test binding",
+		forgotten.forgetVisible == false and forgotten.clicks == 2,
+		serde.encode("json", forgotten)
+	)
+	close("Copied checkout Studio", switched)
+	stopServerOn(copyServer, port)
+	pairingHarness.stop()
+end
+
+if FIXTURE then
+	testPublishedPlace()
 end
 
 for _, logPath in { WORK .. "/studio-output.log", modelLogPath } do
