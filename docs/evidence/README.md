@@ -43,7 +43,7 @@ Reproduce: `lune run tests/rojobugs.luau` (about 60 s; also part of `check`).
 ## Speed
 
 Best of 3 runs of the compiled executable against Rojo 7.7.1 on Windows x64
-([full table and profile](../engineering/bench.md)). A ratio under 1 means Umbilical is faster.
+([full table and profile](../bench.md)). A ratio under 1 means Umbilical is faster.
 
 | Project | Build: Rojo / Umbilical | Sourcemap: Rojo / Umbilical |
 |---|---:|---:|

@@ -79,6 +79,16 @@ Point your MCP client at `umbilical mcp`.
 
 See the [agent guide](docs/guides/agents.md) and the [MCP reference](docs/reference/mcp.md).
 
+## Measured, not claimed
+
+- **Same bytes as Rojo 7.7.1** on Rojo's 47 build tests and on 8 open-source projects, NevermoreEngine and Adonis
+  among them.
+- **23 open Rojo bugs** reproduced in a test suite: 22 pass, 1 expected failure documented.
+- **Sourcemap faster than Rojo** on all 10 benchmarked projects; a saved file reaches Studio in 66 ms (p95).
+- **One hour of random file churn** on six platforms with zero failures.
+
+Every number comes with the command that reproduces it: see the [evidence](docs/evidence/README.md).
+
 ## Platform support
 
 - Windows 10/11 x64 is tested in CI and with Roblox Studio.
@@ -94,6 +104,7 @@ See [platform testing and setup](docs/start/install.md#platform-support) and
 
 [Open an issue](https://github.com/arthurffht/umbilical/issues/new),
 [contribute](CONTRIBUTING.md) or [report a security issue](SECURITY.md).
+Everyone here follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## License
 
