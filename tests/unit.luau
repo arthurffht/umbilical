@@ -21,6 +21,7 @@ local release = require("../scripts/lib/release")
 local native = require("../src/lib/native")
 local snapshot = require("../src/lib/snapshot")
 local studioRunner = require("../src/lib/studio_runner")
+local testLib = require("../src/test")
 local sourcemap = require("../src/lib/sourcemap")
 local trayLib = require("../src/lib/tray")
 local treeLib = require("../src/lib/tree")
@@ -1621,6 +1622,34 @@ do
 		trayLib.encode({ state = "error", project = "P", error = "\xFF\xFE\xFD\xFC\xFB" })
 	)
 	equal("tray replaces a message that is not UTF-8", bad.error, "the message is not valid UTF-8")
+end
+
+-- A failing test result names the checks that failed, not only that it failed
+do
+	local passedOk, none = testLib.valuePassed({ ok = true, passed = 3, failed = 0, failures = {} })
+	check("test result: all passed", passedOk and none == nil)
+	local ok, reason = testLib.valuePassed({
+		ok = false,
+		passed = 4,
+		failed = 2,
+		failures = { "streakBonus(3): expected 1, got 0", "streakBonus(6): expected 2, got 1" },
+	})
+	equal(
+		"test result: lists each failure",
+		reason,
+		"2 test(s) failed\nstreakBonus(3): expected 1, got 0\nstreakBonus(6): expected 2, got 1"
+	)
+	check("test result: failing is not ok", not ok)
+	local many = {}
+	for i = 1, 12 do
+		table.insert(many, `check {i}`)
+	end
+	local _, long = testLib.valuePassed({ failed = 12, failures = many })
+	local lines = string.split(long :: string, "\n")
+	equal("test result: at most 10 failures, then a count", #lines, 12)
+	equal("test result: the rest is counted", lines[12], "... and 2 more")
+	local _, note = testLib.valuePassed({ ok = false, note = "no *.spec ModuleScripts found" })
+	equal("test result: a note without failures is kept", note, "no *.spec ModuleScripts found")
 end
 
 -- The name and icon of the native helper (umbilical.exe is checked right after it is built, by

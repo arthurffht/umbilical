@@ -552,7 +552,7 @@ local function testCommand(raw: { string })
 			local mark = if step.ok then "ok  " else "FAIL"
 			local dur = string.format("%.2f s", step.seconds)
 			local detail = if not step.ok and step.error
-				then ": " .. step.error
+				then ": " .. (string.gsub(step.error, "\n", "\n      "))
 				elseif type(step.value) == "string" then ": " .. string.split(step.value, "\n")[1]
 				else ""
 			print(`{mark} [{step.kind}] {step.name} ({dur}){detail}`)

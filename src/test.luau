@@ -65,16 +65,39 @@ export type Report = {
 }
 
 -- Evaluates whether a returned value indicates a test failure (erroring already fails earlier).
+-- The first failures a result lists (`failures = { "name: expected 1, got 0", ... }`), one per line, after `head`.
+local MAX_FAILURE_LINES = 10
+local function withFailures(head: string, value: { [any]: any }): string
+	local failures = value.failures
+	if type(failures) ~= "table" or #failures == 0 then
+		return head
+	end
+	local lines = { head }
+	for i, line in failures do
+		if i > MAX_FAILURE_LINES then
+			table.insert(lines, `... and {#failures - MAX_FAILURE_LINES} more`)
+			break
+		end
+		table.insert(lines, tostring(line))
+	end
+	return table.concat(lines, "\n")
+end
+
 local function valuePassed(value: any): (boolean, string?)
 	if value == false then
 		return false, "returned false"
 	end
 	if type(value) == "table" then
+		local failedCount = if type(value.failed) == "number" then value.failed else 0
 		if value.ok == false then
-			return false, tostring(value.error or value.note or "returned ok = false")
+			local head = if value.error ~= nil or value.note ~= nil
+				then tostring(value.error or value.note)
+				elseif failedCount > 0 then `{failedCount} test(s) failed`
+				else "returned ok = false"
+			return false, withFailures(head, value)
 		end
-		if type(value.failed) == "number" and value.failed > 0 then
-			return false, `{value.failed} test(s) failed`
+		if failedCount > 0 then
+			return false, withFailures(`{failedCount} test(s) failed`, value)
 		end
 		if type(value.status) == "string" then
 			local s = string.lower(value.status)
@@ -622,5 +645,8 @@ function test.execute(options: Options): Report
 	local projectPath = requestedProject or projectLib.locate(nil)
 	return runHidden(projectPath, scripts, playtests, timeout, show, started)
 end
+
+-- Whether a script's or playtest's return value means it passed, and why not (for the unit tests).
+test.valuePassed = valuePassed
 
 return test
