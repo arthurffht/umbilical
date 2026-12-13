@@ -1801,6 +1801,11 @@ do
 			or type(st.projectFile) ~= "string"
 			or not platform.pathsEqual(st.projectFile, projectFile)
 		then
+			print(
+				`serveProjectId({projectFile}): no matching /status: {if st
+					then serde.encode("json", st)
+					else "none"}`
+			)
 			stopServer(child, port)
 			return nil
 		end
@@ -1809,11 +1814,15 @@ do
 		waitFor(other, "sync", 5)
 		pcall(other.socket.close, other.socket)
 		local stopped = stopServer(child, port)
-		return if stopped
-				and otherWelcome
-				and otherWelcome.projectId == st.projectId
-			then st.projectId
-			else nil
+		if not (stopped and otherWelcome and otherWelcome.projectId == st.projectId) then
+			print(
+				`serveProjectId({projectFile}): stopped={stopped}, status projectId={tostring(st.projectId)}, welcome projectId={tostring(
+					otherWelcome and otherWelcome.projectId
+				)}`
+			)
+			return nil
+		end
+		return st.projectId
 	end
 
 	local restarted = serveProjectId(PROJECT)
@@ -1835,7 +1844,10 @@ do
 			and recovered ~= restarted
 			and valid
 			and type(registry) == "table"
-			and registry[key] == recovered
+			and registry[key] == recovered,
+		`recovered={tostring(recovered)}, restarted={tostring(restarted)}, registry={if valid
+			then serde.encode("json", registry)
+			else "invalid: " .. fs.readFile(PROJECTS_FILE)}`
 	)
 end
 
