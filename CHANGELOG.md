@@ -8,15 +8,20 @@ Each section starts with a one-line summary; the release workflow builds the Git
 `docs/release-notes.md`). The entries for 0.1.0 to 0.3.0 were written after those releases, from the Git history
 and the phase logs in `docs/`.
 
-## [0.7.1] - Unreleased
+## [0.7.1] - 2026-12-13
 
-Output files are written whole.
+Output files are written whole, and the repository is easier to find your way around.
 
 ### Fixed
 - `build`, `build --watch`, `sourcemap`, `serve`'s `sourcemap.json` and `plugin install` wrote over the file in place,
   so Studio, luau-lsp or a script reading it during a rebuild could get half a file ("Unknown document format";
   found by the Linux arm64 runner in the 0.7.0 release). They now write `<file>.tmp` and rename it over the file;
   if the rename is refused (another program holds the file on Windows), they write in place as before.
+
+### Changed
+- Docs: an [evidence page](https://github.com/arthurffht/umbilical/blob/main/docs/evidence/README.md) with every
+  measured result and the command that reproduces it; a code of conduct; engineering history moved to
+  `docs/engineering/` and the protocol to `docs/reference/protocol.md`; a new README picture and social preview.
 
 ## [0.7.0] - 2026-12-13
 
